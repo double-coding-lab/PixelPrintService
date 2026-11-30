@@ -291,6 +291,7 @@ export async function executeGenerationRun(input: {
         reusableLegacyManifests: snapshot.reusableLegacyManifests,
         assetUrls: () => ({ ...assetUrls }),
         figmaUrl: snapshot.figmaUrl,
+        verifiedDesigns: snapshot.verifiedDesigns,
         target,
         proxyUrl: input.proxyUrl,
         allowedHosts: config.d2c.network.allowedExternalHosts,
@@ -299,6 +300,8 @@ export async function executeGenerationRun(input: {
         signal,
         progress: (entry) => persistence.recordProgress(entry),
         onFigmaRoot: (name) => persistence.nameFromFigma(name),
+        onFigmaDesign: (address) =>
+          boundary('STORAGE_FAILED', 'storage', () => persistence.bindDesign(address)),
         token,
         redact,
         assertLease,
@@ -424,7 +427,7 @@ export async function executeGenerationRun(input: {
       subagentIdentity: JSON.stringify([
         snapshot.bundleHash,
         snapshot.configSnapshot.hash,
-        snapshot.figmaUrl,
+        snapshot.subagentDesignUrl,
       ]),
       instructions:
         createGenerationInstructions(target, snapshot.figmaUrl) +

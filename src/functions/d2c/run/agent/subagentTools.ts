@@ -118,6 +118,20 @@ export function createSubagentTools(
 } {
   const execution = role === 'ui' || role === 'rule_scan';
   if (execution && writePaths.length === 0) return denied();
+  const design = tools.figmaTarget?.();
+  /** 委派时冻结目标身份；纯源码任务可无设计稿，后续绑定也不能改变旧子任务的目标。 */
+  async function assertDesign() {
+    if (tools.figmaTarget && (await design) !== (await tools.figmaTarget()))
+      throw toolIssue(
+        'FIGMA_ARGUMENT_CONFLICT',
+        'FIGMA_ADDRESS_MISSING',
+        { stage: 'tool', tool: 'delegate_agent' },
+        {
+          detail:
+            '会话设计目标已变化，当前子任务尚未执行本次操作。请交回主 Agent 按当前主稿重新核对委派范围，不要在旧子任务中重试或借用新稿。',
+        },
+      );
+  }
   const allowed = new Set(writePaths.map((value) => writablePath(role, value)));
   const directories = new Set(
     role === 'ui' ? [...allowed].map((value) => subagentBlockDirectory(value) ?? value) : [],
@@ -158,6 +172,7 @@ export function createSubagentTools(
     ...(role === 'ui' && tools.edit
       ? {
           async edit(relative: string, oldText: string, newText: string, expectedSha256: string) {
+            await assertDesign();
             const normalized = writablePath(role, relative);
             if (!allowed.has(normalized)) return denied(relative);
             const result = await tools.edit!(normalized, oldText, newText, expectedSha256);
@@ -167,12 +182,14 @@ export function createSubagentTools(
         }
       : {}),
     async write(relative, content) {
+      await assertDesign();
       const normalized = writablePath(role, relative);
       if (!allowed.has(normalized)) return denied(relative);
       invalidate(normalized);
       return tools.write(normalized, content);
     },
     async figma(command, args) {
+      await assertDesign();
       if (
         !execution ||
         command !== 'inspect-node' ||
@@ -182,12 +199,17 @@ export function createSubagentTools(
         (args.depth != null && args.depth !== 1 && args.depth !== 2)
       )
         return denied();
-      return tools.figma(command, normalizeFigmaArguments(command, args));
+      return tools.figma(
+        command,
+        normalizeFigmaArguments(command, args),
+        tools.figmaTarget ? { figmaUrl: (await design) ?? null } : undefined,
+      );
     },
     async remove() {
       return denied();
     },
     async rules(relative, mode) {
+      await assertDesign();
       try {
         relative = normalizeRelativePath(relative);
       } catch {
@@ -217,9 +239,15 @@ export function createSubagentTools(
       checked.delete(relative);
       const revision = mutation;
       // 绑定平台已核实的委派节点；调用方不能通过工具参数改写校验范围。
-      const result = nodeId
-        ? await tools.rules(relative, 'block', { rootNodeId: nodeId })
-        : await tools.rules(relative, 'block');
+      const scope = {
+        ...(nodeId ? { rootNodeId: nodeId } : {}),
+        ...(tools.figmaTarget ? { figmaUrl: (await design) ?? null } : {}),
+      };
+      const result = await tools.rules(
+        relative,
+        'block',
+        Object.keys(scope).length ? scope : undefined,
+      );
       if (readToolFeedback(result)) return result;
       let report;
       try {

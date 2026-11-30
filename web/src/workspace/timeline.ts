@@ -527,6 +527,9 @@ export function applySessionEvent(current: Session | null, entry: TimelineEntry)
     ...(entry.kind === 'session_changed' && typeof entry.data.name === 'string'
       ? { name: entry.data.name }
       : {}),
+    ...(entry.kind === 'session_changed' && typeof entry.data.figmaUrl === 'string'
+      ? { figmaUrl: entry.data.figmaUrl }
+      : {}),
     ...(entry.kind === 'file_changed' ? { validationState: { status: 'stale' } } : {}),
     ...(entry.kind === 'run_status' && entry.data.validation
       ? { validationState: entry.data.validation }

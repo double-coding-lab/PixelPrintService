@@ -594,7 +594,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       {
         name: 'prepare_slices',
         description:
-          '验证复用已有切图或执行正式前置切图。slug为1至64位小写英文、数字或连字符，首位必须是英文或数字；不能传目录或中文名称。figmaUrl选择主题；baseUrl显式指定基线；names将原图层名或基线nodeId映射为英文语义文件名。未知中文在导出前返回needsNames，请补names后重试。同一slug不能跨设计根复用。',
+          '验证复用已有切图或执行正式前置切图。slug为1至64位小写英文、数字或连字符，首位必须是英文或数字；不能传目录或中文名称。figmaUrl显式选择目标，省略时使用会话主稿或唯一成功读取目标；多稿或缺失时补figmaUrl重试。baseUrl显式指定基线；names将原图层名或基线nodeId映射为英文语义文件名。未知中文在导出前返回needsNames，请补names后重试。同一slug不能跨设计根复用。',
         schema: z.object({
           slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
           figmaUrl: z.string().nullable().optional(),
@@ -618,6 +618,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       ({
         command,
         figmaUrl,
+        bindSession,
         rootNodeId,
         nodeId,
         depth,
@@ -631,6 +632,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         track(
           input.tools.figma(command, {
             ...(figmaUrl != null ? { figmaUrl } : {}),
+            ...(bindSession != null ? { bindSession } : {}),
             ...(rootNodeId != null ? { rootNodeId } : {}),
             ...(nodeId != null ? { nodeId } : {}),
             ...(depth != null ? { depth } : {}),
@@ -658,6 +660,15 @@ export async function runAgent(input: AgentRunInput): Promise<{
                 'screenshot',
               ]),
           figmaUrl: input.specialist ? z.null().optional() : z.string().nullable().optional(),
+          bindSession: input.specialist
+            ? z.null().optional()
+            : z
+                .boolean()
+                .nullable()
+                .optional()
+                .describe(
+                  '仅fetch-node：尚未绑定且主稿已明确时传true，完整读取成功后保存会话主稿；已有绑定不可覆盖。',
+                ),
           rootNodeId: input.specialist ? z.null().optional() : z.string().nullable().optional(),
           nodeId: z.string().nullish(),
           subtree: z

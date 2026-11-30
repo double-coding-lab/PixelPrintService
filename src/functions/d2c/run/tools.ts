@@ -1,4 +1,5 @@
 import { normalizeFigmaArguments } from './figmaArguments';
+import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
 import { SliceDiagnosticError } from './sliceDiagnostics';
 import { hasLocalImageUrl, modelImageConfig } from './imagePolicy';
@@ -97,6 +98,7 @@ export async function createGenerationTools(input: {
   savedFiles?: ReadonlyArray<{ path: string; sha256: string; kind?: string; size?: number }>;
   reusableLegacyManifests?: string[];
   figmaUrl: string | null;
+  verifiedDesigns?: readonly string[];
   target: 'h5' | 'rn';
   proxyUrl: string;
   allowedHosts: string[];
@@ -111,6 +113,7 @@ export async function createGenerationTools(input: {
   remove: (relative: string) => Promise<void>;
   assertLease: () => Promise<void>;
   onFigmaRoot?: (name: string) => Promise<void>;
+  onFigmaDesign?: (address: string) => Promise<void>;
 }) {
   const { restored } = input;
   const readImages = new Map<string, { mimeType: string; data: Buffer }>();
@@ -134,19 +137,36 @@ export async function createGenerationTools(input: {
   await fs.writeFile(processPrelude, scriptProcessPrelude, { flag: 'wx', mode: 0o400 });
   const prelude = path.join(restored.directory, 'network.mjs');
   await fs.writeFile(prelude, networkPrelude, { flag: 'wx', mode: 0o400 });
-  const fileKey = input.figmaUrl?.match(/figma\.com\/(?:design|file)\/([a-zA-Z0-9_-]+)/)?.[1];
+  const designs = createFigmaDesignContext(input.figmaUrl, input.verifiedDesigns);
+  let fileKey: string | undefined;
   let defaultNode: string | undefined;
+  let boundDesign: SliceDesign | undefined;
   let sessionNameRead = false;
-  try {
-    defaultNode = input.figmaUrl
-      ? new URL(input.figmaUrl).searchParams.get('node-id')?.replace(/-/g, ':')
-      : undefined;
-  } catch (error) {
-    throw executionError(error, 'FIGMA_ADDRESS_MISSING', { stage: 'prepare', tool: 'figma' });
+  /** 仅未绑定且目标唯一时使用成功调用的默认值；主题切换不能改写主稿。 */
+  function refreshDesign() {
+    const target = designs.current();
+    fileKey = target?.fileKey;
+    defaultNode = target?.rootNodeId;
+    boundDesign = target ? { figmaUrl: target.figmaUrl } : undefined;
   }
-  const boundDesign = input.figmaUrl
-    ? { figmaUrl: designTarget(input.figmaUrl).figmaUrl }
-    : undefined;
+  refreshDesign();
+  /** 在串行工具执行点核对委派时目标，避免排队期间发生默认稿切换。 */
+  function assertDesignScope(scope?: { figmaUrl?: string | null }) {
+    if (
+      scope &&
+      Object.hasOwn(scope, 'figmaUrl') &&
+      scope.figmaUrl !== (designs.current()?.figmaUrl ?? null)
+    )
+      throw toolIssue(
+        'FIGMA_ARGUMENT_CONFLICT',
+        'FIGMA_ADDRESS_MISSING',
+        { stage: 'tool', tool: 'delegate_agent' },
+        {
+          detail:
+            '委派设计目标已变化，本次未执行；请交回主 Agent 核对并重建子任务，不能借用新的默认稿。',
+        },
+      );
+  }
   const activeSlices = new Map<string, SliceDesign>();
   const sliceClaims = new Map<string, SliceDesign>();
   const exportOwners = new Map<string, Set<string>>();
@@ -314,7 +334,6 @@ export async function createGenerationTools(input: {
     return storeSliceCache(slug, inspected, design);
   }
 
-  const assetUrlsPath = fileKey ? `.d2c-cache/${fileKey}/asset-urls.json` : undefined;
   /** 由可信存储定位生成只读地址表，模型不能自行写入或覆盖该映射。 */
   async function publishAssetUrls(force = false, key = fileKey) {
     const assetUrlsPath = key ? `.d2c-cache/${key}/asset-urls.json` : undefined;
@@ -804,10 +823,18 @@ export async function createGenerationTools(input: {
           tool: 'check_rules',
         });
       if (!fileKey || !defaultNode)
-        throw toolIssue('RESOURCE_UNAVAILABLE', 'FIGMA_ADDRESS_MISSING', {
-          stage: 'tool',
-          tool: 'check_rules',
-        });
+        throw toolIssue(
+          'FIGMA_ARGUMENT_CONFLICT',
+          'FIGMA_ADDRESS_MISSING',
+          {
+            stage: 'tool',
+            tool: 'check_rules',
+          },
+          {
+            detail:
+              '缺少唯一设计主稿，请先用 figma(fetch-node,figmaUrl,bindSession=true) 显式选择并完整读取会话主稿，不能猜选。',
+          },
+        );
       let cache: unknown;
       try {
         cache = JSON.parse(
@@ -1054,23 +1081,29 @@ export async function createGenerationTools(input: {
       return `已删除：${relative}`;
     },
     /** 将工具参数映射为固定 Figma 脚本参数；成功后同步真实文件并更新本轮证据。 */
-    async figma(command, args) {
+    async figma(command, args, scope) {
+      assertDesignScope(scope);
       if (!figmaCommands.some((value) => value === command))
         throw new RunExecutionError('VALIDATION_FAILED', { stage: 'tool', tool: 'figma' });
       args = normalizeFigmaArguments(command, args);
-      let target;
-      try {
-        if (!args.figmaUrl && !input.figmaUrl) throw new Error('Missing design');
-        target = designTarget(args.figmaUrl ?? input.figmaUrl!, args.rootNodeId);
-      } catch {
-        throw toolIssue('INVALID_ARGUMENT', 'FIGMA_ADDRESS_MISSING', {
-          stage: 'tool',
-          tool: 'figma',
-        });
-      }
+      const target = designs.resolve('figma', args.figmaUrl, args.rootNodeId);
       const { fileKey, rootNodeId: defaultNode } = target;
       const assetUrlsPath = `.d2c-cache/${fileKey}/asset-urls.json`;
       const nodeId = args.nodeId ?? defaultNode;
+      if (
+        args.bindSession &&
+        (nodeId !== defaultNode ||
+          (designs.binding() && designs.binding()!.figmaUrl !== target.figmaUrl))
+      )
+        throw toolIssue(
+          'FIGMA_ARGUMENT_CONFLICT',
+          'FIGMA_ADDRESS_MISSING',
+          { stage: 'tool', tool: 'figma' },
+          {
+            detail:
+              'bindSession 仅能将完整根设为尚未绑定会话的主稿；已有主稿保持原值，主题读取请省略 bindSession。',
+          },
+        );
       if (
         nodeId &&
         (command === 'inspect-node'
@@ -1327,6 +1360,14 @@ export async function createGenerationTools(input: {
       }
       await sync();
       await publishAssetUrls(true, fileKey);
+      if (command === 'fetch-node' && nodeId === defaultNode && payload.data?.node?.id === nodeId) {
+        if (args.bindSession) {
+          await input.onFigmaDesign?.(target.figmaUrl);
+          designs.bind(target);
+        }
+        designs.remember(target);
+        refreshDesign();
+      }
       if (
         !sessionNameRead &&
         command === 'fetch-node' &&
@@ -1417,15 +1458,32 @@ export async function createGenerationTools(input: {
     },
     /** 执行规则检查并返回修复报告；仅 merge 报告用于最终结论，并绑定当前 mutation。 */
     async rules(relative, mode, scope) {
-      if (scope && (mode !== 'block' || !/^I?\d+:\d+(?:;I?\d+:\d+)*$/.test(scope.rootNodeId)))
+      assertDesignScope(scope);
+      if (
+        scope &&
+        (mode !== 'block' ||
+          (scope.rootNodeId !== undefined && !/^I?\d+:\d+(?:;I?\d+:\d+)*$/.test(scope.rootNodeId)))
+      )
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
           stage: 'tool',
           tool: 'check_rules',
         });
-      const scopeArgs = scope ? ['--root', scope.rootNodeId] : [];
+      const scopeArgs = scope?.rootNodeId ? ['--root', scope.rootNodeId] : [];
       const normalized = validate(() => assertArtifactPath(relative));
       const product = await resolveWorkspacePath(restored.workspace, normalized);
-      if (!fileKey) throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+      if (!fileKey)
+        throw toolIssue(
+          'FIGMA_ARGUMENT_CONFLICT',
+          'FIGMA_ADDRESS_MISSING',
+          {
+            stage: 'tool',
+            tool: 'check_rules',
+          },
+          {
+            detail:
+              '缺少唯一设计主稿，请先用 figma(fetch-node,figmaUrl,bindSession=true) 显式选择并完整读取会话主稿，不能猜选。',
+          },
+        );
       let isDirectory: boolean;
       try {
         isDirectory = (await fs.stat(product)).isDirectory();
@@ -1594,11 +1652,7 @@ export async function createGenerationTools(input: {
     },
     /** 优先复用完整切图；尺寸告警交由模型对话处理，不设置人工审批门禁。 */
     async slices(slug, options = {}) {
-      if (!options.figmaUrl && !input.figmaUrl)
-        throw toolIssue('RESOURCE_UNAVAILABLE', 'FIGMA_ADDRESS_MISSING', {
-          stage: 'tool',
-          tool: 'prepare_slices',
-        });
+      const target = designs.resolve('prepare_slices', options.figmaUrl);
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
           stage: 'tool',
@@ -1607,7 +1661,7 @@ export async function createGenerationTools(input: {
       let design: SliceDesign;
       try {
         design = {
-          figmaUrl: designTarget(options.figmaUrl ?? input.figmaUrl!).figmaUrl,
+          figmaUrl: target.figmaUrl,
           ...(options.baseUrl !== undefined
             ? { baseUrl: designTarget(options.baseUrl).figmaUrl }
             : {}),
@@ -1793,8 +1847,8 @@ export async function createGenerationTools(input: {
     write: (relative: string, content: string) =>
       runScriptAction(() => tools.write(relative, content)),
     remove: (relative: string) => runScriptAction(() => tools.remove(relative)),
-    figma: (...[command, args]: Parameters<GenerationTools['figma']>) =>
-      runScriptAction(() => tools.figma(command, args)),
+    figma: (...[command, args, scope]: Parameters<GenerationTools['figma']>) =>
+      runScriptAction(() => tools.figma(command, args, scope)),
     rules: (...[relative, mode, scope]: Parameters<GenerationTools['rules']>) =>
       runScriptAction(() => tools.rules(relative, mode, scope)),
     slices: (...[slug, options]: Parameters<GenerationTools['slices']>) =>
@@ -1864,6 +1918,7 @@ export async function createGenerationTools(input: {
       return readImages.get(reference) ?? null;
     },
     tools: {
+      figmaTarget: async () => designs.current()?.figmaUrl,
       subagentContext,
       outputPlan: generationPlan(executionConfig, await list()),
       edit: guarded('edit_file', scriptTools.edit),

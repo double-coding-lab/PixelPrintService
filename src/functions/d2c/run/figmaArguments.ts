@@ -17,6 +17,12 @@ export function normalizeFigmaArguments(command: string, input: FigmaArguments):
       { detail },
     );
   }
+  if (args.bindSession === false) delete args.bindSession;
+  if (
+    args.bindSession !== undefined &&
+    (args.bindSession !== true || command !== 'fetch-node' || !args.figmaUrl)
+  )
+    conflict('bindSession=true 仅用于 fetch-node，须显式传入 figmaUrl 选择尚未绑定的会话主稿。');
   if (args.subtree !== undefined && typeof args.subtree !== 'boolean')
     conflict('subtree 必须为布尔值；不使用时省略或传 null。');
   if (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 0))

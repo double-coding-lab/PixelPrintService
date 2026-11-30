@@ -127,8 +127,24 @@ const runStatusSchema = z.object({
 /** 按事件类型投影已实现字段，SDK 回放和检查点始终保持私有。 */
 export function displayPayload(kind: string | null, value: unknown): Record<string, unknown> {
   if (kind === 'session_changed') {
-    const parsed = z.object({ name: z.string().trim().min(1).max(200) }).safeParse(value);
-    if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '会话名称事件无效');
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(200).optional(),
+        figmaUrl: z
+          .string()
+          .max(2048)
+          .refine((value) => {
+            try {
+              return !!figmaAddress(value);
+            } catch {
+              return false;
+            }
+          })
+          .optional(),
+      })
+      .refine((value) => value.name !== undefined || value.figmaUrl !== undefined)
+      .safeParse(value);
+    if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '会话元数据事件无效');
     return parsed.data;
   }
   const schema =
@@ -245,6 +261,8 @@ export async function appendSessionEvent(
     messageId?: string;
     toolCallId?: string;
     sdkItem?: Record<string, unknown>;
+    /** 仅绑定事件保存的后端恢复锚点，公开投影不返回该字段。 */
+    subagentDesignUrl?: string | null;
     displayPayload: Record<string, unknown>;
   },
 ) {
@@ -252,6 +270,15 @@ export async function appendSessionEvent(
   if (session.timelineSeq >= 4294967294)
     throw new SessionError(409, 'REVISION_EXHAUSTED', '会话事件序号已达到上限');
   const seq = session.timelineSeq + 1;
+  let bindingIdentity: { subagentDesignUrl?: string | null } = {};
+  if (data.kind === 'session_changed' && Object.hasOwn(data, 'subagentDesignUrl')) {
+    if (data.subagentDesignUrl !== null && typeof data.subagentDesignUrl !== 'string')
+      throw new SessionError(503, 'TIMELINE_CORRUPT', '设计稿恢复锚点无效');
+    bindingIdentity = {
+      subagentDesignUrl:
+        data.subagentDesignUrl === null ? null : figmaAddress(data.subagentDesignUrl),
+    };
+  }
   const model = mysql.models.D2cTimeline as typeof D2cTimeline;
   await model.create(
     {
@@ -263,7 +290,7 @@ export async function appendSessionEvent(
       messageId: data.messageId ?? null,
       toolCallId: data.toolCallId ?? null,
       sdkItem: data.sdkItem ?? null,
-      displayPayload: displayPayload(data.kind, data.displayPayload),
+      displayPayload: { ...displayPayload(data.kind, data.displayPayload), ...bindingIdentity },
       completed: true,
     },
     { transaction },

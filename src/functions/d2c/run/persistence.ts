@@ -1,6 +1,8 @@
 import { binaryMimeType } from '../utils/binaryMimeType';
 import { findOrderedRows } from '../utils/orderedRead';
 import { decisionInstructions } from './decisions';
+import { recoverSessionDesign, verifiedFigmaTargets } from './designContext';
+import { designTarget } from './sliceCache';
 import { modelActivitySchema, type ModelActivity } from './agent/modelActivity';
 import { updateModelUsage } from './agent/usage';
 import { pendingInteractionSchema } from './interaction';
@@ -94,6 +96,25 @@ export function createRunPersistence(
       throw new Error('稳定文件修订冲突');
   }
   const persistence = {
+    /** 完整读取成功后，按租约保存显式主稿选择；原绑定不被主题调用覆盖。 */
+    async bindDesign(address: string) {
+      const target = designTarget(address);
+      await commit(async (session, transaction) => {
+        if (session.figmaUrl) {
+          if (designTarget(session.figmaUrl).figmaUrl !== target.figmaUrl)
+            throw new SessionError(409, 'FIGMA_BINDING_CONFLICT', '会话已有其他主稿');
+          return;
+        }
+        await session.update({ figmaUrl: target.figmaUrl }, { transaction });
+        await appendSessionEvent(mysql, session, transaction, {
+          runId: lease.runId,
+          kind: 'session_changed',
+          displayPayload: { figmaUrl: target.figmaUrl },
+          subagentDesignUrl: null,
+        });
+        notify(session, transaction);
+      });
+    },
     /** 在租约事务中只更新默认会话名称，事件与标题同时提交，重复读取不反复改名。 */
     async nameFromFigma(nodeName: string) {
       await commit(async (session, transaction) => {
@@ -200,6 +221,37 @@ export function createRunPersistence(
           )
         )
           throw new Error('本轮用户消息不完整');
+        /** 主稿首次补齐后仍沿用原子任务身份；私有锚点不进入前端事件投影。 */
+        let subagentDesignUrl = session.figmaUrl;
+        const binding = entries.find(
+          (entry) =>
+            entry.kind === 'session_changed' &&
+            entry.displayPayload &&
+            entry.displayPayload.figmaUrl === session.figmaUrl &&
+            Object.hasOwn(entry.displayPayload, 'subagentDesignUrl') &&
+            (entry.displayPayload.subagentDesignUrl === null ||
+              typeof entry.displayPayload.subagentDesignUrl === 'string'),
+        );
+        if (binding) subagentDesignUrl = binding.displayPayload!.subagentDesignUrl as string | null;
+        /** 旧空会话从用户首次明确的唯一设计目标补齐绑定，与执行输入在同一租约事务保存。 */
+        if (!session.figmaUrl) {
+          const recovered = recoverSessionDesign(entries);
+          if (recovered) {
+            subagentDesignUrl = entries.some((entry) =>
+              ['tool_call', 'model_status', 'subagent'].includes(entry.kind ?? ''),
+            )
+              ? null
+              : recovered;
+            await session.update({ figmaUrl: recovered }, { transaction });
+            await appendSessionEvent(mysql, session, transaction, {
+              runId: lease.runId,
+              kind: 'session_changed',
+              displayPayload: { figmaUrl: recovered },
+              subagentDesignUrl,
+            });
+            notify(session, transaction);
+          }
+        }
         baseline = session.fileRevision;
         /** 兼容旧确认阻塞：仅迁移在同配置资源轮次中实际保存的完整切图清单。 */
         const legacy = rows.filter(
@@ -282,6 +334,8 @@ export function createRunPersistence(
           resumeFromRunId: run.resumeFromRunId,
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,
           figmaUrl: session.figmaUrl,
+          subagentDesignUrl,
+          verifiedDesigns: verifiedFigmaTargets(entries),
           credentialId: run.credentialId,
           resourceRevisionId: run.resourceRevisionId!,
           configSnapshot: structuredClone(run.configSnapshot),
@@ -712,6 +766,7 @@ export function createRunPersistence(
     };
   }
   return {
+    bindDesign: serial(persistence.bindDesign),
     nameFromFigma: serial(persistence.nameFromFigma),
     load: serial(persistence.load),
     record: serial(persistence.record),

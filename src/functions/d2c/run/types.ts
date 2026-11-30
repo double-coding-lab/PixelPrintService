@@ -66,6 +66,8 @@ export type SliceDesign = {
 
 /** 文件与脚本能力由执行器提供，执行内核不持有数据库连接或 Figma 凭据。 */
 export interface GenerationTools {
+  /** 平台子任务记录委派时目标，后续变化不能静默替换正在处理的设计稿。 */
+  figmaTarget?(): Promise<string | undefined>;
   /** 服务端固定输入摘要，用于子任务恢复失效判断，不注册为模型工具。 */
   subagentContext?(role?: string): Promise<string>;
   /** 本轮统一的目录与合并约定，只由平台生成。 */
@@ -85,6 +87,7 @@ export interface GenerationTools {
     command: string,
     args: {
       figmaUrl?: string;
+      bindSession?: boolean;
       rootNodeId?: string;
       nodeId?: string;
       depth?: number;
@@ -95,9 +98,14 @@ export interface GenerationTools {
       offset?: number;
       limit?: number;
     },
+    scope?: { figmaUrl: string | null },
   ): Promise<string>;
   /** scope仅由平台委派注入，模型工具不暴露此参数；merge始终完整验收。 */
-  rules(relative: string, mode: 'block' | 'merge', scope?: { rootNodeId: string }): Promise<string>;
+  rules(
+    relative: string,
+    mode: 'block' | 'merge',
+    scope?: { rootNodeId?: string; figmaUrl?: string | null },
+  ): Promise<string>;
   /** 仅计算绑定设计稿规则报告；保存由调用方沿用既有写权限和租约事务。 */
   scanRules?(relative: string, nodeId?: string): Promise<NativeRuleScanResult>;
   slices(

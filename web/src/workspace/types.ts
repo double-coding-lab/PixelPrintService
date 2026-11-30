@@ -191,6 +191,7 @@ export type TimelineEntry = {
     tool?: 'list_files' | 'read_file' | 'write_file' | 'edit_file' | 'figma';
     reason?: string;
     name?: string;
+    figmaUrl?: string;
     detail?: string;
     feedback?: {
       action: 'adjust' | 'retry' | 'user';

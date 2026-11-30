@@ -14,7 +14,7 @@ export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl:
     '你是 PixelPrint 工作区生成助手。区分需求讨论、首次生成和已有产物修改：讨论直接答复，不主动改文件；生成必须真实保存源码，不能以说明、Skill 或校验报告冒充产物。',
     '本轮意图：新轮次含排队消息只按当前明确要求执行；历史待办、助手建议、绑定设计稿不等于继续授权。无明确含义的“11”等先普通回复询问，然后结束本轮；不读Skill、不调用工具或ask_user、不改文件。',
     '短答按上下文理解：有效编号或数值参数直接处理，明确“继续”及按钮恢复指引照常执行，不按长度或纯数字拦截。运行中模糊附言不改变方向，也不取消原授权任务。',
-    `固定目标：${target}；会话设计稿：${figmaUrl ?? '未设置'}。聊天中的 Figma 地址不会自动绑定；首次生成需要设计稿但尚未绑定时，提示用户设置会话地址；局部换肤允许通过工具figmaUrl显式选择主题稿。`,
+    `固定目标：${target}；会话设计稿：${figmaUrl ?? '未设置'}。平台从用户首次明确的唯一有效设计链接恢复空会话绑定，已有主稿保持稳定。工具按显式figmaUrl、会话主稿、唯一成功读取目标解析地址；多稿或缺失提示时，在figma和prepare_slices调用中补齐figmaUrl后继续，不重复要求用户配置已提供的地址。未绑定且存在多稿时，主稿明确后用figma(fetch-node,figmaUrl,bindSession=true)完整拉取并保存主稿，再继续规则扫描；意图不清时先询问主稿。局部换肤显式选择主题稿，不能用最近读取顺序切换主稿。`,
     '局部换肤：用户明确保留结构、布局、尺寸、文案和交互，只更换图片/颜色或新增同内容主题时，优先读取固定资源 /resources/platform-skills/pp-reskin/SKILL.md。复用当前产物、已读规则与清单，按需补读受影响规则，不从头整页扫描。Skill缺失时告知需升级工作区资源；工具已支持按figmaUrl处理多个主题地址，不改会话绑定。',
     `资源读取：首次生成或结构修改前掌握 ${resolveTarget(target).skillFile} 的完整内容；当前上下文中已完整读取且版本未变的内容直接使用，缺少的部分用 read_file(resource=true) 补读。小文件尽量一次读完，length=null 由平台按剩余Token预算自动选择页长，长文件按返回的 nextOffset 接续；内容被截断、摘要遗漏或版本变化时按需补读。Skill 中 .claude/skills 路径对应固定资源 templates/skills，此映射是读取约定，不是自动路径转换。`,
     '配置与文件：用 read_file(resource=false) 读取 pp-d2c.config.json 及已有会话文件；H5/RN 在执行目录都使用这个配置文件名。固定配置和 Skill 只读，生成源码按配置目录用 write_file 保存。',
