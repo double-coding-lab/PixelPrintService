@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 25
+revision: 28
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -140,3 +140,11 @@ confidence: inferred
 - 工作区与会话创建成功后先释放导航锁，再沿用原导航及草稿检查进入新对象；失败保留创建输入。左上图标链接根首页，有未保存编辑时只确认一次。
 - 聊天文本草稿按已验证用户、工作区、会话隔离保存于本地；身份未知或存储不可用时使用内存。输入优先于迟到的缓存读取；发送、入队或指导成功仅清理请求捕获的同版输入，失败及新输入保留。凭据表单、图片和回答表单不进入该文本缓存。
 - 作品库空态区分本人、全部、未选择团队和团队无版本，提供受导航保护的工作台入口；加载/失败保持独立状态，筛选响应按查询定位核对。
+
+## 设计稿地址衔接
+
+- 空会话在执行准备的租约事务内，从最早含有效设计链接的已完成用户消息恢复唯一主稿，并保存绑定及session_changed事件；相同文件和根的分享链接归一去重。已有绑定保持原值；首次消息含多个目标时保持待选择。
+- figma和prepare_slices按显式figmaUrl、会话主稿、唯一成功读取目标解析。已配对且完整根拉取成功的私有历史可恢复默认目标；失败、未知结果、助手正文及任意缓存文件不构成成功证据。
+- 显式主题和rootNodeId覆盖仅影响本次调用，多设计根按文件及节点共同区分；多个候选不采用最后读取顺序。主稿已明确时可用fetch-node的bindSession=true，完整读取成功后按租约保存空绑定，已有主稿保持不变。缺失、歧义或非法显式地址返回FIGMA_ARGUMENT_CONFLICT供模型补参，原取消、租约、凭据及存储门禁继续生效。
+- 绑定事件只投影安全名称或地址，前端按会话及seq实时更新；私有恢复身份锚点随绑定保存，首次补齐主稿后保持原子任务namespace。执行子任务冻结委派时目标，工具排队执行时复核；目标变化交回父任务，纯源码子任务保持可用。部署后适用于已有会话的后续轮次，无新增表、配置或工作区资源升级；历史失败记录保持原样。
+- 实现及回归：run/designContext.ts、persistence.ts、tools.ts；test/designContext.test.ts、designContextRuntime.test.ts、sessionDesignRecovery.test.ts和designBindingEvents.test.ts。
