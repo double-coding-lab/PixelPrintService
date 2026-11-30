@@ -199,11 +199,10 @@ export function createSubagentTools(
         (args.depth != null && args.depth !== 1 && args.depth !== 2)
       )
         return denied();
-      return tools.figma(
-        command,
-        normalizeFigmaArguments(command, args),
-        tools.figmaTarget ? { figmaUrl: (await design) ?? null } : undefined,
-      );
+      const normalized = normalizeFigmaArguments(command, args);
+      return tools.figmaTarget
+        ? tools.figma(command, normalized, { figmaUrl: (await design) ?? null })
+        : tools.figma(command, normalized);
     },
     async remove() {
       return denied();
@@ -243,11 +242,9 @@ export function createSubagentTools(
         ...(nodeId ? { rootNodeId: nodeId } : {}),
         ...(tools.figmaTarget ? { figmaUrl: (await design) ?? null } : {}),
       };
-      const result = await tools.rules(
-        relative,
-        'block',
-        Object.keys(scope).length ? scope : undefined,
-      );
+      const result = Object.keys(scope).length
+        ? await tools.rules(relative, 'block', scope)
+        : await tools.rules(relative, 'block');
       if (readToolFeedback(result)) return result;
       let report;
       try {
