@@ -10,7 +10,8 @@ import React, {
   Suspense,
   type Ref,
 } from 'react';
-import { Alert, Button, Input, Modal, Select } from 'antd';
+import { Alert, Button, Input, Modal, Select, Segmented } from 'antd';
+import EditImageResources from './EditImageResources';
 import PreviewInspector, {
   PreviewInspectorButton,
   usePreviewInspector,
@@ -195,6 +196,7 @@ export function EditWorkspaceSurface({
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { copy, files, entryPath, pending, error } = state;
   const [selectedPath, setSelectedPath] = useState('');
+  const [resourceView, setResourceView] = useState<'source' | 'images'>('source');
   const [confirmClose, setConfirmClose] = useState(false);
   const [naming, setNaming] = useState(false);
   const [workName, setWorkName] = useState('');
@@ -209,6 +211,7 @@ export function EditWorkspaceSurface({
   const revealSequence = useRef(0);
   /** 搜索请求只改变导航状态，保留当前 controller 及其未保存源码。 */
   const locateSource = useCallback((request: InspectorSourceRequest) => {
+    setResourceView('source');
     setSearchQuery(request.query);
     setSearchProperty(request.property);
     setSourceSearchVersion((prior) => prior + 1);
@@ -224,6 +227,7 @@ export function EditWorkspaceSurface({
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         event.stopPropagation();
+        setResourceView('source');
         setSearchProperty(undefined);
         setSearchOpen(true);
         setSearchFocus((prior) => prior + 1);
@@ -455,7 +459,20 @@ export function EditWorkspaceSurface({
       ) : (
         <div className="edit-workspace-layout">
           <aside className="edit-workspace-sidebar">
-            {!searchOpen && (
+            <div className="edit-resource-switch">
+              <Segmented
+                block
+                aria-label="副本资源类型"
+                value={resourceView}
+                onChange={setResourceView}
+                options={[
+                  { label: '源码', value: 'source' },
+                  { label: `图片 ${copy.images?.length ?? 0}`, value: 'images' },
+                ]}
+              />
+            </div>
+            {resourceView === 'images' && <EditImageResources images={copy.images ?? []} />}
+            {!searchOpen && resourceView === 'source' && (
               <div className="editor-search-launch">
                 <Button
                   size="small"
@@ -474,8 +491,8 @@ export function EditWorkspaceSurface({
             )}
             <div
               className="editor-search-tree-host"
-              hidden={searchOpen}
-              style={{ display: searchOpen ? 'none' : 'flex' }}
+              hidden={searchOpen || resourceView !== 'source'}
+              style={{ display: searchOpen || resourceView !== 'source' ? 'none' : 'flex' }}
             >
               <EditableFileTree
                 files={editable}
@@ -485,7 +502,7 @@ export function EditWorkspaceSurface({
                 readOnly={readOnly}
               />
             </div>
-            {searchOpen && (
+            {searchOpen && resourceView === 'source' && (
               <GlobalSearch
                 key={sourceSearchVersion}
                 files={editable}

@@ -1,3 +1,4 @@
+import type { EditImageResource } from '../../../src/functions/d2c/edit/imageResources';
 import { data, errorMessage, id } from './api';
 import type { PersonalWork } from './sharing';
 import { pauseForEdit } from './editRunControl';
@@ -8,6 +9,7 @@ export type EditCopy = {
   revision: number;
   baseFileRevision: number;
   files: EditFile[];
+  images?: EditImageResource[];
   entries: string[];
   entryPath: string | null;
   target: 'h5' | 'rn';
