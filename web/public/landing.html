@@ -11,7 +11,7 @@
     <meta property="og:title" content="PixelPrint · 从设计到实现" />
     <meta
       property="og:description"
-      content="让设计成为可运行的代码。选择本地版，或使用开源工作台。"
+      content="贴入 Figma 链接，生成页面，预览效果并继续修改。保存版本或下载源码。"
     />
     <link rel="icon" type="image/svg+xml" href="/assets/pixelprint-mark.svg" />
     <link rel="stylesheet" href="/assets/landing.css" />
@@ -26,7 +26,12 @@
         ><span class="brand-label">DESIGN TO CODE</span></a
       >
       <nav aria-label="主导航">
-        <a href="#workflow">工作方式</a><a href="#versions">选择版本</a
+        <a href="#workflow">怎么使用</a
+        ><a
+          href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/使用指南.md"
+          target="_blank"
+          rel="noopener noreferrer"
+          >使用指南</a
         ><a
           href="https://github.com/double-coding-lab/PixelPrintService"
           target="_blank"
@@ -41,18 +46,22 @@
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="status-dot"></span> 把创意，带到代码里</p>
-          <h1 id="hero-title">让设计，<br />成为可运行的<span class="ink-blue">代码。</span></h1>
+          <p class="eyebrow"><span class="status-dot"></span> Figma 设计稿 → 页面源码</p>
+          <h1 id="hero-title">把设计稿，<br />做成能用的<span class="ink-blue">页面。</span></h1>
           <p class="hero-description">
-            从 Figma 的结构与素材出发，生成页面代码。<br
+            贴入 Figma 链接，生成页面并查看运行效果。<br
               class="desktop-break"
-            />在本地开发，或在浏览器里创作、预览、持续迭代。
+            />继续对话改交互，也能直接编辑、保存版本、下载源码。
           </p>
           <div class="hero-actions">
             <a class="button button-blue" href="/workbench"
-              >在线体验 <span aria-hidden="true">↗</span></a
-            ><a class="button button-outline" href="#versions"
-              >选择你的版本 <span aria-hidden="true">↓</span></a
+              >开始生成页面 <span aria-hidden="true">↗</span></a
+            ><a
+              class="button button-outline"
+              href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/使用指南.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >查看使用指南 <span aria-hidden="true">↗</span></a
             >
           </div>
           <p class="hero-note">
@@ -70,8 +79,8 @@
           ><span class="pixel pixel-c"></span>
           <div class="design-window">
             <div class="window-bar">
-              <span class="window-dots"><i></i><i></i><i></i></span
-              ><span>Design / Your next idea</span><span class="tiny-plus">+</span>
+              <span class="window-dots"><i></i><i></i><i></i></span><span>Figma / 页面画板</span
+              ><span class="tiny-plus">+</span>
             </div>
             <div class="design-canvas">
               <div class="art-toolbar">
@@ -79,10 +88,10 @@
               </div>
               <div class="idea-card">
                 <div class="idea-glyph"><i></i><i></i><i></i><i></i></div>
-                <p>A little idea.<br /><strong>A real beginning.</strong></p>
+                <p>一份设计稿。<br /><strong>一个可运行页面。</strong></p>
                 <div class="idea-line"></div>
                 <div class="idea-line short"></div>
-                <div class="idea-cta">Make it happen <span>↗</span></div>
+                <div class="idea-cta">查看详情 <span>↗</span></div>
               </div>
               <span class="selection-corner corner-a"></span
               ><span class="selection-corner corner-b"></span
@@ -103,7 +112,7 @@
             <pre><code><span class="code-muted">01</span> <span class="code-purple">export default function</span> Home() {
 <span class="code-muted">02</span>   <span class="code-purple">return</span> (
 <span class="code-muted">03</span>     <span class="code-mint">&lt;main</span> className=<span class="code-gold">"your-idea"</span><span class="code-mint">&gt;</span>
-<span class="code-muted">04</span>       <span class="code-mint">&lt;h1&gt;</span>Make it happen<span class="code-mint">&lt;/h1&gt;</span>
+<span class="code-muted">04</span>       <span class="code-mint">&lt;h1&gt;</span>查看详情<span class="code-mint">&lt;/h1&gt;</span>
 <span class="code-muted">05</span>     <span class="code-mint">&lt;/main&gt;</span>
 <span class="code-muted">06</span>   );
 <span class="code-muted">07</span> }</code></pre>
@@ -113,14 +122,14 @@
           </div>
           <div class="preview-chip">
             <span class="preview-check">✓</span
-            ><span><strong>预览已就绪</strong><small>让想法，出现在屏幕上</small></span
+            ><span><strong>预览已就绪</strong><small>可检查布局与交互</small></span
             ><span class="chip-arrow">↗</span>
           </div>
           <span class="visual-caption">DESIGN → CODE → PREVIEW <span>流程示意</span></span>
         </div>
       </section>
       <div class="capability-strip wrap" aria-label="核心能力">
-        <span class="strip-intro">一次创作，连起整个流程</span>
+        <span class="strip-intro">源码可编辑、可下载</span>
         <div><span class="strip-symbol">◇</span> Figma 设计稿</div>
         <span class="strip-line"></span>
         <div><span class="strip-symbol">⌘</span> 页面源码</div>
@@ -132,8 +141,8 @@
       <section class="workflow section wrap" id="workflow" aria-labelledby="workflow-title">
         <div class="section-heading">
           <p class="eyebrow text-blue">从设计到实现</p>
-          <h2 id="workflow-title">少一些来回，<br class="mobile-break" />多一些创作。</h2>
-          <p>把素材、代码与验证放在同一条工作流里。</p>
+          <h2 id="workflow-title">从一份设计稿开始。</h2>
+          <p>创建会话、检查效果、继续修改，每一步都有对应入口。</p>
         </div>
         <div class="workflow-grid">
           <article class="step">
@@ -143,8 +152,8 @@
                 <span></span><i></i><i></i><i></i>
               </div>
             </div>
-            <h3>读懂设计的结构</h3>
-            <p>读取 Figma 节点、尺寸与素材，让生成过程从设计信息开始，而不是凭空猜测。</p>
+            <h3>贴入设计稿链接</h3>
+            <p>选择具体的 Figma 页面或画板，自动读取结构、准备素材，再生成页面代码。</p>
             <span class="step-tag">结构 · 素材 · 设计规则</span>
           </article>
           <article class="step">
@@ -154,8 +163,8 @@
                 <span>&lt;</span><i>/</i><span>&gt;</span>
               </div>
             </div>
-            <h3>生成，也能继续打磨</h3>
-            <p>保存页面源码，通过对话持续修改样式与交互。代码可读、可编辑，也能带回自己的项目。</p>
+            <h3>在原页面继续修改</h3>
+            <p>想换配色、加点击或调整某个区块？在原会话说明修改范围，保留需要留下的布局和素材。</p>
             <span class="step-tag">源码 · 对话 · 版本</span>
           </article>
           <article class="step">
@@ -163,9 +172,33 @@
               <span class="step-number">03</span>
               <div class="step-art browser-art" aria-hidden="true"><span>● ● ●</span><i>✓</i></div>
             </div>
-            <h3>看到运行的结果</h3>
-            <p>编译真实页面，查看预览与截图，再检查交互。让“写好了”有可以看见的结果。</p>
+            <h3>检查效果，带走源码</h3>
+            <p>用手机比例预览，核对截图与点击、滑动效果。确认后保存版本，或下载到自己的项目。</p>
             <span class="step-tag">预览 · 截图 · 交互检查</span>
+          </article>
+        </div>
+      </section>
+      <section class="examples section wrap" aria-labelledby="examples-title">
+        <div class="section-heading">
+          <p class="eyebrow text-blue">不止生成第一版</p>
+          <h2 id="examples-title">把要改的地方，说清楚就好。</h2>
+          <p>下面是需求示例，不是预设模板。每次修改后，仍需核对实际效果。</p>
+        </div>
+        <div class="example-grid">
+          <article>
+            <h3>只换一套主题</h3>
+            <blockquote>只替换图片和主色，保留结构、尺寸、文案和交互。</blockquote>
+            <p>适合活动页换肤与多主题复用。</p>
+          </article>
+          <article>
+            <h3>补上点击与滑动</h3>
+            <blockquote>点击标签后居中，左右滑动切换；保持现在的间距和样式。</blockquote>
+            <p>在已有页面上补交互，明确视觉保留范围。</p>
+          </article>
+          <article>
+            <h3>把代码带回项目</h3>
+            <blockquote>检查预览和交互后，保存当前版本并下载页面源码。</blockquote>
+            <p>也可以直接在线编辑，或分享作品供他人查看。</p>
           </article>
         </div>
       </section>
@@ -183,7 +216,7 @@
                 ><span class="version-kicker">LOCAL · SKILLS &amp; SCRIPTS</span>
               </div>
               <h3>本地版</h3>
-              <p class="version-lead">你的开发环境，<br />你的工作节奏。</p>
+              <p class="version-lead">在自己的项目里，<br />使用 PixelPrint Skill。</p>
               <p class="version-description">
                 把 PixelPrint 的 Skill 与脚本带进自己的开发工具，在熟悉的项目里完成设计到代码。
               </p>
@@ -207,7 +240,7 @@
                 ><span class="version-kicker">COMMUNITY · SELF-HOST</span>
               </div>
               <h3>开源服务版</h3>
-              <p class="version-lead">一个浏览器，<br />串起创作全程。</p>
+              <p class="version-lead">在浏览器里，<br />生成、预览和修改。</p>
               <p class="version-description">
                 用工作区与会话组织创作，在线预览、编辑和保存作品；也可以部署到自己的服务器。
               </p>
@@ -228,7 +261,7 @@
           </div>
           <p class="versions-note">
             想先看看？<a href="/workbench">打开在线工作台 <span aria-hidden="true">↗</span></a>
-            <span>开始生成前，请配置自己的模型和 Figma 凭据。</span>
+            <span>可使用访客体验；开始生成前请配置本人模型 API Key 和 Figma Token。</span>
           </p>
         </div>
       </section>
@@ -263,8 +296,8 @@
       </section>
       <section class="closing wrap">
         <div>
-          <p class="eyebrow">YOUR NEXT IDEA STARTS HERE</p>
-          <h2>下一份设计，<br class="mobile-break" />从这里开始。</h2>
+          <p class="eyebrow">准备好设计稿链接了吗？</p>
+          <h2>打开工作台，<br class="mobile-break" />做出第一个页面。</h2>
         </div>
         <a class="button button-blue" href="/workbench"
           >进入在线工作台 <span aria-hidden="true">↗</span></a
@@ -277,7 +310,7 @@
           >PixelPrint</span
         ></a
       >
-      <p>从设计到实现，保持创作的主动权。</p>
+      <p>生成页面，继续修改，保留源码。</p>
       <div>
         <a
           href="https://github.com/double-coding-lab/PixelPrint"
