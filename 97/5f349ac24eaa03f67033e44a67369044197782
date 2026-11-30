@@ -1,0 +1,21 @@
+web/public/assets/landing.css
+  s_a4e26e740c8ebc::t_80399bf9f1a827 169,1006-1007,1494-1525
+web/public/landing.html
+  s_a4e26e740c8ebc::t_80399bf9f1a827 14,29-34,49-50,52,54,58-64,82-83,91,94,115,125,132,144-145,155-156,166-167,175-176,181-204,219,243,264,299-300,313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "975f349ac24eaa03f67033e44a67369044197782",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
