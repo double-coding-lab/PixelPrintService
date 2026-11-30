@@ -1704,80 +1704,6 @@ summary::-webkit-details-marker {
 .code-preview .token.operator {
   color: #8c95a4;
 }
-.workspace-home {
-  width: min(960px, calc(100% - 64px));
-  margin: 56px auto;
-  align-self: start;
-}
-.workspace-home-heading,
-.workspace-home-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.workspace-home-heading {
-  margin-bottom: 28px;
-}
-.workspace-home-heading h1 {
-  margin: 0;
-  font-size: 24px;
-  letter-spacing: -0.02em;
-}
-.workspace-home-toolbar {
-  margin-bottom: 16px;
-}
-.workspace-home-toolbar .ant-input-search {
-  max-width: 280px;
-}
-.workspace-home-list {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  overflow: hidden;
-  margin-bottom: 24px;
-}
-.workspace-home-list > .empty {
-  padding: 48px 20px;
-  margin: 0;
-  text-align: center;
-}
-.workspace-home-row {
-  display: flex;
-  width: 100%;
-  gap: 14px;
-  min-height: 64px;
-  padding: 18px 20px;
-  background: transparent;
-  color: #3a414b;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  text-align: left;
-  white-space: normal;
-}
-.workspace-home-row:last-child {
-  border-bottom: 0;
-}
-.workspace-home-row:hover:not(:disabled) {
-  background: #f5f7fa;
-}
-.workspace-home-row > .icon {
-  color: #8b94a1;
-}
-.workspace-home-row > .icon:last-child {
-  width: 12px;
-}
-.workspace-home-name {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-weight: 500;
-}
-.workspace-home-status {
-  color: var(--muted);
-  font-size: 12px;
-}
 .workspace-empty {
   display: flex;
   align-items: center;
@@ -1787,18 +1713,6 @@ summary::-webkit-details-marker {
 }
 .workspace-empty .welcome-cta {
   min-height: 36px;
-}
-@media (max-width: 600px) {
-  .workspace-home {
-    width: calc(100% - 32px);
-    margin: 28px auto;
-  }
-  .workspace-home-heading {
-    margin-bottom: 20px;
-  }
-  .workspace-home-row {
-    padding: 16px;
-  }
 }
 @container file-browser (max-width: 380px) {
   .files-layout {

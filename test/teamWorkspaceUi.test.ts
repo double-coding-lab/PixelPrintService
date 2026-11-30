@@ -660,14 +660,14 @@ test(
     );
     await evaluate(`document.querySelector('[aria-label="返回工作区列表"]').click()`);
     await wait(`!!document.querySelector('.workspace-home-list')`);
-    await select('工作区范围', '个人工作区');
+    await click('个人空间');
     await wait(`document.querySelectorAll('.workspace-home-row').length===1`);
     assert.equal(
       await evaluate(`document.querySelector('.workspace-home-name').textContent`),
       '个人页面（个人）',
     );
     assert.ok(calls.some((call) => call.path.includes('scope=personal')));
-    await select('工作区范围', '研发组');
+    await click('研发组');
     await wait(`document.querySelector('.workspace-home-list')?.textContent.includes('团队页面')`);
     await evaluate(`document.querySelector('[aria-label="切换工作区"]').click()`);
     await wait(`!!document.querySelector('.workspace-switcher-panel')`);
@@ -758,10 +758,10 @@ test(
     );
     await evaluate(`document.querySelector('[aria-label="返回工作区列表"]').click()`);
     await wait(
-      `document.querySelector('.workspace-home-toolbar .ant-select').textContent.includes('全部工作区')`,
+      `document.querySelector('.workspace-spaces button[aria-pressed="true"]').textContent.includes('全部工作区')`,
     );
     await wait(
-      `document.querySelector('.workspace-home-name')?.textContent==='团队页面改名（团队）'`,
+      `[...document.querySelectorAll('.workspace-home-name')].some(e=>e.textContent==='团队页面改名（团队）')`,
     );
     assert.equal(
       await evaluate(

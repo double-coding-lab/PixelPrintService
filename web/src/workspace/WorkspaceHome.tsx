@@ -1,15 +1,36 @@
-import { useState } from 'react';
-import { Alert, Button, Input, Pagination } from 'antd';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Empty, Input, Pagination, Skeleton, Tooltip } from 'antd';
+import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import Icon from '../components/Icon';
-import {
-  openTeamCreation,
-  useTeams,
-  useWorkspaceList,
-  WorkspaceScopeSelect,
-  WorkspaceAttribution,
-} from './TeamSettings';
+import { openTeamCreation, useTeams, useWorkspaceList, WorkspaceAttribution } from './TeamSettings';
+import type { Team, Workspace, WorkspaceScope } from './types';
+import './workspaceHome.css';
 
-/** 首页与顶部切换器共享归属范围，工作区切换仍由父组件保护草稿。 */
+/** 只按当前已授权的分页结果分组，团队名称取自当前用户可访问目录。 */
+export function workspaceGroups(rows: Workspace[], teams: Team[]) {
+  const groups = new Map<string, { scope: WorkspaceScope; name: string; rows: Workspace[] }>();
+  for (const workspace of rows) {
+    const teamId = workspace.teamId || null;
+    const key = teamId ?? '';
+    if (!groups.has(key))
+      groups.set(key, {
+        scope: teamId ? `team:${teamId}` : 'personal',
+        name: teamId ? teams.find((team) => team.teamId === teamId)?.name || '团队' : '个人空间',
+        rows: [],
+      });
+    groups.get(key)!.rows.push(workspace);
+  }
+  // 个人、公开团队、其余已读团队；组内保留服务端原排序。
+  const order = ['', PUBLIC_TEAM_ID, ...teams.map((team) => team.teamId)];
+  return [...groups.entries()]
+    .sort(([a], [b]) => {
+      const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
+      return rank(a) - rank(b);
+    })
+    .map(([, group]) => group);
+}
+
+/** 首页与顶部切换器共享查询范围，切换团队不改变当前会话或扩大读取权限。 */
 export default function WorkspaceHome({
   onSelect,
   onCreate,
@@ -21,84 +42,221 @@ export default function WorkspaceHome({
 }) {
   const list = useWorkspaceList();
   const directory = useTeams();
-  const [search, setSearch] = useState('');
-  const rows = list.rows.filter((row) => row.name.toLowerCase().includes(search.toLowerCase()));
+  const scope = directory.workspaceScope;
+  const [query, setQuery] = useState({ scope, text: '' });
+  useEffect(() => setQuery({ scope, text: '' }), [scope]);
+  const search = query.scope === scope ? query.text : '';
+  const rows = list.rows.filter((row) =>
+    row.name.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const groups = workspaceGroups(rows, directory.teams);
+  const team = scope.startsWith('team:')
+    ? directory.teams.find((item) => item.teamId === scope.slice(5))
+    : null;
+  const title =
+    scope === 'all'
+      ? '全部工作区'
+      : scope === 'personal'
+        ? '个人工作区'
+        : team?.name || '团队工作区';
+  const visibility =
+    scope === 'personal'
+      ? '仅你可见'
+      : scope === 'all'
+        ? '按空间归属分组'
+        : team?.isPublic || team?.teamId === PUBLIC_TEAM_ID
+          ? '所有用户与访客可协作'
+          : '团队成员可协作';
+
+  /** 空间选择只改变已有分页查询，创建入口随后沿用这一归属。 */
+  function scopeButton(
+    value: WorkspaceScope,
+    label: string,
+    icon: 'folder' | 'panels',
+    pending = false,
+  ) {
+    return (
+      <button
+        type="button"
+        className="workspace-space-button"
+        key={value}
+        aria-pressed={scope === value}
+        disabled={pending}
+        title={label}
+        onClick={() => directory.setWorkspaceScope(value)}
+      >
+        <Icon name={icon} />
+        <span>{label}</span>
+        {scope === value && <span className="workspace-space-marker" aria-hidden="true" />}
+      </button>
+    );
+  }
+
   return (
     <section className="workspace-home" aria-label="工作区">
       <div className="workspace-home-heading">
-        <h1>工作区</h1>
-        <div className="workspace-create-actions">
-          <Button disabled={disabled} onClick={() => openTeamCreation()}>
-            新建团队
-          </Button>
-          <Button type="primary" icon={<Icon name="plus" />} disabled={disabled} onClick={onCreate}>
-            新建工作区
-          </Button>
+        <div>
+          <h1>工作区</h1>
+          <p>个人项目与团队协作，各有空间。</p>
         </div>
+        <Button type="primary" icon={<Icon name="plus" />} disabled={disabled} onClick={onCreate}>
+          新建工作区
+        </Button>
       </div>
-      <div className="workspace-home-toolbar">
-        <WorkspaceScopeSelect />
-        <Input.Search
-          placeholder="筛选本页工作区"
-          aria-label="筛选本页工作区"
-          allowClear
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <Button
-          type="text"
-          icon={<Icon name="refresh" />}
-          aria-label="刷新工作区"
-          loading={list.loading}
-          onClick={list.reload}
-        />
-      </div>
-      {(list.error || directory.error) && (
-        <Alert type="error" showIcon title={list.error || directory.error} />
-      )}
-      <div className="workspace-home-list" aria-busy={list.loading}>
-        {list.loading ? (
-          <p className="empty" role="status">
-            正在加载工作区…
-          </p>
-        ) : !rows.length ? (
-          <p className="empty">{search ? '没有匹配的工作区' : '暂无工作区'}</p>
-        ) : (
-          rows.map((workspace) => (
-            <button
-              className="workspace-home-row"
-              key={workspace.workspaceId}
-              disabled={disabled}
-              onClick={() => onSelect(workspace.workspaceId)}
-            >
-              <Icon name="folder" />
-              <span className="workspace-home-name">
-                {workspace.name}
-                <WorkspaceAttribution workspace={workspace} />
-              </span>
-              {workspace.status !== 'ready' && (
-                <span className="workspace-home-status">
-                  {workspace.status === 'preparing'
-                    ? '准备中'
-                    : workspace.status === 'failed'
-                      ? '准备失败'
-                      : workspace.status}
+      <div className="workspace-home-layout">
+        <aside className="workspace-spaces" aria-label="空间导航">
+          <nav aria-label="工作区范围">
+            <div className="workspace-space-primary">
+              {scopeButton('all', '全部工作区', 'panels')}
+              {scopeButton('personal', '个人空间', 'folder')}
+            </div>
+            <div className="workspace-spaces-heading">
+              <span>团队空间</span>
+              <Tooltip title="新建团队">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="新建团队"
+                  icon={<Icon name="plus" />}
+                  disabled={disabled}
+                  onClick={() =>
+                    openTeamCreation((created) => {
+                      if (created) directory.setWorkspaceScope(`team:${created.teamId}`);
+                    })
+                  }
+                />
+              </Tooltip>
+            </div>
+            <div className="workspace-team-spaces" aria-busy={directory.loading}>
+              {directory.teams.map((item) =>
+                scopeButton(`team:${item.teamId}`, item.name, 'panels', directory.loading),
+              )}
+              {!directory.teams.length && (
+                <span className="workspace-spaces-empty">
+                  {directory.loading
+                    ? '正在加载团队…'
+                    : directory.error
+                      ? '团队加载失败'
+                      : '暂无团队'}
                 </span>
               )}
-              <Icon name="chevron" />
-            </button>
-          ))
-        )}
+            </div>
+          </nav>
+          {directory.error && (
+            <Button size="small" type="text" onClick={directory.reload}>
+              重新加载团队
+            </Button>
+          )}
+        </aside>
+        <div className="workspace-home-content">
+          <div className="workspace-home-toolbar">
+            <div className="workspace-scope-heading">
+              <h2>{title}</h2>
+              {!list.loading && !list.error && <span>{list.total} 个工作区</span>}
+              <small>{visibility}</small>
+            </div>
+            <div className="workspace-home-tools">
+              <Input
+                placeholder="筛选本页工作区"
+                aria-label="筛选本页工作区"
+                prefix={<Icon name="search" />}
+                allowClear
+                value={search}
+                onChange={(event) => setQuery({ scope, text: event.target.value })}
+              />
+              <Tooltip title="刷新工作区与团队">
+                <Button
+                  type="text"
+                  icon={<Icon name="refresh" />}
+                  aria-label="刷新工作区"
+                  loading={list.loading}
+                  onClick={list.reload}
+                />
+              </Tooltip>
+            </div>
+          </div>
+          {(list.error || directory.error) && (
+            <Alert type="error" showIcon title={list.error || directory.error} />
+          )}
+          <div className="workspace-home-list" aria-busy={list.loading}>
+            {list.loading ? (
+              <div className="workspace-home-loading" role="status" aria-label="正在加载工作区">
+                <Skeleton active paragraph={{ rows: 3 }} title={false} />
+              </div>
+            ) : list.error ? (
+              <div className="workspace-home-empty">
+                <Button onClick={list.reload}>重新加载工作区</Button>
+              </div>
+            ) : !rows.length ? (
+              <div className="workspace-home-empty">
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={search ? '没有匹配的工作区' : '此空间还没有工作区'}
+                />
+                {!search && (
+                  <Button disabled={disabled} onClick={onCreate} icon={<Icon name="plus" />}>
+                    新建工作区
+                  </Button>
+                )}
+              </div>
+            ) : (
+              groups.map((group) => (
+                <section
+                  className="workspace-home-group"
+                  key={group.scope}
+                  aria-label={`${group.name}工作区`}
+                >
+                  {scope === 'all' && (
+                    <div className="workspace-group-heading">
+                      <h3>{group.name}</h3>
+                      <span>本页 {group.rows.length} 项</span>
+                    </div>
+                  )}
+                  <div className="workspace-home-grid">
+                    {group.rows.map((workspace) => (
+                      <button
+                        type="button"
+                        className="workspace-home-row"
+                        key={workspace.workspaceId}
+                        disabled={disabled}
+                        onClick={() => onSelect(workspace.workspaceId)}
+                      >
+                        <span className="workspace-home-folder">
+                          <Icon name="folder" />
+                        </span>
+                        <span className="workspace-home-name">
+                          <strong>{workspace.name}</strong>
+                          <WorkspaceAttribution workspace={workspace} />
+                        </span>
+                        {workspace.status !== 'ready' && (
+                          <span className="workspace-home-status">
+                            {workspace.status === 'preparing'
+                              ? '准备中'
+                              : workspace.status === 'failed'
+                                ? '准备失败'
+                                : workspace.status}
+                          </span>
+                        )}
+                        <Icon name="chevron" />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
+          {list.total > 20 && (
+            <Pagination
+              current={list.number}
+              total={list.total}
+              pageSize={20}
+              showSizeChanger={false}
+              onChange={list.setNumber}
+              disabled={list.loading}
+            />
+          )}
+        </div>
       </div>
-      {list.total > 20 && (
-        <Pagination
-          current={list.number}
-          total={list.total}
-          pageSize={20}
-          showSizeChanger={false}
-          onChange={list.setNumber}
-        />
-      )}
     </section>
   );
 }
