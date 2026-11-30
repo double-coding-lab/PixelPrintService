@@ -738,3 +738,42 @@ test('真实在线编辑编译结果在关闭后供独立新副本复用', { tim
     /<html/i,
   );
 });
+
+for (const prefix of ['plazaedit-', 'workedit-', 'versionedit-']) {
+  test(`${prefix} exposes frozen image summaries without locator/config or editable binary content`, async (t) => {
+    const f = await fixture(t, prefix);
+    f.frozen.snapshot[1].objectLocator = {
+      url: 'https://images.example.com/original.png',
+      secret: 'PRIVATE_STORAGE_SECRET',
+      token: 'PRIVATE_TOKEN',
+    };
+    const draft = await f.service.create('alice', 'source-1');
+    assert.deepEqual(draft.images, [
+      {
+        path: 'public/a.png',
+        size: 5,
+        mimeType: 'image/png',
+        url: 'https://images.example.com/original.png',
+      },
+    ]);
+    assert.equal(
+      draft.files.some((file) => file.path === 'public/a.png'),
+      false,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(draft),
+      /PRIVATE_STORAGE_SECRET|PRIVATE_TOKEN|objectLocator|configSnapshot/,
+    );
+    const saved = await f.service.save('alice', 'source-1', draft.editId, {
+      baseRevision: draft.revision,
+      files: [{ path: 'src/App.tsx', content: 'updated' }],
+    });
+    assert.deepEqual(saved.images, draft.images);
+    await assert.rejects(f.service.get('bob', 'source-1', draft.editId), reason('EDIT_NOT_FOUND'));
+    f.revoke();
+    await assert.rejects(
+      f.service.get('alice', 'source-1', draft.editId),
+      reason('SOURCE_REVOKED'),
+    );
+  });
+}

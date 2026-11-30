@@ -1,3 +1,4 @@
+import { editImageResources, type EditImageResource } from './imageResources';
 import { createEditBuildRevision, editBuildKey, editBuildUnit } from './buildKey';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Transaction, type Sequelize } from 'sequelize';
@@ -34,6 +35,7 @@ export type EditDraft = Pick<
   | 'target'
   | 'expiresAt'
 > & {
+  images?: EditImageResource[];
   preview: {
     status: 'idle' | 'building' | 'ready' | 'failed';
     url?: string;
@@ -434,7 +436,7 @@ export function createEditService(
       });
     jobs.set(jobId, { controller, done });
   }
-  /** 公开结果只包含源码和 UI 状态，不泄露资产定位/固定配置/任务令牌。 */
+  /** 公开结果只含源码、只读图片摘要和 UI 状态，存储回执、配置及令牌保持私有。 */
   async function visible(record: EditRecord): Promise<EditDraft> {
     const { editId, revision, baseFileRevision, entries, entryPath, target, expiresAt } = record;
     const result: EditDraft = {
@@ -442,6 +444,7 @@ export function createEditService(
       revision,
       baseFileRevision,
       files: record.files.map((file) => ({ path: file.path, content: file.content })),
+      images: editImageResources(record.snapshot),
       entries: [...entries],
       entryPath,
       target,
