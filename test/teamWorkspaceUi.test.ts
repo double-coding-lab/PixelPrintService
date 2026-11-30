@@ -640,25 +640,13 @@ test(
       await evaluate(`document.querySelector('[aria-label="测试会话草稿"]').value`),
       '保留的草稿',
     );
-    await click('工作台');
-    await wait('!!document.querySelector(".workspace-switcher-trigger")');
-    await evaluate('document.querySelector(".workspace-switcher-trigger").click()');
-    await wait(
-      `!!document.querySelector('[aria-label="返回工作区列表"]')?.getClientRects().length`,
-    );
-    await evaluate(`document.querySelector('[aria-label="返回工作区列表"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="返回工作区"]').click()`);
     await wait(`document.querySelector('.ant-modal-confirm')`);
     await click('取消');
     await wait(`!document.querySelector('.ant-modal-confirm')`);
     assert.equal(await evaluate('location.pathname'), '/workbench/w1/sessions/s1');
     await input('[aria-label="测试会话草稿"]', '');
-    await click('工作台');
-    await wait('!!document.querySelector(".workspace-switcher-trigger")');
-    await evaluate('document.querySelector(".workspace-switcher-trigger").click()');
-    await wait(
-      `!!document.querySelector('[aria-label="返回工作区列表"]')?.getClientRects().length`,
-    );
-    await evaluate(`document.querySelector('[aria-label="返回工作区列表"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="返回工作区"]').click()`);
     await wait(`!!document.querySelector('.workspace-home-list')`);
     await click('个人空间');
     await wait(`document.querySelectorAll('.workspace-home-row').length===1`);

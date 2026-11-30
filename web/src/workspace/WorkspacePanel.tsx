@@ -15,6 +15,7 @@ export default function WorkspacePanel({
   workspaceId,
   sessionId,
   onSelect,
+  onBack,
   onDirty,
   onBusy,
   blocked,
@@ -23,6 +24,7 @@ export default function WorkspacePanel({
   workspaceId: string;
   sessionId: string;
   onSelect: (sessionId: string) => void;
+  onBack?: () => void;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
   blocked: boolean;
@@ -199,6 +201,17 @@ export default function WorkspacePanel({
     <section className="workspace-body">
       <div className="workspace-context">
         <div>
+          {onBack && (
+            <Button
+              type="text"
+              size="small"
+              aria-label="返回工作区"
+              title="返回工作区"
+              disabled={blocked}
+              onClick={onBack}
+              icon={<Icon name="arrow" style={{ transform: 'rotate(180deg)' }} />}
+            />
+          )}
           <Icon name="folder" />
           {editingName ? (
             <form className="session-name-edit" onSubmit={renameWorkspace}>

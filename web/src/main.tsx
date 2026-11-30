@@ -250,6 +250,7 @@ function App() {
             workspaceId={selection.workspaceId}
             sessionId={selection.sessionId}
             onSelect={(sessionId) => select(selection.workspaceId, sessionId)}
+            onBack={() => void select('')}
             onDirty={setDirty}
             onBusy={changeBusy}
             blocked={busy}
