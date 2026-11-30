@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 5
+revision: 6
 summary: "团队成员、共享工作区、操作者和凭据隔离"
 primary: feature
 confidence: inferred
@@ -57,3 +57,8 @@ confidence: inferred
 - 全部范围按个人、公开团队、其余团队分组，每组只统计当前页条目，组内保留原列表排序。未知或失权团队名称使用“团队”兜底，不从工作区推断私有团队名。团队和个人范围继续复用原服务端分页、鉴权及请求取消，晚到响应不能覆盖新范围。
 - 切换范围清空本页搜索；空态、读取失败与加载骨架独立展示。卡片使用紧凑双列，小屏单列；只改变归属展示和筛选，不变更工作区权限、默认公开团队或会话草稿保护。
 - 实现为 WorkspaceHome、workspaceHome.css；回归见 workspaceHomeBrowser 与 teamWorkspaceUi，覆盖分区、查询范围、创建归属、空态、竞态和窄屏。
+
+## 会话页返回工作区
+
+- 工作区会话页面包屑最左侧提供图标式“返回工作区”，悬停与可访问名称明确目的。点击通过主应用已有导航返回 `/workbench` 的工作区列表，沿用保存中禁用与未保存内容确认；不依赖浏览器历史，也不停止后台任务。
+- 入口由 WorkspacePanel 的 onBack 接至 main 的 select，teamWorkspaceUi 验证取消离开保留草稿、正常返回列表。
