@@ -274,6 +274,35 @@ test('frozen raster fallback checks MIME, rejects private/unsafe paths, and skip
   );
 });
 
+test('legacy generic binary receipts remain cover candidates without reading image bodies', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.version('legacy', 'alice');
+  const root = image('1_4', 'legacy-root');
+  root.objectLocator.mimeType = 'application/octet-stream';
+  f.insert('d2c_version_file', { versionId: 'legacy', ...root });
+  const result = await f.gallery.list('alice', 'mine');
+  assert.equal(result.rows[0].coverUrl, root.objectLocator.url);
+  assert.equal(coverQueries(f.queries, 'd2c_version_file').length, 1);
+  for (const path of [
+    'assets/cover.png',
+    'assets/cover.jpg',
+    'assets/cover.JPEG',
+    'assets/cover.webp',
+  ]) {
+    const file = raster(path);
+    file.objectLocator.mimeType = 'application/octet-stream';
+    assert.equal(workCoverUrl([file] as any), file.objectLocator.url);
+    assert.equal(workCoverUrl([{ ...file, sha256: sha('other') }] as any), null);
+    assert.equal(
+      workCoverUrl([
+        { ...file, objectLocator: { ...file.objectLocator, mimeType: 'text/html' } },
+      ] as any),
+      null,
+    );
+  }
+});
+
 test('empty lists skip the frozen file query and invalid pagination fails before querying', async (t) => {
   const f = fixture();
   t.after(() => f.db.close());
