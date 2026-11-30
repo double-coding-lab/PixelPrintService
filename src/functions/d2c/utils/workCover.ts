@@ -44,7 +44,9 @@ export function workCoverUrl(files: CoverFile[]): string | null {
         Array.isArray(locator) ||
         locator.size !== file.size ||
         locator.sha256 !== file.sha256 ||
-        (locator.mimeType != null && locator.mimeType !== mimeType)
+        (locator.mimeType != null &&
+          locator.mimeType !== 'application/octet-stream' &&
+          locator.mimeType !== mimeType)
       )
         return [];
       const url = assetUrl(locator);
