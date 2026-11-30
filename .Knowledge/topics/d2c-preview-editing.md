@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 24
+revision: 25
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -140,3 +140,10 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 - Docker浏览器镜像需同步打包layout.mjs；服务端、浏览器协议和Skill一起部署。真实Chromium回归覆盖百分比父级变窄、flex收缩、装饰层旁文字偏移、正确弹性布局及有界协议。检查耗时单独记录，端到端提速需同稿同配置实测。
 
 - 轻量布局支持显式`overflow:true`：同次截图检查容器scrollWidth/scrollHeight相对client尺寸的溢出，并沿用有限修复及证据保留；轮播、滚动容器、装饰外扩和省略号不自动套用溢出断言。
+
+## 在线编辑图片资源
+
+- 广场、作品库和个人作品的编辑副本在现有授权读取结果中提供可选images摘要：相对路径、大小、图片类型及无凭据公开直链；图片取自进入编辑时冻结的snapshot，保留来源授权、撤回与副本归属校验。存储回执、配置、正文引用和签名参数保持私有，无可用直链的图片显示预览不可用。
+- 左侧通过源码/图片切换资源目录；图片区提供路径搜索、懒加载缩略图、放大及原图链接。图片只读，不加入files写入集合或脏状态；中央源码编辑器保持挂载，查看图片、图片搜索和放大均不触发保存或构建。
+- 全文搜索快捷键和元素审查源码定位返回源码视图。旧接口缺少images时展示空图片区。新字段不需要表结构或存储迁移，也不向旧副本追加二进制正文。
+- 实现为edit/imageResources.ts、EditImageResources和EditWorkspace；回归见editImageResources、detachedEditor、editImageResourcesBrowser及editWorkspaceUi。
