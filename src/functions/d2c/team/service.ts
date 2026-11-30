@@ -36,7 +36,7 @@ export function createTeamService(mysql: Sequelize) {
       throw new TeamError(
         403,
         'PUBLIC_TEAM_MANAGED',
-        '公开团队自动包含所有用户，不支持手动增删成员',
+        '公共空间自动包含所有用户，不支持手动增删成员',
       );
     const row = await requireTeamMember(mysql, userId, id, transaction);
     if (!sameUser(row.createdUserId, userId))

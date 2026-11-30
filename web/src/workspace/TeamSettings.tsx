@@ -212,7 +212,7 @@ export function TeamSelect({
       />
       {value === PUBLIC_TEAM_ID && (
         <p className="muted">
-          公开团队中的工作区向所有用户和访客开放协作；Figma及模型凭据各自使用。
+          公共空间中的工作区向所有用户和访客开放协作；Figma及模型凭据各自使用。
         </p>
       )}
     </>
@@ -241,7 +241,7 @@ export function TeamMembers({
   if (team.isPublic)
     return (
       <p className="muted">
-        所有登录用户和访客自动加入，可共同编辑公开团队工作区与会话；凭据各自独立。
+        所有登录用户和访客自动加入，可共同编辑公共空间工作区与会话；凭据各自独立。
       </p>
     );
   return (

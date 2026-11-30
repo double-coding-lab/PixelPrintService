@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Pagination, Skeleton, Tooltip } from 'antd';
-import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
+import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../src/shared/publicTeam';
 import Icon from '../components/Icon';
 import { openTeamCreation, useTeams, useWorkspaceList, WorkspaceAttribution } from './TeamSettings';
 import type { Team, Workspace, WorkspaceScope } from './types';
@@ -42,6 +42,7 @@ export default function WorkspaceHome({
 }) {
   const list = useWorkspaceList();
   const directory = useTeams();
+  const teams = directory.teams.filter((item) => item.teamId !== PUBLIC_TEAM_ID);
   const scope = directory.workspaceScope;
   const [query, setQuery] = useState({ scope, text: '' });
   useEffect(() => setQuery({ scope, text: '' }), [scope]);
@@ -109,6 +110,13 @@ export default function WorkspaceHome({
             <div className="workspace-space-primary">
               {scopeButton('all', '全部工作区', 'panels')}
               {scopeButton('personal', '个人空间', 'folder')}
+              {scopeButton(
+                `team:${PUBLIC_TEAM_ID}`,
+                PUBLIC_TEAM_NAME,
+                'panels',
+                directory.loading ||
+                  !directory.teams.some((item) => item.teamId === PUBLIC_TEAM_ID),
+              )}
             </div>
             <div className="workspace-spaces-heading">
               <span>团队空间</span>
@@ -128,10 +136,10 @@ export default function WorkspaceHome({
               </Tooltip>
             </div>
             <div className="workspace-team-spaces" aria-busy={directory.loading}>
-              {directory.teams.map((item) =>
+              {teams.map((item) =>
                 scopeButton(`team:${item.teamId}`, item.name, 'panels', directory.loading),
               )}
-              {!directory.teams.length && (
+              {!teams.length && (
                 <span className="workspace-spaces-empty">
                   {directory.loading
                     ? '正在加载团队…'

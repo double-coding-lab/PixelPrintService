@@ -39,7 +39,7 @@ test(
     const baseCss = await readFile('web/src/styles.css', 'utf8');
     const teamCss = await readFile('web/src/workspace/team.css', 'utf8');
     const teams = [
-      { teamId: 'pixelprint-public', name: '公开团队', isPublic: true },
+      { teamId: 'pixelprint-public', name: '公共空间', isPublic: true },
       { teamId: 'team-design', name: '设计团队' },
       { teamId: 'team-code', name: '研发团队' },
     ];
@@ -96,13 +96,25 @@ test(
     await page.waitForFunction(() => document.querySelectorAll('.workspace-home-row').length === 3);
     assert.deepEqual(await page.locator('.workspace-group-heading h3').allTextContents(), [
       '个人空间',
-      '公开团队',
+      '公共空间',
       '设计团队',
     ]);
     assert.equal(
       await page.locator('.workspace-spaces button[aria-pressed="true"]').innerText(),
       '全部工作区',
     );
+    assert.deepEqual(
+      await page.locator('.workspace-space-primary .workspace-space-button').allTextContents(),
+      ['全部工作区', '个人空间', '公共空间'],
+    );
+    assert.equal(
+      await page
+        .locator('.workspace-team-spaces')
+        .getByRole('button', { name: '公共空间', exact: true })
+        .count(),
+      0,
+    );
+
     await mkdir('.runtime', { recursive: true });
     await page.screenshot({ path: '.runtime/workspace-home-desktop.png', fullPage: true });
     const nav = page.getByRole('navigation', { name: '工作区范围' });
@@ -150,7 +162,7 @@ test(
       true,
     );
     await page.screenshot({ path: '.runtime/workspace-home-mobile.png', fullPage: true });
-    await nav.getByRole('button', { name: '公开团队', exact: true }).click();
+    await nav.getByRole('button', { name: '公共空间', exact: true }).click();
     await page.waitForFunction(
       () =>
         document.querySelector('.workspace-home-list')?.textContent?.includes('粉丝票') &&
