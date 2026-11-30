@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 28
+revision: 29
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -148,3 +148,4 @@ confidence: inferred
 - 显式主题和rootNodeId覆盖仅影响本次调用，多设计根按文件及节点共同区分；多个候选不采用最后读取顺序。主稿已明确时可用fetch-node的bindSession=true，完整读取成功后按租约保存空绑定，已有主稿保持不变。缺失、歧义或非法显式地址返回FIGMA_ARGUMENT_CONFLICT供模型补参，原取消、租约、凭据及存储门禁继续生效。
 - 绑定事件只投影安全名称或地址，前端按会话及seq实时更新；私有恢复身份锚点随绑定保存，首次补齐主稿后保持原子任务namespace。执行子任务冻结委派时目标，工具排队执行时复核；目标变化交回父任务，纯源码子任务保持可用。部署后适用于已有会话的后续轮次，无新增表、配置或工作区资源升级；历史失败记录保持原样。
 - 实现及回归：run/designContext.ts、persistence.ts、tools.ts；test/designContext.test.ts、designContextRuntime.test.ts、sessionDesignRecovery.test.ts和designBindingEvents.test.ts。
+- 子工具向旧能力转发figma或rules时，没有可信设计范围须保持原两参数调用；仅真实提供设计目标或委派根时传第三参数。原参数及权限白名单保持，回归使用subagentCapabilities、subagentRuleChecks和designContextRuntime，缺省参数不以显式undefined替代。
