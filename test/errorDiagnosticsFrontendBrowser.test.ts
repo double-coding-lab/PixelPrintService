@@ -264,13 +264,15 @@ test(
     await update({ open: true });
     await waitReady();
     const toggle = region.getByRole('button', { name: '执行错误', exact: true });
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(await region.getByRole('combobox', { name: '错误分类' }).isVisible(), false);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await region.getByRole('combobox', { name: '错误分类' }).isVisible(), true);
+    assert.equal(await region.locator('.error-diagnostics-records').getAttribute('open'), null);
+    assert.equal(await region.getByRole('list', { name: '错误记录' }).isVisible(), false);
+    await region.locator('.error-diagnostics-records > summary').click();
     const sections = await page
       .locator('[aria-label="模型用量"], [aria-label="执行错误诊断"]')
       .evaluateAll((nodes: Element[]) => nodes.map((node) => node.getAttribute('aria-label')));
     assert.deepEqual(sections, ['模型用量', '执行错误诊断']);
-    await toggle.click();
     assert.equal(errorCalls()[0].searchParams.has('runId'), false);
     assert.match(
       (await region.getByRole('combobox', { name: '错误分类' }).textContent()) ?? '',
@@ -285,8 +287,8 @@ test(
     assert.match(await region.innerText(), /run-old|覆盖不完整|当前列表尚未完整加载/);
     assert.equal(await region.locator('img').count(), 0);
     assert.doesNotMatch(await region.innerText(), /PRIVATE_/);
-    const details = region.locator('details').first();
-    await details.locator('summary').click();
+    const details = region.locator('.error-diagnostic-record details').first();
+    await details.locator(':scope > summary').click();
     assert.equal(await details.getAttribute('open'), '');
     await region.getByRole('button', { name: '复制排查信息' }).click();
     await region.getByText('排查信息已复制', { exact: true }).waitFor();
@@ -398,8 +400,8 @@ test(
     await page.locator('.ant-select-item-option').filter({ hasText: 'run-b' }).click();
     await waitRequest(previous + 3);
     await waitReady();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await region.locator('.error-diagnostics-records > summary').click();
     assert.equal(await region.getByRole('combobox', { name: '错误轮次' }).inputValue(), 'session');
     assert.equal(errorCalls().at(-1)!.searchParams.has('runId'), false);
     await region.getByRole('combobox', { name: '错误轮次' }).selectOption('current');
@@ -493,8 +495,8 @@ test(
     for (const finish of held.splice(0)) finish();
     hold = null;
     await page.waitForLoadState('networkidle');
-    await toggle.click();
-    await region.locator('summary').click();
+    await region.locator('.error-diagnostics-records > summary').click();
+    await region.locator('.error-diagnostic-record details > summary').click();
     await region.getByRole('button', { name: '复制排查信息' }).click();
     assert.match(await page.evaluate(() => (window as any).copied), /sessionId: session-b/);
     // 前序轮次不在最近10轮菜单中，仍沿只读runId查询进入，不发任何恢复或模型请求。

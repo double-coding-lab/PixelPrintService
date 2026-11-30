@@ -383,6 +383,9 @@ export function ErrorDiagnosticsResults({
   error,
   expanded,
   onToggle,
+  children,
+  recordsExpanded = false,
+  onRecordsToggle,
   filtered = false,
 }: {
   filtered?: boolean;
@@ -391,6 +394,9 @@ export function ErrorDiagnosticsResults({
   error: string;
   expanded: ReadonlySet<string>;
   onToggle: (id: string, open: boolean) => void;
+  children?: React.ReactNode;
+  recordsExpanded?: boolean;
+  onRecordsToggle?: (open: boolean) => void;
 }) {
   const available = snapshot && !loading && !error;
   const counts = snapshot?.filteredCounts ?? (filtered ? null : snapshot);
@@ -439,34 +445,47 @@ export function ErrorDiagnosticsResults({
               {snapshot.items.length.toLocaleString()} 条
             </p>
           )}
-          <ol className="error-diagnostic-list" aria-label="错误记录">
-            {snapshot.items.map((item) => (
-              <ErrorRecord
-                key={item.id}
-                item={item}
-                sessionId={snapshot.sessionId}
-                expanded={expanded.has(item.id)}
-                onToggle={(open) => onToggle(item.id, open)}
-              />
-            ))}
-          </ol>
-          {available && !snapshot.items.length && (
-            <p>
-              {snapshot.hasMore
-                ? '本页暂无记录，请继续加载。'
-                : snapshot.coverage.complete
-                  ? '已保存事件中暂无匹配的错误记录。'
-                  : '已扫描事件中暂无匹配记录，其他历史尚未覆盖。'}
-            </p>
-          )}
-          {snapshot.hasMore && (
-            <p className="diagnostics-note">还有更早记录，当前列表尚未完整加载。</p>
-          )}
-          {available && !snapshot.hasMore && (
-            <p className="diagnostics-note">
-              当前快照的可用记录已加载；历史范围仍以保存事件和覆盖情况为准。
-            </p>
-          )}
+          <details className="error-diagnostics-records" open={recordsExpanded}>
+            <summary
+              onClick={(event) => {
+                if (onRecordsToggle) {
+                  event.preventDefault();
+                  onRecordsToggle(!recordsExpanded);
+                }
+              }}
+            >
+              错误明细 <span>已加载 {snapshot.items.length.toLocaleString()} 条</span>
+            </summary>
+            <ol className="error-diagnostic-list" aria-label="错误记录">
+              {snapshot.items.map((item) => (
+                <ErrorRecord
+                  key={item.id}
+                  item={item}
+                  sessionId={snapshot.sessionId}
+                  expanded={expanded.has(item.id)}
+                  onToggle={(open) => onToggle(item.id, open)}
+                />
+              ))}
+            </ol>
+            {available && !snapshot.items.length && (
+              <p>
+                {snapshot.hasMore
+                  ? '本页暂无记录，请继续加载。'
+                  : snapshot.coverage.complete
+                    ? '已保存事件中暂无匹配的错误记录。'
+                    : '已扫描事件中暂无匹配记录，其他历史尚未覆盖。'}
+              </p>
+            )}
+            {snapshot.hasMore && (
+              <p className="diagnostics-note">还有更早记录，当前列表尚未完整加载。</p>
+            )}
+            {available && !snapshot.hasMore && (
+              <p className="diagnostics-note">
+                当前快照的可用记录已加载；历史范围仍以保存事件和覆盖情况为准。
+              </p>
+            )}
+            {children}
+          </details>
         </>
       )}
     </>
@@ -495,7 +514,8 @@ export function ErrorDiagnosticsPanel(props: Props) {
 /** 单请求代次同时保护首屏和分页；卸载、筛选和刷新均取消旧请求。 */
 function SessionErrorDiagnostics({ sessionId, runId, revision }: Props) {
   const contentId = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const [recordsExpanded, setRecordsExpanded] = useState(false);
   const [onlyRun, setOnlyRun] = useState(false);
   const [category, setCategory] = useState<DiagnosticErrorCategory | ''>('');
   const [scope, setScope] = useState<DiagnosticError['scope'] | ''>('');
@@ -725,6 +745,8 @@ function SessionErrorDiagnostics({ sessionId, runId, revision }: Props) {
           loading={loading}
           error={state.key === key ? state.error : ''}
           expanded={expanded}
+          recordsExpanded={recordsExpanded}
+          onRecordsToggle={setRecordsExpanded}
           onToggle={(itemId, open) =>
             setExpanded((current) => {
               if (current.has(itemId) === open) return current;
@@ -734,28 +756,29 @@ function SessionErrorDiagnostics({ sessionId, runId, revision }: Props) {
               return next;
             })
           }
-        />
-        {state.pageError && (
-          <p role="alert" className="error-diagnostic-warning">
-            {state.pageError}
-          </p>
-        )}
-        {snapshot?.hasMore && (
-          <button
-            type="button"
-            className="error-diagnostic-button"
-            onClick={state.pageExpired ? () => setRefresh((value) => value + 1) : loadMore}
-            disabled={loading || !!state.error || state.paging}
-          >
-            {state.paging
-              ? '正在加载更早错误…'
-              : state.pageExpired
-                ? '刷新并重新读取错误'
-                : state.pageError
-                  ? '重试加载更早错误'
-                  : '加载更早错误'}
-          </button>
-        )}
+        >
+          {state.pageError && (
+            <p role="alert" className="error-diagnostic-warning">
+              {state.pageError}
+            </p>
+          )}
+          {snapshot?.hasMore && (
+            <button
+              type="button"
+              className="error-diagnostic-button"
+              onClick={state.pageExpired ? () => setRefresh((value) => value + 1) : loadMore}
+              disabled={loading || !!state.error || state.paging}
+            >
+              {state.paging
+                ? '正在加载更早错误…'
+                : state.pageExpired
+                  ? '刷新并重新读取错误'
+                  : state.pageError
+                    ? '重试加载更早错误'
+                    : '加载更早错误'}
+            </button>
+          )}
+        </ErrorDiagnosticsResults>
       </div>
     </section>
   );

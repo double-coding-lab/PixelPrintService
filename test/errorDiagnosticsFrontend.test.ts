@@ -98,7 +98,8 @@ test('服务器总计与分页、历史范围和覆盖不完整均显式展示�
     '复制排查信息',
   ])
     assert.ok(html.includes(text), text);
-  assert.equal((html.match(/<details/g) ?? []).length, 1);
+  assert.equal((html.match(/<details/g) ?? []).length, 2);
+  assert.match(html, /<details class="error-diagnostics-records">/);
   assert.doesNotMatch(html, /PRIVATE_MESSAGE|rawStack|Invalid Date/);
 });
 
@@ -296,8 +297,8 @@ test('生产面板初始 SSR 为全部会话且统计未知，无副作用请求
   assert.match(html, /aria-label="执行错误诊断"/);
   assert.match(html, /<option value="session" selected="">会话全部轮次/);
   assert.match(html, /当前所选轮次（—） · new-run/);
-  assert.match(html, /aria-expanded="false"/);
-  assert.match(html, /hidden=""/);
+  assert.match(html, /aria-expanded="true"/);
+  assert.doesNotMatch(html, /hidden=""/);
   assert.match(html, /统计尚未确认/);
   assert.doesNotMatch(html, /<strong>0<|<details/);
 });

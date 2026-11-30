@@ -715,6 +715,19 @@
   color: #858d9a;
   font-size: 10px;
 }
+.error-diagnostics-records > summary {
+  padding: 12px 0;
+  border-top: 1px solid #e7ebf1;
+  color: #526078;
+  cursor: pointer;
+  font-weight: 500;
+}
+.error-diagnostics-records > summary > span {
+  margin-left: 8px;
+  color: #8b95a5;
+  font-size: 11px;
+  font-weight: 400;
+}
 .error-diagnostic-record details {
   margin-top: 12px;
 }
