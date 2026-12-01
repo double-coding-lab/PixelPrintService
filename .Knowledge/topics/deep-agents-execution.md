@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 44
+revision: 45
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断"
 primary: module
 confidence: inferred
@@ -248,3 +248,11 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 
 - 原因不明的HTTP 400（空原因或via_upstream且无具体code/type/param）在主/子模型调用内最多追加两次，分别等待1秒、3秒；与临时故障共用原重试预算，摘要仍最多两次尝试。明确的上下文、思考字段、工具配对、图片或参数拒绝，以及401/403/404、取消、失租、存储及共享预算异常保持终止。
 - 重试复用成功工具结果及原图片，带图的未知400不额外触发图片降级重试；每次实际请求独立保存operationId、retryIndex和经过校验的gatewayRequestId，缺失编号保持缺失。失败记录在恢复成功后仍保留，等待受停止信号、租约、轮次时限及请求上限约束。
+
+## 模型请求编码与诊断
+
+- Chat Completions 在 SDK 序列化后的统一请求出口检查所有字符串值，仅将孤立 UTF-16 代理字符替换为 U+FFFD；完整中文、emoji、字面反斜杠及代码中的转义保持原样。对象键异常时拒绝发送，避免重名覆盖；显式 Content-Length 按实际发送字节更新。
+- 修复只作用于瞬时请求副本，覆盖主/子模型、摘要和旧检查点恢复；原始历史、源码和已保存产物保留。流式展示与脱敏尾部截断保持代理对完整，跨分片字符等完整后展示；文本分页和摘要切片继续维持现有完整字符边界。
+- 模型事件保存 requestEncoding 的字节数、SHA256、修复字符/字符串数及最多32个消息索引；失败时通过请求隔离的内存摘要进入后台 diagnostics，结合 gatewayRequestId 核对转发。摘要不含正文、凭据、任意对象键名或完整 URL。
+- 上游 json_parse_error、明确 JSON/Unicode 解析拒绝及本地编码异常分类为 MODEL_REQUEST_ENCODING_FAILED，固定展示“模型请求编码错误”；明确编码拒绝停止无效重试，未知400与临时网络故障继续遵守原有限重试。编码防护不能证明网关改写已修复，也不把所有400归因为字符问题。
+- 验证入口 test/modelRequestEncoding.test.ts 覆盖真实SDK出站修复、历史原文保留、诊断脱敏、停止重试和跨分片emoji；无需新SQL、配置或真实付费模型调用。
