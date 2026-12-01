@@ -144,7 +144,7 @@
       "topics": [
         "d2c-team-collaboration"
       ],
-      "summary": "团队成员、共享工作区、操作者和凭据隔离"
+      "summary": "团队成员、工作区会话管理权限、创建人与凭据隔离"
     },
     {
       "task": "d2c-session-plaza",
