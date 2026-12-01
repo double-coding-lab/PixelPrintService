@@ -252,3 +252,37 @@ test('Bearer 仍核对工作区访问与本人凭据，不能省略写标记或�
   assert.equal(f.tables.D2cSession.length, before);
   assert.equal(f.tables.D2cRun.length, 0);
 });
+
+test('个人设计会话未传Figma编号时补选本人凭据，缺失时不创建任务', async (t) => {
+  const f = await fixture(t);
+  const input = { target: 'h5', figmaUrl: 'https://www.figma.com/design/AbC123/demo?node-id=1-2' };
+  const response = await f.app.inject({
+    method: 'POST',
+    url: '/api/d2c/workspaces/workspace-a/sessions',
+    headers: f.headers(),
+    payload: input,
+  });
+  assert.equal(response.statusCode, 201, response.body);
+  assert.equal(f.tables.D2cRun[0].credentialId, f.figmaId);
+  assert.equal(f.tables.D2cRun[0].modelSnapshot.modelCredentialId, f.modelId);
+  const g = await fixture(t);
+  g.tables.D2cCredential.find((row) => row.credentialId === g.figmaId)!.status = 'revoked';
+  g.tables.D2cCredential.push({
+    credentialId: 'other-figma',
+    ownerUserId: 'employee-b',
+    kind: 'figma',
+    status: 'active',
+    revision: 99,
+  });
+  const before = g.tables.D2cSession.length;
+  const denied = await g.app.inject({
+    method: 'POST',
+    url: '/api/d2c/workspaces/workspace-a/sessions',
+    headers: g.headers(),
+    payload: input,
+  });
+  assert.equal(denied.statusCode, 422, denied.body);
+  assert.equal(denied.json().data.reason, 'CREDENTIAL_UNAVAILABLE');
+  assert.equal(g.tables.D2cSession.length, before);
+  assert.equal(g.tables.D2cRun.length, 0);
+});

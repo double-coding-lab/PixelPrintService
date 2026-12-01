@@ -568,3 +568,23 @@ test('管理员删除也保留 busy/未结束运行门禁，软删除不删除�
   assert.equal(f.tables.D2cTimeline.length, 1);
   assert.equal(f.tables.D2cRun.length, 1);
 });
+
+test('个人CLI工作区隐藏删除与归属入口，仍可删除其中本人或旧会话', async () => {
+  const f = await fixture('personal');
+  const id = `cli-${'a'.repeat(40)}-0`;
+  f.tables.D2cWorkspace[0].workspaceId = id;
+  f.tables.D2cSession[0].workspaceId = id;
+  f.tables.D2cSession[0].createdUserId = null;
+  const workspace = await f.workspaces.get('employee-a', id);
+  assert.equal(workspace.canDelete, false);
+  assert.equal(workspace.canChangeTeam, false);
+  await assert.rejects(
+    f.workspaces.remove('employee-a', id),
+    (error: any) => error.reason === 'CLI_WORKSPACE_PROTECTED',
+  );
+  const session = await f.sessions.get('employee-a', 'session-a');
+  assert.equal(session.canDelete, true);
+  await f.sessions.remove('employee-a', 'session-a');
+  assert.ok(f.tables.D2cSession[0].deletedAt);
+  assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
+});
