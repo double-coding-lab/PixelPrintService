@@ -124,9 +124,12 @@ function App() {
     };
   }, []);
 
-  async function select(workspaceId: string, sessionId = '') {
+  async function select(workspaceId: string, sessionId = '', replace = false) {
     return (
-      (await navigation.current?.navigate({ view: 'workbench', workspaceId, sessionId })) ?? false
+      (await navigation.current?.navigate(
+        { view: 'workbench', workspaceId, sessionId },
+        replace,
+      )) ?? false
     );
   }
 
@@ -249,7 +252,7 @@ function App() {
             key={selection.workspaceId}
             workspaceId={selection.workspaceId}
             sessionId={selection.sessionId}
-            onSelect={(sessionId) => select(selection.workspaceId, sessionId)}
+            onSelect={(sessionId, replace) => select(selection.workspaceId, sessionId, replace)}
             onBack={() => void select('')}
             onDirty={setDirty}
             onBusy={changeBusy}

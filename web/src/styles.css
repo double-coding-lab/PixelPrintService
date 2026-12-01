@@ -1711,6 +1711,13 @@ summary::-webkit-details-marker {
   min-height: 360px;
   padding: 32px;
 }
+.workspace-empty-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 440px);
+}
 .workspace-empty .welcome-cta {
   min-height: 36px;
 }

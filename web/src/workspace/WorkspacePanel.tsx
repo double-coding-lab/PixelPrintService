@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, App, Button, Input, Modal, Radio } from 'antd';
+import { Alert, App, Button, Input, Modal, Radio, Skeleton } from 'antd';
 import { data, errorMessage, id } from './api';
 import { useList } from './useList';
 import { useConfirm } from '../components/useConfirm';
@@ -23,7 +23,7 @@ export default function WorkspacePanel({
 }: {
   workspaceId: string;
   sessionId: string;
-  onSelect: (sessionId: string) => void;
+  onSelect: (sessionId: string, replace?: boolean) => void;
   onBack?: () => void;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
@@ -44,6 +44,7 @@ export default function WorkspacePanel({
   const [pending, setPending] = useState(false);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
+  const defaultResolved = useRef(false);
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<Target>('h5');
   const [figmaUrl, setFigmaUrl] = useState('');
@@ -64,6 +65,33 @@ export default function WorkspacePanel({
     )
       setTeamId(null);
   }, [directory.loading, directory.error, directory.teams, teamId]);
+
+  /** 只在首次进入无会话定位的工作区时选默认项，深链、翻页和手动选择保持原定位。 */
+  useEffect(() => {
+    if (defaultResolved.current) return;
+    if (sessionId) {
+      defaultResolved.current = true;
+      return;
+    }
+    if (blocked || pending || !workspace || list.loading || list.error || list.number !== 1) return;
+    if (list.rows.length) {
+      defaultResolved.current = true;
+      onSelect(list.rows[0].sessionId, true);
+    } else if (workspace.status === 'ready') {
+      defaultResolved.current = true;
+      setCreating(true);
+    }
+  }, [
+    sessionId,
+    blocked,
+    pending,
+    workspace,
+    list.loading,
+    list.error,
+    list.number,
+    list.rows,
+    onSelect,
+  ]);
 
   /** 保存工作区名称后通知共享列表刷新，不重建会话或清空聊天草稿。 */
   async function renameWorkspace(event: FormEvent) {
@@ -479,10 +507,27 @@ export default function WorkspacePanel({
             onNameChange={(id, name) => list.updateRow((row) => row.sessionId === id, { name })}
           />
         ) : (
-          <div className="workspace-empty">
-            <button className="welcome-cta" disabled={blocked} onClick={() => setCreating(true)}>
-              <Icon name="plus" /> 新建会话
-            </button>
+          <div className="workspace-empty" aria-busy={list.loading || !workspace}>
+            {list.loading ? (
+              <div className="workspace-empty-content" role="status" aria-label="正在加载默认会话">
+                <Skeleton active paragraph={{ rows: 3 }} />
+              </div>
+            ) : list.error ? (
+              <Button onClick={list.reload}>重新加载会话</Button>
+            ) : (
+              <div className="workspace-empty-content">
+                <p className="muted">
+                  {list.rows.length ? '正在打开会话…' : '创建第一个会话，开始设计与生成。'}
+                </p>
+                <button
+                  className="welcome-cta"
+                  disabled={blocked || workspace?.status !== 'ready'}
+                  onClick={() => setCreating(true)}
+                >
+                  <Icon name="plus" /> 新建会话
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
