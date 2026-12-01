@@ -261,6 +261,7 @@ function App() {
         ) : (
           <WorkspaceHome
             disabled={busy}
+            onBusy={changeBusy}
             onSelect={(workspaceId) => void select(workspaceId)}
             onCreate={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
           />

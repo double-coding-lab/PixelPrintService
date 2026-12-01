@@ -180,6 +180,24 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
+.workspace-home-card {
+  position: relative;
+  min-width: 0;
+}
+.workspace-home-card .workspace-home-row {
+  padding-right: 58px;
+}
+.workspace-home-card .workspace-home-delete {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #929ba9;
+}
+.workspace-home-card .workspace-home-delete:not(:disabled):hover {
+  color: #c94646;
+  background: #fff1f0;
+}
 .workspace-home-row {
   display: flex;
   align-items: center;

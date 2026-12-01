@@ -26,8 +26,8 @@ test(
       stdin: {
         resolveDir: process.cwd(),
         loader: 'tsx',
-        contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ConfigProvider}from'antd';import WorkspaceHome from'./web/src/workspace/WorkspaceHome';import{TeamProvider,useTeams}from'./web/src/workspace/TeamSettings';
-    function Fixture(){const d=useTeams();return <WorkspaceHome disabled={false} onSelect={id=>window.selectedWorkspace=id} onCreate={()=>window.createdScope=d.workspaceScope}/>};createRoot(document.getElementById('root')).render(<ConfigProvider><TeamProvider><Fixture/></TeamProvider></ConfigProvider>);`,
+        contents: `import React from 'react';import{createRoot}from'react-dom/client';import{App,ConfigProvider}from'antd';import zhCN from'antd/locale/zh_CN';import WorkspaceHome from'./web/src/workspace/WorkspaceHome';import{TeamProvider,useTeams}from'./web/src/workspace/TeamSettings';
+    function Fixture(){const d=useTeams();const[busy,setBusy]=React.useState(false);return <WorkspaceHome disabled={busy} onBusy={setBusy} onSelect={id=>window.selectedWorkspace=id} onCreate={()=>window.createdScope=d.workspaceScope}/>};createRoot(document.getElementById('root')).render(<ConfigProvider locale={zhCN} button={{autoInsertSpace:false}}><App><TeamProvider><Fixture/></TeamProvider></App></ConfigProvider>);`,
       },
       bundle: true,
       write: false,
@@ -50,6 +50,8 @@ test(
     ];
     const requests: string[] = [];
     let holdDesign = false;
+    let deleteFailure = true;
+    let deleteRequests = 0;
     const server = createServer((req, res) => {
       const url = new URL(req.url!, 'http://localhost');
       if (url.pathname === '/app.js' || url.pathname === '/app.css') {
@@ -61,6 +63,17 @@ test(
             : bundle.outputFiles.find((f) => f.path.endsWith('.js'))!.text,
         );
       } else if (url.pathname.startsWith('/api/d2c')) {
+        if (req.method === 'DELETE') {
+          deleteRequests++;
+          res.setHeader('Content-Type', 'application/json');
+          if (deleteFailure) {
+            res.statusCode = 409;
+            return res.end(JSON.stringify({ success: false, resultMessage: '工作区有未结束任务' }));
+          }
+          const index = rows.findIndex((row) => url.pathname.endsWith('/' + row.workspaceId));
+          rows.splice(index, 1);
+          return res.end(JSON.stringify({ success: true, data: { deleted: true } }));
+        }
         requests.push(url.pathname + url.search);
         res.setHeader('Content-Type', 'application/json');
         if (url.pathname.endsWith('/teams'))
@@ -169,5 +182,20 @@ test(
         document.querySelectorAll('.workspace-home-row').length === 1,
     );
     assert.ok(requests.some((url) => url.includes('teamId=pixelprint-public')));
+
+    // 删除入口独立于进入卡片；取消不写入，失败保留工作区，成功刷新列表。
+    await page.getByRole('button', { name: '删除工作区：粉丝票', exact: true }).click();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(deleteRequests, 0);
+    await page.getByRole('button', { name: '删除工作区：粉丝票', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '删除工作区', exact: true }).click();
+    await page.getByText('工作区有未结束任务', { exact: true }).waitFor();
+    assert.equal(await page.locator('.workspace-home-row').count(), 1);
+    assert.equal(await page.evaluate(() => (window as any).selectedWorkspace), 'team-page');
+    deleteFailure = false;
+    await page.getByRole('button', { name: '删除工作区：粉丝票', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '删除工作区', exact: true }).click();
+    await page.getByText('此空间还没有工作区', { exact: true }).waitFor();
+    assert.equal(deleteRequests, 2);
   },
 );
