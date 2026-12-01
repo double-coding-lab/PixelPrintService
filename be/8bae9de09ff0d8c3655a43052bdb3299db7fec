@@ -1,0 +1,54 @@
+web/src/workspace/WorkspaceHome.tsx
+  s_f084de538b079d::t_4b589aad5b6902 280-289,302-315
+web/src/workspace/types.ts
+  s_e16f52fd1de115::t_9079e39efc5fe0 28-30,41-42
+web/src/workspace/WorkspaceSwitcher.tsx
+  s_f084de538b079d::t_4b589aad5b6902 255-260,262-272
+web/src/workspace/SessionPanel.tsx
+  s_e16f52fd1de115::t_b7aa78f21fa8d7 1-2,153,628,662
+  s_f084de538b079d::t_4b589aad5b6902 661,663,674-676
+test/teamWorkspaceUi.test.ts
+  s_f084de538b079d::t_4b589aad5b6902 655,752
+web/src/workspace/SessionMenuItem.tsx
+  s_f084de538b079d::t_4b589aad5b6902 51
+  s_e16f52fd1de115::t_b7aa78f21fa8d7 1,63,94-95
+test/managementBrowser.test.ts
+  s_f084de538b079d::t_4b589aad5b6902 1-237
+web/src/workspace/managementPermissions.ts
+  s_e16f52fd1de115::t_9079e39efc5fe0 1-13
+test/managementUi.test.ts
+  s_f084de538b079d::t_4b589aad5b6902 1-110
+web/src/workspace/creatorLabel.ts
+  s_e16f52fd1de115::t_9079e39efc5fe0 1-7
+test/workspaceHomeBrowser.test.ts
+  s_f084de538b079d::t_4b589aad5b6902 47-75
+web/src/workspace/team.css
+  s_e16f52fd1de115::t_b7aa78f21fa8d7 116-142
+web/src/workspace/WorkspacePanel.tsx
+  s_f084de538b079d::t_4b589aad5b6902 2-6,279-282,294-298,482-492
+  s_e16f52fd1de115::t_b7aa78f21fa8d7 1,105,134,155,250,283,301,472
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "be8bae9de09ff0d8c3655a43052bdb3299db7fec",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
