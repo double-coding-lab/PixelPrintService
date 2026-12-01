@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fontFacesSchema } from './fontFaces';
 import { contentStorageSchema } from '../functions/d2c/content/runtime';
 import { checkpointStorageSchema } from '../functions/d2c/content/checkpointRuntime';
 import { z } from 'zod';
@@ -84,6 +85,7 @@ const workRootSchema = z
 const runtimeSchema = z.object({
   modelConfigs: modelConfigsSchema,
   d2c: z.object({
+    fontFaces: fontFacesSchema.optional(),
     imageVariants: z.object({ enabled: z.boolean().default(true) }).optional(),
     execution: z
       .object({

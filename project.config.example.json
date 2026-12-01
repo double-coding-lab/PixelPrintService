@@ -102,7 +102,57 @@
           "activeKeyId": "checkpoint-primary",
           "keys": {}
         }
-      }
+      },
+      "fontFaces": [
+        {
+          "family": "FZLanTingYuanS-H-GB",
+          "weight": 400,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/FZLanTingYuanS-H-GB-full.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        },
+        {
+          "family": "Alibaba PuHuiTi",
+          "weight": 300,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/Alibaba-PuHuiTi-Light.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        },
+        {
+          "family": "Alibaba PuHuiTi",
+          "weight": 400,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/Alibaba-PuHuiTi-Regular.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        },
+        {
+          "family": "Alibaba PuHuiTi",
+          "weight": 500,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/Alibaba-PuHuiTi-Medium.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        },
+        {
+          "family": "Alibaba PuHuiTi",
+          "weight": 700,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/AlibabaPuHuiTi-Bold.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        },
+        {
+          "family": "Alibaba PuHuiTi",
+          "weight": 900,
+          "src": "https://images3.c-ctrip.com/train/activity/fonts/AlibabaPuHuiTi-Heavy.woff2",
+          "format": "woff2",
+          "style": "normal",
+          "display": "swap"
+        }
+      ]
     }
   }
 }

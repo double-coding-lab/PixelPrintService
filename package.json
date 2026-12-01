@@ -57,7 +57,9 @@
     "pino": "^10.1.0",
     "@aws-sdk/client-s3": "^3.900.0",
     "@fastify/multipart": "^9.3.0",
-    "@langchain/langgraph-sdk": "1.12.8"
+    "@langchain/langgraph-sdk": "1.12.8",
+    "postcss": "8.5.33",
+    "postcss-scss": "4.0.9"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
