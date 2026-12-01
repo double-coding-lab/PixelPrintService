@@ -1,0 +1,21 @@
+scripts/deploy-server.sh
+  s_e16f52fd1de115::t_0813f2e883fe56 75-76
+test/deployServer.test.ts
+  s_e16f52fd1de115::t_0813f2e883fe56 2,37,67-70,96-100,128-129,229-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "34d0b2fc19fac03a260600c0d59e1caf030a9023",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
