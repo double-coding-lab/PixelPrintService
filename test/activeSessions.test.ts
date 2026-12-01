@@ -1,7 +1,7 @@
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listActiveSessions } from '../src/functions/d2c/session/active';
+import { listActiveSessions, listAllSessions } from '../src/functions/d2c/session/active';
 import { sessionStore } from './helpers/sessionStore';
 
 function fixture() {
@@ -136,4 +136,159 @@ test('排序查询仅投影少量元数据，一致读事务内复用权限，�
     };
   }
   assert.equal((await listActiveSessions(f.mysql, 'employee-a')).items.length, 1);
+});
+
+test('全部会话保留各状态和无run会话，终态清空activeRunId后仍读取最新历史且不重复计数', async () => {
+  const f = fixture();
+  const statuses = [
+    'queued',
+    'running',
+    'waiting_input',
+    'stopping',
+    'paused',
+    'succeeded',
+    'failed',
+    'interrupted',
+    'cancelled',
+  ];
+  for (const [index, status] of statuses.entries()) {
+    f.add(status, index % 2 ? 'workspace-team' : 'workspace-a', status, index + 1);
+    const session = f.tables.D2cSession.at(-1)!;
+    session.id = String(index + 1).padStart(3, '0');
+    session.updatedAt = new Date('2026-11-01T00:00:00Z');
+    f.tables.D2cRun.at(-1)!.createdAt = new Date('2026-11-01T00:00:00Z');
+    if (['succeeded', 'failed', 'cancelled'].includes(status)) session.activeRunId = null;
+  }
+  f.tables.D2cSession.push({
+    sessionId: 'empty',
+    workspaceId: 'workspace-a',
+    name: '空会话',
+    target: 'rn',
+    activeRunId: null,
+    id: '010',
+    updatedAt: new Date('2026-11-01T00:00:00Z'),
+  });
+  f.tables.D2cRun.push({
+    id: '100',
+    sessionId: 'succeeded',
+    runId: 'older',
+    status: 'failed',
+    createdAt: new Date('2026-10-01T00:00:00Z'),
+    updatedAt: new Date('2026-12-01T00:00:00Z'),
+  });
+  f.tables.D2cRun.push({
+    id: '101',
+    sessionId: 'running',
+    runId: 'unrelated-newer',
+    status: 'succeeded',
+    createdAt: new Date('2026-12-01T00:00:00Z'),
+  });
+  const result = await listAllSessions(f.mysql, 'employee-a');
+  assert.equal(result.total, 10);
+  for (const status of statuses) {
+    const row = result.items.find((row) => row.sessionId === status)!;
+    assert.equal(row.status, status);
+    assert.equal(row.runId, 'run-' + status);
+  }
+  assert.equal(result.items[0].sessionId, 'empty');
+  assert.equal(result.items[0].status, 'idle');
+  assert.equal(result.items[0].runId, null);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /PRIVATE_|contextSummary|pendingInteraction|checkpoint|configSnapshot/,
+  );
+});
+
+test('全部会话沿已有个人和团队权限，撤销成员、删除工作区及会话即时过滤', async () => {
+  const f = fixture();
+  f.add('own', 'workspace-a', 'succeeded', 1);
+  f.add('team', 'workspace-team', 'failed', 2);
+  f.add('private', 'workspace-b', 'interrupted', 3);
+  const ownerField = 'createdEid' in f.tables.D2cWorkspace[0] ? 'createdEid' : 'createdUserId';
+  f.tables.D2cWorkspace.push({
+    workspaceId: 'foreign-team',
+    teamId: 'team-foreign',
+    [ownerField]: 'employee-c',
+  });
+  f.add('foreign', 'foreign-team', 'running', 4);
+  assert.deepEqual(
+    new Set((await listAllSessions(f.mysql, 'employee-a')).items.map((row) => row.sessionId)),
+    new Set(['own', 'team']),
+  );
+  f.tables.D2cTeamMember.length = 0;
+  assert.equal((await listAllSessions(f.mysql, 'employee-a')).total, 1);
+  f.tables.D2cSession[0].deletedAt = new Date();
+  assert.equal((await listAllSessions(f.mysql, 'employee-a')).total, 0);
+  f.tables.D2cSession[0].deletedAt = null;
+  f.tables.D2cWorkspace[0].deletedAt = new Date();
+  assert.equal((await listAllSessions(f.mysql, 'employee-a')).total, 0);
+  assert.equal((await listAllSessions(f.mysql, 'nobody')).total, 0);
+});
+
+test('全部会话同时间稳定分页及准确越界计数，空页不读run，查询仅投影轻量字段', async () => {
+  const f = fixture();
+  for (let n = 1; n <= 25; n++) {
+    f.add('s' + n, 'workspace-a', 'succeeded', n);
+    Object.assign(f.tables.D2cSession.at(-1)!, {
+      id: String(n).padStart(3, '0'),
+      updatedAt: new Date('2026-11-01T00:00:00Z'),
+      activeRunId: null,
+    });
+  }
+  let runReads = 0;
+  let snapshot: unknown;
+  for (const [modelName, method] of [
+    ['D2cWorkspace', 'findAll'],
+    ['D2cSession', 'findAndCountAll'],
+    ['D2cRun', 'findAll'],
+  ]) {
+    const model = f.mysql.models[modelName] as any;
+    const original = model[method].bind(model);
+    model[method] = async (options: any) => {
+      assert.ok(options.transaction?.readSnapshot);
+      snapshot ??= options.transaction;
+      assert.equal(options.transaction, snapshot);
+      assert.equal(options.lock, undefined);
+      const allowed = [
+        'workspaceId',
+        'name',
+        'teamId',
+        'sessionId',
+        'target',
+        'activeRunId',
+        'updatedAt',
+        'runId',
+        'status',
+      ];
+      assert.ok(options.attributes.every((field: string) => allowed.includes(field)));
+      if (modelName === 'D2cRun') {
+        runReads++;
+        assert.equal(options.limit, 1);
+      }
+      return original(options);
+    };
+  }
+  const one = await listAllSessions(f.mysql, 'employee-a', 1, 20);
+  snapshot = undefined;
+  const two = await listAllSessions(f.mysql, 'employee-a', 2, 20);
+  assert.equal(one.total, 25);
+  assert.equal(two.total, 25);
+  assert.equal(one.items.length, 20);
+  assert.equal(two.items.length, 5);
+  assert.equal(one.items[0].sessionId, 's25');
+  assert.equal(two.items.at(-1)!.sessionId, 's1');
+  assert.equal(new Set([...one.items, ...two.items].map((row) => row.sessionId)).size, 25);
+  snapshot = undefined;
+  const empty = await listAllSessions(f.mysql, 'employee-a', 3, 20);
+  assert.equal(empty.total, 25);
+  assert.deepEqual(empty.items, []);
+  assert.equal(runReads, 25);
+  for (const [page, size] of [
+    [0, 20],
+    [1000001, 20],
+    [1, 51],
+    [1.5, 20],
+    [1, 0],
+  ])
+    await assert.rejects(listAllSessions(f.mysql, 'employee-a', page, size), /分页参数无效/);
 });
