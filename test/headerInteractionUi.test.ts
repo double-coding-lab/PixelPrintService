@@ -87,7 +87,10 @@ test(
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
     const { chromium } = await import(pathToFileURL(playwright).href);
     const browser = await chromium.launch({
       headless: true,
@@ -96,6 +99,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    page.setDefaultTimeout(8000);
     const calls: { path: string; method: string; body: Record<string, unknown> }[] = [];
     const teams = [
       {
@@ -205,7 +209,7 @@ test(
       assert.equal(await page.getByLabel('模型 Token', { exact: true }).inputValue(), '');
     }
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: '新建工作区', exact: true }).click();
+    await page.getByRole('button', { name: '新建工作区', exact: true }).first().click();
     await page.getByLabel('工作区名称', { exact: true }).fill('联动页面');
     await page.getByRole('dialog').getByRole('button', { name: '新建团队', exact: true }).click();
     await page.getByLabel('团队名称', { exact: true }).fill('新团队');
@@ -222,8 +226,14 @@ test(
       't-new',
     );
     await page.getByRole('button', { name: '新建会话', exact: true }).first().click();
+    await page.getByRole('radio', { name: 'H5 / React', exact: true }).check();
+    await page.getByRole('radio', { name: 'React Native', exact: true }).check();
     await page.getByRole('dialog').getByRole('button', { name: '创建会话', exact: true }).click();
     await page.waitForURL('**/workbench/w-new/sessions/s-new');
+    assert.equal(
+      calls.find((c) => c.path.endsWith('/sessions') && c.method === 'POST')?.body.target,
+      'rn',
+    );
     await page.getByLabel('测试会话草稿').fill('尚未保存的编辑');
     await page.getByRole('link', { name: '返回首页' }).click();
     await page.getByRole('button', { name: '取消', exact: true }).click();

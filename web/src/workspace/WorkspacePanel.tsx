@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, App, Button, Input, Modal } from 'antd';
+import { Alert, App, Button, Input, Modal, Radio } from 'antd';
 import { data, errorMessage, id } from './api';
 import { useList } from './useList';
 import { useConfirm } from '../components/useConfirm';
@@ -362,15 +362,20 @@ export default function WorkspacePanel({
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <label htmlFor="session-target">目标</label>
-                <select
-                  id="session-target"
+                <span id="session-target-label">目标</span>
+                <Radio.Group
+                  aria-labelledby="session-target-label"
+                  name="session-target"
                   value={target}
-                  onChange={(event) => setTarget(event.target.value as Target)}
+                  disabled={pending || blocked}
+                  onChange={(event) => {
+                    if (event.target.value === 'h5' || event.target.value === 'rn')
+                      setTarget(event.target.value);
+                  }}
                 >
-                  <option value="h5">H5 / React</option>
-                  <option value="rn">React Native</option>
-                </select>
+                  <Radio value="h5">H5 / React</Radio>
+                  <Radio value="rn">React Native</Radio>
+                </Radio.Group>
                 <label htmlFor="session-figma">Figma 地址（可选）</label>
                 <input
                   id="session-figma"
