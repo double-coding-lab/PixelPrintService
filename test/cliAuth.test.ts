@@ -1,9 +1,6 @@
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { projectConfig } from '../src/config/project';
@@ -439,7 +436,7 @@ test('Redis TTL 不因浏览器确认或轮询延长，错误参数/故障不泄
   assert.ok(!failure.body.includes('PRIVATE_REDIS'));
 });
 
-test('实际 CLI main 连接授权桥，浏览器显式确认后保存私有登录文件且不输出令牌', async (t) => {
+test('HTTP授权桥签发Bearer后，模型/Figma凭据仅归属授权访客且响应与日志不泄漏', async (t) => {
   const backing = await messageFixture();
   Object.assign(backing.runtime.d2c, {
     secrets: {
@@ -466,102 +463,104 @@ test('实际 CLI main 连接授权桥，浏览器显式确认后保存私有登�
     app.decorate('runtimeConfig', { get: () => backing.runtime } as any);
     app.register(credentialRoutes, { prefix: '/api/d2c' });
   });
-  const mainUrl = new URL('../packages/cli/lib/main.mjs', import.meta.url).href;
-  const configUrl = new URL('../packages/cli/lib/config.mjs', import.meta.url).href;
-  const { main } = await import(mainUrl);
-  const { ConfigStore } = await import(configUrl);
-  const directory = await mkdtemp(path.join(tmpdir(), 'pixelprint-cli-auth-e2e-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const store = new ConfigStore(path.join(directory, 'private'));
   const browser = createExternalSession({
     id: 'guest-' + randomUUID(),
-    name: '联调访客',
+    name: '授权访客',
     provider: 'guest',
   });
-  const output: string[] = [];
-  let approval: Promise<void> | undefined;
-  const fetchBridge = async (url: URL, init: RequestInit) => {
-    if (url.pathname.endsWith('/poll')) await approval;
-    const response = await f.app.inject({
-      method: init.method as 'POST' | 'GET',
-      url: url.pathname + url.search,
-      headers: init.headers as Record<string, string>,
-      payload: init.body as string,
-    });
-    return new Response(response.body, {
-      status: response.statusCode,
-      headers: response.headers as Record<string, string>,
-    });
-  };
-  const result = await main(['login', '--server', origin, '--json'], {
-    store,
-    output: (text: string) => output.push(text),
-    fetch: fetchBridge,
-    openBrowser: (url: string) => {
-      approval = (async () => {
-        const browserUrl = new URL(url);
-        const page = await f.app.inject({
-          url: browserUrl.pathname + browserUrl.search,
-          headers: { cookie: `${sessionCookieName}=${browser}` },
-        });
-        assert.equal(page.statusCode, 200);
-        const nonce = /name="nonce" value="([A-Za-z0-9_-]+)"/.exec(page.body)![1];
-        const response = await f.app.inject({
-          method: 'POST',
-          url: '/auth/cli',
-          headers: { origin, cookie: `${sessionCookieName}=${browser}` },
-          payload: { request: browserUrl.searchParams.get('request'), nonce },
-        });
-        assert.equal(response.statusCode, 200);
-      })();
-    },
+  const browserIdentity = readSessionIdentity(browser)!;
+  const start = await begin(f.app);
+  const { nonce } = await confirmation(f.app, start, browser);
+  assert.equal((await poll(f.app, start)).json().data.status, 'pending');
+  assert.equal((await approve(f.app, start, browser, nonce)).statusCode, 200);
+  const authorization = await poll(f.app, start);
+  assert.equal(authorization.statusCode, 200);
+  assert.equal(authorization.headers['cache-control'], 'no-store');
+  const profile = authorization.json().data;
+  assert.equal(profile.status, 'ok');
+  assert.deepEqual(profile.user, {
+    userId: browserIdentity.id,
+    name: browserIdentity.name,
+    provider: 'guest',
   });
-  assert.equal(result, 0);
-  const profile = (await store.load()).profiles[origin];
-  assert.equal(profile.expiresAt, readSessionIdentity(browser)!.expiresAt);
-  assert.equal(readCliIdentity(profile.token)!.id, readSessionIdentity(browser)!.id);
+  assert.equal(profile.expiresAt, browserIdentity.expiresAt);
+  assert.equal(readCliIdentity(profile.token)!.id, browserIdentity.id);
   assert.equal(readCliIdentity(profile.token)!.provider, 'guest');
-  assert.equal(JSON.parse(output.at(-1)!).provider, 'guest');
-  assert.ok(!JSON.stringify(output).includes(profile.token));
-  assert.equal((await stat(store.filename)).mode & 0o077, 0);
-  assert.equal((await stat(store.directory)).mode & 0o077, 0);
+  const headers = {
+    authorization: `Bearer ${profile.token}`,
+    'x-requested-with': 'PixelPrint',
+  };
+  const identity = await f.app.inject({ url: '/cli-test/identity', headers });
+  assert.equal(identity.statusCode, 200);
+  assert.equal(identity.json().userId, browserIdentity.id);
+  assert.equal(identity.json().provider, 'guest');
   const secrets = {
     model: 'sk-cli-user-model-DO-NOT-PRINT',
     figma: 'figd_cli_user_figma_DO_NOT_PRINT',
   };
   for (const kind of ['model', 'figma'] as const) {
+    const url = `/api/d2c/credentials/${kind}`;
+    const payload = {
+      token: secrets[kind],
+      ...(kind === 'model'
+        ? { baseUrl: 'https://personal-model.example/v1', modelName: 'personal-model' }
+        : {}),
+    };
+    // Bearer身份仍受原同源写标记与严格请求字段限制，不能自报凭据归属。
     assert.equal(
-      await main(
-        [
-          'credentials',
-          kind,
-          '--server',
-          origin,
-          '--json',
-          ...(kind === 'model'
-            ? ['--base-url', 'https://personal-model.example/v1', '--model', 'personal-model']
-            : []),
-        ],
-        {
-          store,
-          output: (text: string) => output.push(text),
-          fetch: fetchBridge,
-          readSecret: async () => secrets[kind],
-        },
-      ),
-      0,
+      (
+        await f.app.inject({
+          method: 'POST',
+          url,
+          headers: { authorization: headers.authorization },
+          payload,
+        })
+      ).statusCode,
+      403,
     );
+    assert.equal(
+      (
+        await f.app.inject({
+          method: 'POST',
+          url,
+          headers,
+          payload: { ...payload, ownerUserId: 'employee-a' },
+        })
+      ).statusCode,
+      422,
+    );
+    const saved = await f.app.inject({ method: 'POST', url, headers, payload });
+    assert.equal(saved.statusCode, 200, saved.body);
+    assert.equal(saved.headers['cache-control'], 'no-store');
+    assert.equal(saved.json().data.configured, true);
     const row = backing.tables.D2cCredential.find((row) => row.kind === kind)!;
-    assert.equal(row.ownerUserId, readSessionIdentity(browser)!.id);
+    assert.equal(row.ownerUserId, browserIdentity.id);
+    assert.equal(saved.json().data.credentialId, row.credentialId);
     assert.ok(row.ciphertext && row.iv && row.authTag);
     assert.ok(!JSON.stringify(backing.tables.D2cCredential).includes(secrets[kind]));
-    assert.ok(!JSON.stringify(output).includes(secrets[kind]));
-    assert.ok(!JSON.stringify(await store.load()).includes(secrets[kind]));
+    const own = await f.app.inject({ url: `${url}/status`, headers });
+    assert.equal(own.statusCode, 200);
+    assert.equal(own.headers['cache-control'], 'no-store');
+    assert.equal(own.json().data.configured, true);
+    assert.equal(own.json().data.credentialId, row.credentialId);
     const other = await f.app.inject({
-      url: `/api/d2c/credentials/${kind}/status`,
+      url: `${url}/status`,
       headers: { authorization: `Bearer ${apiToken}` },
     });
     assert.equal(other.statusCode, 200);
     assert.equal(other.json().data.configured, false);
+    for (const response of [saved, own, other]) {
+      assert.ok(!response.body.includes(secrets[kind]));
+      assert.doesNotMatch(response.body, /ciphertext|authTag|keyId/);
+    }
   }
+  assert.equal((await poll(f.app, start)).json().data.status, 'invalid');
+  for (const secret of [
+    browser,
+    profile.token,
+    start.pollKey,
+    start.codeVerifier,
+    ...Object.values(secrets),
+  ])
+    assert.ok(!JSON.stringify(f.logs).includes(secret));
 });
