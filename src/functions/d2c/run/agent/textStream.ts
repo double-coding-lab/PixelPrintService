@@ -1,3 +1,4 @@
+import { unicodePrefix } from '../../utils/unicode';
 import { randomUUID } from 'node:crypto';
 
 /** 仅供页面展示的累计快照；思考和正式正文分开，完整历史单独保存。 */
@@ -23,7 +24,7 @@ export function redactPartialText(
       encodeURIComponent(secret).length,
     );
   const safe = redact(text);
-  return safe.slice(0, Math.max(0, safe.length - tail));
+  return unicodePrefix(safe, Math.max(0, safe.length - tail));
 }
 
 /**
@@ -58,9 +59,9 @@ export function createAgentTextStream(options: {
     async append(id: string, text: string) {
       const stream = streams.get(id);
       if (!stream || stream.closed || !text) return;
-      stream.text = (stream.text + text).slice(0, 65536);
+      stream.text = (stream.text + text).slice(0, 65538);
       if (now() - stream.at < (options.intervalMs ?? 1000)) return;
-      const safe = options.sanitize(stream.text).slice(0, 65536);
+      const safe = unicodePrefix(options.sanitize(stream.text), 65536);
       if (!safe || safe === stream.visible) return;
       stream.visible = safe;
       stream.at = now();
@@ -74,7 +75,7 @@ export function createAgentTextStream(options: {
       if (options.channel === 'reasoning') {
         const text =
           finalText !== undefined
-            ? (options.sanitizeFinal ?? options.sanitize)(finalText).slice(0, 65536)
+            ? unicodePrefix((options.sanitizeFinal ?? options.sanitize)(finalText), 65536)
             : stream.visible;
         if (text)
           await send({ streamId: id, text, status: discarded ? 'interrupted' : 'completed' });

@@ -1,3 +1,4 @@
+import { prepareModelRequestBody } from './requestEncoding';
 import {
   ChatOpenAICompletions,
   convertMessagesToCompletionsMessageParams,
@@ -8,7 +9,11 @@ import { messageReasoningContent } from './reasoningContent';
 import type { ChatModelStreamEvent } from '@langchain/core/language_models/event';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { estimateTokens } from './tokens';
-import { observeModelChunk, observeModelResponseHeaders } from './modelActivity';
+import {
+  observeModelChunk,
+  observeModelResponseHeaders,
+  observeModelRequestEncoding,
+} from './modelActivity';
 
 export type DeepModelConfig = {
   baseURL: string;
@@ -151,7 +156,16 @@ export function createDeepModel(config: DeepModelConfig, effort?: 'low' | 'high'
       baseURL: config.baseURL.replace(/\/chat\/completions\/?$/, ''),
       /** fetch 收到 HTTP 响应即可保存编号，流失败或取消时仍能使用。 */
       fetch: async (url, init) => {
-        const response = await globalThis.fetch(url, init);
+        const prepared =
+          typeof init?.body === 'string' ? prepareModelRequestBody(init.body) : undefined;
+        if (prepared) observeModelRequestEncoding(prepared.diagnostic);
+        const headers = new Headers(init?.headers);
+        if (prepared && headers.has('content-length'))
+          headers.set('content-length', String(prepared.diagnostic.bytes));
+        const response = await globalThis.fetch(
+          url,
+          prepared ? { ...init, headers, body: prepared.body } : init,
+        );
         observeModelResponseHeaders(response.headers);
         return response;
       },

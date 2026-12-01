@@ -1,3 +1,8 @@
+import {
+  ModelRequestEncodingError,
+  requestEncodingFailure,
+  type RequestEncodingDiagnostic,
+} from './agent/requestEncoding';
 import { databaseFailureSchema, frameworkErrorCodes } from '../../../shared/failureDetails';
 import { TextContentError } from '../content/store';
 import { databaseDiagnostics } from '@/common/databaseDiagnostics';
@@ -19,6 +24,10 @@ const reasons = {
   RESOURCE_RESTORE_FAILED: ['固定资源或会话文件恢复失败', '请检查对象存储、资源摘要及执行目录。'],
   MODEL_UNAVAILABLE: ['本轮固定模型当前不可用', '请核对 RuntimeConfig 中的模型名称及接口地址。'],
   MODEL_REQUEST_FAILED: ['模型请求失败', '请检查模型网关和服务端模型配置。'],
+  MODEL_REQUEST_ENCODING_FAILED: [
+    '模型请求编码错误',
+    '请按排查编号核对请求编码摘要与网关转发正文。',
+  ],
   MODEL_RESPONSE_INVALID: [
     '模型返回的工具调用格式无效',
     '模型多次未能给出有效工具参数，已保存产物保留，请核对工具契约后继续。',
@@ -295,6 +304,7 @@ export type RunFailureReport = {
   diagnostics: GatewayDiagnostics &
     z.infer<typeof databaseFailureSchema> &
     Partial<Omit<ScriptDiagnostics, 'causeCode'>> & {
+      requestEncoding?: RequestEncodingDiagnostic;
       slice?: SliceDiagnostics;
       frameworkCode?: FrameworkCode;
       errorType?: DiagnosticErrorType;
@@ -417,6 +427,7 @@ export function diagnoseRunFailure(
   let classified: RunExecutionError | undefined;
   let localLimit: ReturnType<typeof subagentLimitFailureCode>;
   let trustedChain = true;
+  let encodingInvalid = false;
   const seen = new Set<unknown>();
   const diagnostics: RunFailureReport['diagnostics'] = databaseDiagnostics(error);
   const genericCodes = new Set<FailureCode>([
@@ -460,6 +471,8 @@ export function diagnoseRunFailure(
   for (let depth = 0; current && typeof current === 'object' && depth < 8; depth++) {
     if (seen.has(current)) break;
     seen.add(current);
+    diagnostics.requestEncoding ??= requestEncodingFailure(current);
+    encodingInvalid ||= current instanceof ModelRequestEncodingError;
     trustedChain &&= current instanceof Error;
     if (
       current instanceof RunExecutionError &&
@@ -629,6 +642,15 @@ export function diagnoseRunFailure(
   /** 只有可信 cause 链上的精确局部码可细化通用失败，真实模型/存储/停止分类优先。 */
   if (localLimit && ['EXECUTION_FAILED', 'TOOL_FAILED', 'SUBAGENT_FAILED'].includes(selectedCode))
     selectedCode = localLimit;
+  if (
+    ['MODEL_REQUEST_FAILED', 'EXECUTION_FAILED'].includes(selectedCode) &&
+    (encodingInvalid ||
+      diagnostics.gatewayCode === 'json_parse_error' ||
+      diagnostics.gatewayReason === '网关报告模型请求 JSON 或 Unicode 编码无效')
+  ) {
+    selectedCode = 'MODEL_REQUEST_ENCODING_FAILED';
+    selectedContext.stage = 'model';
+  }
   const failure = runFailureSchema.parse({
     errorId: failureOccurrenceId(error),
     code: selectedCode,

@@ -1,3 +1,4 @@
+import { unicodePrefix } from '../utils/unicode';
 import { binaryMimeType } from '../utils/binaryMimeType';
 import { findOrderedRows } from '../utils/orderedRead';
 import { decisionInstructions } from './decisions';
@@ -386,7 +387,7 @@ export function createRunPersistence(
             entry.kind === 'message'
               ? {
                   role: 'assistant',
-                  text: options.redact(entry.text ?? '').slice(0, 65536),
+                  text: unicodePrefix(options.redact(entry.text ?? ''), 65536),
                   ...(entry.streamId ? { streamId: entry.streamId } : {}),
                 }
               : {

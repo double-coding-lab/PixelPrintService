@@ -9,6 +9,7 @@ export type GatewayDiagnostics = {
 
 const codes = new Set([
   'invalid_request_error',
+  'json_parse_error',
   'invalid_request',
   'invalid_parameter',
   'invalid_value',
@@ -74,6 +75,13 @@ function headerRequestId(headers: unknown): string | undefined {
 /** 只在内存匹配原因特征，输出封闭说明；不复制消息中的路径、正文或参数值。 */
 function reason(message: unknown, code?: string): string {
   const text = typeof message === 'string' ? message.slice(0, 16384).toLowerCase() : '';
+  if (
+    code === 'json_parse_error' ||
+    /(?:json syntax error|failed to parse the request body as json|unexpected end of hex escape)/.test(
+      text,
+    )
+  )
+    return '网关报告模型请求 JSON 或 Unicode 编码无效';
   if (
     code === 'context_length_exceeded' ||
     /context.{0,40}(?:exceed|length|limit|long)/s.test(text)

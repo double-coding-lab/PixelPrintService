@@ -1,3 +1,4 @@
+import { attachRequestEncoding, type RequestEncodingDiagnostic } from './requestEncoding';
 import type { ModelRetryPlan } from './modelRetry';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -31,6 +32,15 @@ export const modelActivitySchema = z.object({
   scope: z.enum(['generation', 'summary', 'design', 'review', 'rule_scan', 'ui']),
   status: z.enum(['started', 'completed', 'failed']),
   diagnosticFailure: runFailureSchema.optional(),
+  requestEncoding: z
+    .object({
+      bytes: z.number().int().nonnegative(),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      repairedCodeUnits: z.number().int().nonnegative(),
+      repairedStrings: z.number().int().nonnegative(),
+      repairedMessageIndexes: z.array(z.number().int().nonnegative()).max(32),
+    })
+    .optional(),
   requestedReasoningEffort: z.enum(['low', 'high']).optional(),
   reasoningEscalated: z.boolean().optional(),
   durationMs: durationSchema.optional(),
@@ -61,7 +71,14 @@ const requestTiming = new AsyncLocalStorage<{
   firstChunkAt?: number;
   gatewayRequestId?: string;
   closed?: boolean;
+  requestEncoding?: RequestEncodingDiagnostic;
 }>();
+
+/** 记录本次实际发送字节的摘要；并发请求各自隔离，不持有正文。 */
+export function observeModelRequestEncoding(diagnostic: RequestEncodingDiagnostic): void {
+  const timing = requestTiming.getStore();
+  if (timing && !timing.closed) timing.requestEncoding = diagnostic;
+}
 
 /** 仅投影已知响应编号头；响应头和响应体均不进入事件或上下文。 */
 export function observeModelResponseHeaders(headers: Headers): void {
@@ -129,6 +146,7 @@ export async function observeModelRequest<T>(
     const ended = performance.now();
     return {
       durationMs: Math.round(ended - started),
+      ...(timing.requestEncoding ? { requestEncoding: timing.requestEncoding } : {}),
       ...(timing.gatewayRequestId ? { gatewayRequestId: timing.gatewayRequestId } : {}),
       ...(timing.firstChunkAt !== undefined
         ? {
@@ -143,6 +161,7 @@ export async function observeModelRequest<T>(
   try {
     result = await requestTiming.run(timing, action);
   } catch (error) {
+    attachRequestEncoding(error, timing.requestEncoding);
     const measured = finishTiming();
     const failedRequestId = gatewayRequestIdSchema.safeParse(
       diagnoseGatewayFailure(error).gatewayRequestId,
