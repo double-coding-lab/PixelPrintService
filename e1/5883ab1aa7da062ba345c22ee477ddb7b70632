@@ -1,0 +1,27 @@
+test/metadataPermissions.test.ts
+  s_e16f52fd1de115::t_38114b6a6c33d5 455-458
+  s_e16f52fd1de115::t_627b860ae9cabc 407
+  s_e16f52fd1de115::t_f65b0f0f9b1c09 7-241,243-248,250-261,263,447-454,459-479,481-488,490-503,505-508
+src/functions/d2c/team/access.ts
+  s_e16f52fd1de115::t_ca9545ae6e85f3 125-156
+test/softDelete.test.ts
+  s_e16f52fd1de115::t_eed7fd4a70cc91 1-169
+test/teamWorkspaceAccess.test.ts
+  s_e16f52fd1de115::t_a8eae30bd0ebc6 1-602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "e15883ab1aa7da062ba345c22ee477ddb7b70632",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
