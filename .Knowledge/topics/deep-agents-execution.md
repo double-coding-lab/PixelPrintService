@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 46
+revision: 47
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断"
 primary: module
 confidence: inferred
@@ -262,3 +262,10 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 - LangChain 可将原始 APIConnectionTimeoutError 包装成普通 Error，并设置 name=TimeoutError 及 getRetryable(error)=true。平台同时校验真实 Error、精确名称和框架可信标记，按原最多两次追加请求执行退避，并细分 NETWORK_TIMEOUT；普通同名异常、取消、明确参数拒绝及存储/租约故障保持原终止规则。
 - getRetryable 标记经框架官方接口读取，不按任意异常正文猜超时。诊断保留 TimeoutError 类型，重试复用已经完成的工具结果；共享次数、停止信号、租约与轮次时限继续生效。
 - test/modelWrappedTimeout.test.ts 使用真实模型适配器触发 SDK 定时中止，覆盖包装后的异常、实际 Agent 工具完成后重试、耗尽及停止；不以手工构造的原始 SDK 异常代替该回归。
+
+## 流式模型错误与透明请求边界
+
+- 正文无异常字符时，发送层保留 SDK 的原始 init、headers、signal 和正文；只有实际字符替换时才复制请求，显式 Content-Length 按新字节数更新。requestEncoding.bodyChanged 表示本次正文是否改动，旧事件缺少该字段仍可读取。
+- HTTP 成功建立流后，真实 SDK 仍可能抛出没有状态码的 APIError。SDK 原生边界先捕获白名单原因，再关联到当前请求及框架包装错误；后续空诊断不覆盖已捕获原因。gatewayStatusMissing 标识错误缺少状态，modelResponseStatus 保存实际响应状态，不据此伪造错误状态码。
+- 流内 json_parse_error 同样分类为 MODEL_REQUEST_ENCODING_FAILED 并停止无效重试；普通同字段对象不冒充 SDK 错误。错误正文和请求原文保持私有，日志仅投影固定原因、允许的编号和发送摘要。
+- test/modelStreamError.test.ts 覆盖真实 SDK 流错误、无 cause 包装、诊断保留、透传身份和长度；编码摘要修复数为零只证明本地未替换字符，具体会话仍须按同一请求编号核对上游记录。
