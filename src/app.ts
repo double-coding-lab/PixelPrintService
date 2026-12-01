@@ -3,6 +3,7 @@ import d2cRoutes from '@/functions/d2c/index';
 import { registerHttpHooks } from '@/hooks/http/index';
 import { registerTools } from '@/hooks/tools/index';
 import { registerLoginRoute } from '@/hooks/http/auth';
+import { registerCliAuth } from '@/hooks/http/cliAuth';
 import { registerPublicHome } from '@/hooks/http/publicHome';
 import { projectConfig } from '@/config/project';
 import fastifyStatic from '@fastify/static';
@@ -30,6 +31,7 @@ export async function createApp(): Promise<FastifyInstance> {
   await registerTools(app);
   registerHttpHooks(app);
   registerLoginRoute(app);
+  registerCliAuth(app);
   app.get('/health', async () => ({ status: 'ok' }));
   /** 仅插件API允许携带个人Token的跨源调用，不扩展普通业务Cookie权限。 */
   app.addHook('onRequest', async (request, reply) => {

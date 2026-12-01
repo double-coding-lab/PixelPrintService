@@ -15,11 +15,17 @@ export function loginReturnPath(value: unknown): string {
   try {
     const url = new URL(value, 'http://application.local');
     const pathname = decodeURIComponent(url.pathname);
+    // CLI 确认页是唯一允许的认证回跳；不接收 Token、任意嵌套 URL 或其他认证接口。
+    const cliReturn =
+      url.pathname === '/auth/cli' &&
+      !url.hash &&
+      [...url.searchParams.keys()].length === 1 &&
+      /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('request') ?? '');
     if (
       url.origin !== 'http://application.local' ||
       pathname.startsWith('//') ||
       /[\\\u0000-\u001f\u007f]/u.test(pathname) ||
-      /^\/(?:login|logout|api|auth)(?:\/|$)/i.test(pathname)
+      (/^\/(?:login|logout|api|auth)(?:\/|$)/i.test(pathname) && !cliReturn)
     )
       return '/workbench';
     url.searchParams.delete('ticket');

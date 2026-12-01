@@ -386,14 +386,20 @@ export function createSessionService(mysql: Sequelize) {
     },
     /**
      * 在本人就绪工作区下创建拥有独立文件及聊天历史的 H5 或 RN 会话。
-     * 同事务核对工作区和凭据；有设计稿时通过入口提供的回调原子保存首条生成消息。
+     * 同事务核对工作区和凭据；有设计稿或 initialMessage 时通过入口回调原子保存一条生成消息。
      * @param input 目标、可选名称及设计稿地址和本人凭据编号；空名称按目标自动生成。
      * @returns 包含首条消息入队状态的最新会话摘要。
      */
     async create(
       userId: string,
       workspaceId: string,
-      input: { name?: string; target: D2cTarget; figmaUrl?: string; credentialId?: string },
+      input: {
+        name?: string;
+        target: D2cTarget;
+        figmaUrl?: string;
+        credentialId?: string;
+        initialMessage?: string;
+      },
       creatorName?: string,
       startGeneration?: (session: D2cSession, transaction: Transaction) => Promise<void>,
     ) {
@@ -450,7 +456,7 @@ export function createSessionService(mysql: Sequelize) {
           },
           { transaction },
         );
-        if (figmaUrl && startGeneration) {
+        if ((figmaUrl || input.initialMessage) && startGeneration) {
           await startGeneration(session, transaction);
           const started = await sessions.findOne({
             where: { sessionId: session.sessionId },

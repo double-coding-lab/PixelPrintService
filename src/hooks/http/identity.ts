@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { projectConfig } from '@/config/project';
 import { isExternalUserId } from '@/common/userIdentity';
+import { readCliIdentity } from './cliIdentity';
 
 export const sessionCookieName = 'pixelprint_session';
 const derivePassword = promisify(scrypt);
@@ -189,7 +190,7 @@ export function readSession(token: string | undefined, now = Date.now()): string
 }
 
 /** 只读取指定会话 Cookie，不信任 Header、业务参数或客户端用户 ID。 */
-function sessionToken(request: FastifyRequest): string | undefined {
+export function sessionToken(request: FastifyRequest): string | undefined {
   const values = (request.headers.cookie ?? '')
     .split(';')
     .map((item) => item.trim())
@@ -218,14 +219,19 @@ export function registerIdentity(app: FastifyInstance) {
   app.decorateRequest('uid', undefined);
   app.decorateRequest('user', undefined);
   app.decorateRequest('getUid', async function (this: FastifyRequest) {
-    if (this.uid === undefined) this.uid = readSession(sessionToken(this)) ?? bearerUserId(this);
+    if (this.uid === undefined) {
+      const bearer = /^Bearer ([^\s]+)$/i.exec(this.headers.authorization ?? '')?.[1];
+      this.uid =
+        readSession(sessionToken(this)) ?? readCliIdentity(bearer)?.id ?? bearerUserId(this);
+    }
     return this.uid;
   });
   app.decorateRequest('getUser', async function (this: FastifyRequest) {
     if (this.user !== undefined) return this.user;
     const id = await this.getUid();
     const user = projectConfig.auth.users.find((item) => item.id === id);
-    const external = readSessionIdentity(sessionToken(this));
+    const bearer = /^Bearer ([^\s]+)$/i.exec(this.headers.authorization ?? '')?.[1];
+    const external = readSessionIdentity(sessionToken(this)) ?? readCliIdentity(bearer);
     const profile = user
       ? { id: user.id, name: user.name, provider: 'local' as const }
       : external?.id === id

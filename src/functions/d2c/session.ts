@@ -475,7 +475,8 @@ export default async function sessionRoutes(
   /**
    * POST /workspaces/:id/sessions：在当前用户工作区内创建会话，成功返回 201。
    * 仅接受可选 name（最多200字符，留空自动生成）、target（h5/rn），以及可选 figmaUrl、
-   * credentialId；有设计稿时与首条生成消息在同一事务内保存，由 Worker 后台执行。
+   * credentialId、initialMessage；设计稿与可选需求合并为一条消息，无设计稿时可直接提供需求。
+   * 首条消息与会话在同一事务内创建并仅入队一次；均未提供时保持空闲，入队后由 Worker 后台执行。
    */
   app.post('/workspaces/:id/sessions', async (request, reply) => {
     const { id } = params.parse(request.params);
@@ -485,26 +486,35 @@ export default async function sessionRoutes(
         target: z.enum(['h5', 'rn']),
         figmaUrl: z.string().optional(),
         credentialId: z.string().min(1).max(64).optional(),
+        initialMessage: z.string().trim().min(1).max(messageMaxBytes).optional(),
       })
       .strict()
       .parse(request.body);
     const userId = (await request.getUser()).userId;
     return reply.code(201).send(
       responseData.success({
-        data: await service.create(userId, id, input, undefined, async (session, transaction) => {
-          await messageService().enqueue(
-            userId,
-            session.sessionId!,
-            {
-              clientRequestId: session.sessionId!,
-              content: `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}`,
-            },
-            undefined,
-            undefined,
-            false,
-            transaction,
-          );
-        }),
+        data: await service.create(
+          userId,
+          id,
+          input,
+          (await request.getUser()).name || undefined,
+          async (session, transaction) => {
+            await messageService().enqueue(
+              userId,
+              session.sessionId!,
+              {
+                clientRequestId: session.sessionId!,
+                content: session.figmaUrl
+                  ? `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}${input.initialMessage ? `\n用户需求：${input.initialMessage}` : ''}`
+                  : input.initialMessage!,
+              },
+              undefined,
+              undefined,
+              false,
+              transaction,
+            );
+          },
+        ),
       }),
     );
   });
