@@ -1,0 +1,56 @@
+packages/cli/scripts/check.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-5
+  s_e16f52fd1de115::t_811dfbcde3a71b 6
+packages/cli/lib/credentials.mjs
+  s_e16f52fd1de115::t_83ea34700ed434 30-71
+packages/cli/lib/http.mjs
+  s_e16f52fd1de115::t_83ea34700ed434 101-104
+  s_e16f52fd1de115::t_ba584a7a26de04 1-100,105-118
+packages/cli/package-lock.json
+  s_e16f52fd1de115::t_a9b09aa083f141 1-27
+packages/cli/test/secrets.test.mjs
+  s_e16f52fd1de115::t_83ea34700ed434 10-45
+packages/cli/test/cli.test.mjs
+  s_e16f52fd1de115::t_83ea34700ed434 46-60,64-71,409-475
+  s_e16f52fd1de115::t_ba584a7a26de04 1-43,62-63,78-403,476
+packages/cli/lib/secrets.mjs
+  s_e16f52fd1de115::t_83ea34700ed434 2-62
+package.json
+  s_e16f52fd1de115::t_a9b09aa083f141 29-30
+packages/cli/lib/progress.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-157
+.github/workflows/ci.yml
+  s_e16f52fd1de115::t_a9b09aa083f141 33
+packages/cli/bin/pixelprint.mjs
+  s_e16f52fd1de115::t_fdc17fdf92b89b 3,5-12
+  s_e16f52fd1de115::t_ba584a7a26de04 1-2,4,13-26
+packages/cli/test/progress.test.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-87
+packages/cli/lib/archive.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-158
+packages/cli/lib/config.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-34,39-86
+  s_e16f52fd1de115::t_83ea34700ed434 35-38
+packages/cli/lib/main.mjs
+  s_e16f52fd1de115::t_ba584a7a26de04 1-119,121,125-132,137-149,156-158,163-242,247-335
+  s_e16f52fd1de115::t_ba005650042c30 120,124
+  s_e16f52fd1de115::t_83ea34700ed434 122-123,133-136,150-155,159-162,243-246
+packages/cli/package.json
+  s_e16f52fd1de115::t_ba584a7a26de04 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "1c90696b55a9c2b887efeef1fba1101b3138a15c",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
