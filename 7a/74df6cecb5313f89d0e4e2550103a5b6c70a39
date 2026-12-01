@@ -1,0 +1,19 @@
+test/cliAuth.test.ts
+  s_e16f52fd1de115::t_cd761fc3ee891a 439,468,471-484,486-487,489-496,502-509,511-530,532-535,537-538,541-545,547,552-555,557-565
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "7a74df6cecb5313f89d0e4e2550103a5b6c70a39",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
