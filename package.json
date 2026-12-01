@@ -26,8 +26,7 @@
     "content:audit": "node scripts/content-storage-audit.mjs",
     "content:migrate": "tsx scripts/migrate-content.ts",
     "checkpoint:migrate": "tsx scripts/migrate-checkpoint-content.ts",
-    "check:templates": "tsx scripts/check-template-resources.ts",
-    "check:cli": "npm run --prefix packages/cli check"
+    "check:templates": "tsx scripts/check-template-resources.ts"
   },
   "dependencies": {
     "@fastify/static": "^10.1.2",
