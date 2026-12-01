@@ -1,6 +1,6 @@
 ---
 id: community-cli
-revision: 3
+revision: 4
 summary: "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
 primary: feature
 confidence: inferred
@@ -34,3 +34,9 @@ CLI、命令行、终端生成、浏览器授权、credentials、个人模型及
 [CLI授权与交付](../stock-docs/community-cli_终稿.md)
 
 CLI发布版本、标签校验及npm配置见[独立仓库发布管理](https://github.com/double-coding-lab/PixelPrintCLI/blob/main/docs/发布管理.md)。CLI与服务API分别发版，已有个人凭据、登录期限及服务端权限约定保持。
+
+## CLI 会话检索与聊天过程
+
+- `sessions` 与 `sessions --active` 默认查询全部有权工作区中的排队、执行、等待回答和停止中会话；`sessions --all` 查询相同权限范围内全部状态会话，两个筛选参数互斥。
+- 默认端点 `GET /api/d2c/sessions/active` 保持；全部会话使用 `GET /api/d2c/sessions`，分页 `page/pageSize`，返回顶层 `rows/total`；列表只投影安全元数据，排除已删除数据及无权工作区。
+- `progress <会话ID> --verbose` 按序补读公开聊天与工具阶段；加 `--watch` 继续跟随。完整子 Agent 记录和截图通过会话在线地址查看；客户端不读私有检查点或工具原始正文。

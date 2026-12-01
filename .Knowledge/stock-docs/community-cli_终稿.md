@@ -22,3 +22,5 @@ CLI已迁入[独立仓库PixelPrintCLI](https://github.com/double-coding-lab/Pix
 客户端在独立仓库执行`npm run check`与`npm run pack:check`，版本标签生成GitHub Release、tarball和SHA256校验和；npm自动发布按仓库配置启用。服务端独立执行授权、身份、凭据归属及首条消息HTTP回归，不依赖CLI检出；未调用真实付费模型或读取用户Figma设计稿。
 
 完整规则见[社区CLI主题](../topics/community-cli.md)。
+
+会话列表默认查询所有有权工作区中的进行中会话，`sessions --all` 包含全部状态。聊天过程使用 `progress <会话ID> --verbose`，可加 `--watch` 跟随；完整子 Agent 记录和截图沿会话在线地址查看。
