@@ -46,6 +46,13 @@ test('空元数据、外站及带凭据的绑定事件保持拒绝', () => {
 
 test('显式主稿选择在租约事务持久保存，重入幂等、后续轮次复用且原绑定不能覆盖', async () => {
   const f = await messageFixture();
+  f.tables.D2cCredential.push({
+    credentialId: 'figma-design-owner',
+    ownerUserId: 'employee-a',
+    kind: 'figma',
+    status: 'active',
+    revision: 1,
+  });
   const queued = await f.messages.enqueue('employee-a', f.id, {
     clientRequestId: 'select-main',
     content: '先对比两个稿子，主稿稍后选择',
@@ -74,6 +81,10 @@ test('显式主稿选择在租约事务持久保存，重入幂等、后续轮�
     clientRequestId: 'continue-main',
     content: '继续',
   });
+  assert.equal(
+    f.tables.D2cRun.find((row) => row.runId === next.runId)!.credentialId,
+    'figma-design-owner',
+  );
   const continued = (await leases.claim(next.runId, 'design-main-worker'))!;
   const nextPersistence = createRunPersistence(f.mysql, leases, continued, {
     limits: f.runtime.d2c.limits,

@@ -126,11 +126,19 @@ test('恢复地址不修改已有源码、校验结果或文件修订基线', as
 
 test('已绑定地址原样保留，历史首条及本轮其他设计不能覆盖或重复发事件', async () => {
   const f = await fixture();
+  f.tables.D2cCredential.push({
+    credentialId: 'figma-bound-owner',
+    ownerUserId: 'employee-a',
+    kind: 'figma',
+    status: 'active',
+    revision: 1,
+  });
   const bound = 'https://figma.com/file/BoundFile/Original?node-id=90%3A12&t=keep';
   f.tables.D2cSession[0].figmaUrl = bound;
   const first = await f.start(`${firstUrl} ${otherUrl}`);
   await f.leases.settle(first.lease, 'succeeded');
   await expectBinding(f, await f.start(`改成 ${otherUrl}`), bound, false);
+  assert.ok(f.tables.D2cRun.every((row) => row.credentialId === 'figma-bound-owner'));
 });
 
 test('正式 resume 的私有继续输入复用历史首条设计且不新增用户气泡', async () => {
