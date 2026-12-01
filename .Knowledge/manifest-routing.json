@@ -167,7 +167,7 @@
       "topics": [
         "community-cli"
       ],
-      "summary": "社区CLI、浏览器授权、个人凭据、生成续聊与源码下载"
+      "summary": "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
     }
   ],
   "projectRev": 3,

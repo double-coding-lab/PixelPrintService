@@ -7,6 +7,9 @@
     "命令行",
     "终端生成",
     "浏览器授权",
-    "credentials"
+    "credentials",
+    "npm发布",
+    "CLI发布",
+    "版本标签"
   ]
 }

@@ -1,7 +1,7 @@
 ---
 id: community-cli
-revision: 0
-summary: "社区CLI、浏览器授权、个人凭据、生成续聊与源码下载"
+revision: 3
+summary: "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
 primary: feature
 confidence: inferred
 ---
@@ -15,7 +15,7 @@ CLI、命令行、终端生成、浏览器授权、credentials、个人模型及
 
 ## 核心流程
 
-1. `packages/cli`为独立Node.js24+ npm包，提供login、logout、credentials、generate、chat、progress、pull；默认服务为公开实例，可用server选择自部署来源。本地只运行客户端，生成和预览仍在服务器。
+1. 独立仓库[PixelPrintCLI](https://github.com/double-coding-lab/PixelPrintCLI)提供Node.js24+ npm包，提供login、logout、credentials、generate、chat、progress、pull；默认服务为公开实例，可用server选择自部署来源。本地只运行客户端，生成和预览仍在服务器。
 2. login生成随机verifier与SHA256 challenge；服务端返回同站授权地址及独立pollKey。浏览器沿GitHub、本地账号或访客登录并明确确认当前账号，GET不能授权；CLI经原verifier轮询一次领取专用Bearer。
 3. 授权请求使用既有Redis保存五分钟，确认与领取原子执行、跨实例共享。确认绑定浏览器Cookie和nonce并核对同源。CLI令牌使用独立签名域及aud/站点来源，浏览器Cookie不能作为CLI授权；到期不超过原浏览器身份，访客不续期。
 4. credentials model同时提交baseUrl、modelName及token，figma提交token；密钥仅隐藏输入或显式token-stdin，不接受argv明文。沿现有本人加密凭据接口保存，不写本机配置、不回显。status只投影安全状态。
@@ -26,9 +26,11 @@ CLI、命令行、终端生成、浏览器授权、credentials、个人模型及
 
 - 本机配置使用社区独立目录、文件600和目录700，登录授权按来源隔离。HTTP只允许HTTPS或本机回环HTTP，禁止带凭据跨站重定向，写请求不自动重发。日志和错误隐藏授权及提交密钥。
 - 原本地API Token可沿已有方式用于自动化；不等于模型API Key或Figma Token。CLI logout只删除所选来源的本机授权；浏览器或CLI已领取授权按原有效期失效。
-- 服务端授权需要配套发布及既有Redis，无新增表或OAuth App。npm发布由维护者另行执行；CI运行check:cli。
-- 入口：`src/hooks/http/cliAuth.ts`、`cliIdentity.ts`、`identity.ts`、`packages/cli/lib/main.mjs`；登录和凭据身份不能由请求参数声明。
+- 服务端授权需要配套发布及既有Redis，无新增表或OAuth App。CLI独立CI执行测试、打包与独立安装；版本标签触发GitHub Release及安装包校验和，npm发布按独立仓库NPM_PUBLISH_ENABLED与NPM_TOKEN显式启用。服务仓只验证授权及业务API，不下载或导入CLI源码。
+- 入口：`src/hooks/http/cliAuth.ts`、`cliIdentity.ts`、`identity.ts`；客户端入口在独立CLI仓库 `lib/main.mjs`；登录和凭据身份不能由请求参数声明。
 
 ## 详细资料
 
 [CLI授权与交付](../stock-docs/community-cli_终稿.md)
+
+CLI发布版本、标签校验及npm配置见[独立仓库发布管理](https://github.com/double-coding-lab/PixelPrintCLI/blob/main/docs/发布管理.md)。CLI与服务API分别发版，已有个人凭据、登录期限及服务端权限约定保持。

@@ -48,7 +48,7 @@
 | 预览、截图与在线编辑 | [主题摘要](topics/d2c-preview-editing.md) | 本地Vite预览、会话版本默认首页入口、普通及全屏手机比例与横竖屏、重复打开的产物缓存复用、截图、元素审查、在线编辑与临时构建诊断与按实际依赖链等待与缺依赖去重、轻量布局验收 | [实现终稿](stock-docs/d2c-preview-editing.md) |
 | 公开团队与共享权限 | [主题摘要](topics/d2c-team-collaboration.md) | 团队成员、共享工作区、操作者、凭据隔离与工作区归属标注、团队创建衔接、创建人和元数据管理权限 | [实现终稿](stock-docs/d2c-team-collaboration.md) |
 
-| 社区CLI | [主题摘要](topics/community-cli.md) | 终端登录授权、个人模型与Figma凭据、生成续聊、进度和源码下载 | [实现终稿](stock-docs/community-cli_终稿.md) |
+| 社区CLI | [主题摘要](topics/community-cli.md) | 独立CLI仓库与发布、终端登录授权、个人模型与Figma凭据、生成续聊、进度和源码下载 | [实现终稿](stock-docs/community-cli_终稿.md) |
 
 同步范围与脱敏约定见 [知识库说明](README.md)。
 

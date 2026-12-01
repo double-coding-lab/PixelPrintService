@@ -1,6 +1,6 @@
 ---
 id: project-architecture
-revision: 13
+revision: 14
 summary: "Fastify全栈入口、宣传首页、登录、数据连接与部署"
 primary: module
 confidence: inferred
@@ -63,4 +63,4 @@ Node.js 24 在一个 Fastify 应用中提供公开宣传首页、React 工作台
 
 ## 社区CLI入口
 
-`packages/cli`提供独立终端客户端，浏览器授权沿本站GitHub、本地或访客身份。专用Bearer与本人凭据仍由服务端核对；流程和安全边界见[社区CLI](community-cli.md)。
+[PixelPrintCLI](https://github.com/double-coding-lab/PixelPrintCLI)独立仓库提供终端客户端，浏览器授权沿本站GitHub、本地或访客身份。专用Bearer与本人凭据仍由服务端核对；流程和安全边界见[社区CLI](community-cli.md)。

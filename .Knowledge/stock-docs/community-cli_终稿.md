@@ -2,7 +2,7 @@
 
 核对日期：2026-12-01。
 
-CLI与应用位于同一公开仓库，可从packages/cli独立安装和打包。具体安装、参数、模型和Figma设置见[CLI使用说明](../../packages/cli/README.md)。
+CLI已迁入[独立仓库PixelPrintCLI](https://github.com/double-coding-lab/PixelPrintCLI)，自行安装、测试和发布。具体安装、参数、模型和Figma设置见[CLI使用说明](https://github.com/double-coding-lab/PixelPrintCLI#readme)。
 
 ## 授权与身份
 
@@ -19,6 +19,6 @@ CLI与应用位于同一公开仓库，可从packages/cli独立安装和打包�
 
 ## 验证入口
 
-客户端执行`npm run check:cli`，服务端授权、身份及首条消息通过相关离线HTTP回归验证；安装包通过npm pack和独立前缀安装检查。未调用真实付费模型或读取用户Figma设计稿。
+客户端在独立仓库执行`npm run check`与`npm run pack:check`，版本标签生成GitHub Release、tarball和SHA256校验和；npm自动发布按仓库配置启用。服务端独立执行授权、身份、凭据归属及首条消息HTTP回归，不依赖CLI检出；未调用真实付费模型或读取用户Figma设计稿。
 
 完整规则见[社区CLI主题](../topics/community-cli.md)。
