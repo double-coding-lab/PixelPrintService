@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 45
+revision: 46
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断"
 primary: module
 confidence: inferred
@@ -256,3 +256,9 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 - 模型事件保存 requestEncoding 的字节数、SHA256、修复字符/字符串数及最多32个消息索引；失败时通过请求隔离的内存摘要进入后台 diagnostics，结合 gatewayRequestId 核对转发。摘要不含正文、凭据、任意对象键名或完整 URL。
 - 上游 json_parse_error、明确 JSON/Unicode 解析拒绝及本地编码异常分类为 MODEL_REQUEST_ENCODING_FAILED，固定展示“模型请求编码错误”；明确编码拒绝停止无效重试，未知400与临时网络故障继续遵守原有限重试。编码防护不能证明网关改写已修复，也不把所有400归因为字符问题。
 - 验证入口 test/modelRequestEncoding.test.ts 覆盖真实SDK出站修复、历史原文保留、诊断脱敏、停止重试和跨分片emoji；无需新SQL、配置或真实付费模型调用。
+
+## SDK 超时包装识别
+
+- LangChain 可将原始 APIConnectionTimeoutError 包装成普通 Error，并设置 name=TimeoutError 及 getRetryable(error)=true。平台同时校验真实 Error、精确名称和框架可信标记，按原最多两次追加请求执行退避，并细分 NETWORK_TIMEOUT；普通同名异常、取消、明确参数拒绝及存储/租约故障保持原终止规则。
+- getRetryable 标记经框架官方接口读取，不按任意异常正文猜超时。诊断保留 TimeoutError 类型，重试复用已经完成的工具结果；共享次数、停止信号、租约与轮次时限继续生效。
+- test/modelWrappedTimeout.test.ts 使用真实模型适配器触发 SDK 定时中止，覆盖包装后的异常、实际 Agent 工具完成后重试、耗尽及停止；不以手工构造的原始 SDK 异常代替该回归。
