@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 32
+revision: 33
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -162,3 +162,7 @@ confidence: inferred
 
 - POST /api/d2c/workspaces/cli按认证userId幂等创建或复用个人CLI工作区，跨进程并发由已有workspaceId唯一索引仲裁。名称变化仍按稳定业务标识复用，默认workspace不可删除、不可转团队；能力摘要canDelete/canChangeTeam为false，删除接口返回CLI_WORKSPACE_PROTECTED。会话删除保持原创建者/工作区管理权限和未结束轮次保护。
 - CLI继续使用本人模型与Figma凭据；设计稿会话即使缺少credentialId，也在入队事务选用当前发起人的有效Figma凭据，缺失时原子拒绝。普通无设计稿对话保持原行为；显式workspace/new-workspace覆盖默认选择。无需DDL或新增配置。
+
+## 设计稿绑定回归与凭据前置
+
+设计稿绑定、已绑定会话恢复及后续轮次入队的正向用例应显式准备发起人有效Figma凭据，并核对Run选中的凭据归属；使用离线虚构记录，原有缺失、撤销及其他用户凭据拒绝用例保持独立。CI使用同一入队校验，无需真实Token。
