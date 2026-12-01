@@ -1,3 +1,4 @@
+import { getRetryable } from '@langchain/core/errors';
 import { ModelRequestEncodingError } from './requestEncoding';
 import { RunExecutionError } from '../errors';
 import { diagnoseGatewayFailure } from '../gatewayDiagnostics';
@@ -66,7 +67,11 @@ export function modelRetryPlan(
       const kind = current.constructor.name;
       if (['APIUserAbortError', 'AbortError'].includes(kind) || current.name === 'AbortError')
         return;
-      if (['APIConnectionTimeoutError', 'APIConnectionError'].includes(kind)) retryable = true;
+      if (
+        ['APIConnectionTimeoutError', 'APIConnectionError'].includes(kind) ||
+        (current.name === 'TimeoutError' && getRetryable(current) === true)
+      )
+        retryable = true;
     }
     const status = value.status ?? value.statusCode;
     if (status === 400) {
@@ -155,6 +160,9 @@ export function modelNetworkFailure(
       return;
     if (
       kind === 'APIConnectionTimeoutError' ||
+      (current instanceof Error &&
+        current.name === 'TimeoutError' &&
+        getRetryable(current) === true) ||
       ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'].includes(
         String(value.code),
       )

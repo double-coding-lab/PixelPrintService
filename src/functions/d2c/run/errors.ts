@@ -193,6 +193,7 @@ export { frameworkErrorCodes };
 export type FrameworkCode = (typeof frameworkErrorCodes)[number];
 const frameworkCodeSchema = z.enum(frameworkErrorCodes);
 const errorTypeSchema = z.enum([
+  'TimeoutError',
   'APIConnectionTimeoutError',
   'APIConnectionError',
   'APIUserAbortError',
