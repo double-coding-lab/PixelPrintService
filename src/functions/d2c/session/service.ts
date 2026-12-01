@@ -1,4 +1,4 @@
-import { listActiveSessions } from './active';
+import { listActiveSessions, listAllSessions } from './active';
 import { findOrderedPage, findOrderedRows, findOrderedOne } from '../utils/orderedRead';
 import { modelActivitySchema } from '../run/agent/modelActivity';
 import { defaultSessionName } from './name';
@@ -340,6 +340,10 @@ export function createSessionService(mysql: Sequelize) {
     throw new SessionError(503, 'MODELS_UNAVAILABLE', '会话模型尚未注册');
   }
   return {
+    /** 跨全部有权工作区分页返回所有状态的会话元信息。 */
+    all(identity: string, page = 1, pageSize = 20) {
+      return listAllSessions(mysql, identity, page, pageSize);
+    },
     /** 跨工作区的活动会话快捷入口沿用当前服务持有的数据库与权限。 */
     active(userId: string, page = 1, pageSize = 20) {
       return listActiveSessions(mysql, userId, page, pageSize);

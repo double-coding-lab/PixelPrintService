@@ -82,3 +82,76 @@ export async function listActiveSessions(
     },
   );
 }
+
+/** 全状态列表先分页会话，再有界读取当前轮次或最新历史轮次；全程仅投影轻量元数据。 */
+export async function listAllSessions(mysql: Sequelize, identity: string, page = 1, pageSize = 20) {
+  requireIdentifier(identity);
+  if (
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    page > 1000000 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 50
+  )
+    throw new SessionError(422, 'INVALID_PAGE', '分页参数无效');
+  return mysql.transaction(
+    { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+    async (transaction) => {
+      const workspaces = await (mysql.models.D2cWorkspace as typeof D2cWorkspace).findAll({
+        where: await visibleWorkspaceWhere(mysql, identity, {}, transaction),
+        attributes: ['workspaceId', 'name', 'teamId'],
+        transaction,
+      });
+      if (!workspaces.length) return { items: [], total: 0 };
+      const result = await (mysql.models.D2cSession as typeof D2cSession).findAndCountAll({
+        where: {
+          workspaceId: {
+            [Op.in]: workspaces
+              .map((row) => row.workspaceId)
+              .filter((id): id is string => Boolean(id)),
+          },
+        },
+        attributes: ['sessionId', 'workspaceId', 'name', 'target', 'activeRunId', 'updatedAt'],
+        order: [
+          ['updatedAt', 'DESC'],
+          ['id', 'DESC'],
+        ],
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        transaction,
+      });
+      const workspaceById = new Map(workspaces.map((row) => [row.workspaceId, row]));
+      const items = [];
+      for (const session of result.rows) {
+        // 不扫描全部历史；activeRunId 必须同时匹配 sessionId，避免跨会话串读。
+        const [run] = await (mysql.models.D2cRun as typeof D2cRun).findAll({
+          where: {
+            sessionId: session.sessionId,
+            ...(session.activeRunId ? { runId: session.activeRunId } : {}),
+          },
+          attributes: ['runId', 'status'],
+          order: [
+            ['createdAt', 'DESC'],
+            ['id', 'DESC'],
+          ],
+          limit: 1,
+          transaction,
+        });
+        const workspace = workspaceById.get(session.workspaceId)!;
+        items.push({
+          sessionId: session.sessionId!,
+          workspaceId: session.workspaceId!,
+          name: session.name!,
+          workspaceName: workspace.name || '未命名工作区',
+          teamId: workspace.teamId || null,
+          target: session.target!,
+          runId: run?.runId ?? null,
+          status: run?.status ?? 'idle',
+          updatedAt: session.updatedAt?.toISOString() ?? null,
+        });
+      }
+      return { items, total: result.count };
+    },
+  );
+}
