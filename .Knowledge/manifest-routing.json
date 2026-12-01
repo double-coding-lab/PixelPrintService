@@ -18,6 +18,10 @@
       "d2c-workspace-foundation",
       "d2c-preview-editing",
       "project-config"
+    ],
+    "community-cli": [
+      "d2c-workspace-foundation",
+      "project-config"
     ]
   },
   "topicPaths": {
@@ -34,7 +38,8 @@
     "deep-agents-execution": ".Knowledge/topics/deep-agents-execution.md",
     "d2c-preview-editing": ".Knowledge/topics/d2c-preview-editing.md",
     "d2c-team-collaboration": ".Knowledge/topics/d2c-team-collaboration.md",
-    "d2c-session-plaza": ".Knowledge/topics/d2c-session-plaza.md"
+    "d2c-session-plaza": ".Knowledge/topics/d2c-session-plaza.md",
+    "community-cli": ".Knowledge/topics/community-cli.md"
   },
   "taskToTopicRules": [
     {
@@ -154,6 +159,15 @@
         "d2c-session-plaza"
       ],
       "summary": "登录用户会话广场、个人分支续聊与隔离作品副本"
+    },
+    {
+      "task": "community-cli",
+      "matcherId": "m-community-cli",
+      "matcherPath": ".Knowledge/matchers/m-community-cli.json",
+      "topics": [
+        "community-cli"
+      ],
+      "summary": "社区CLI、浏览器授权、个人凭据、生成续聊与源码下载"
     }
   ],
   "projectRev": 3,
@@ -218,6 +232,10 @@
       "confidence": "inferred"
     },
     "d2c-session-plaza": {
+      "primary": "feature",
+      "confidence": "inferred"
+    },
+    "community-cli": {
       "primary": "feature",
       "confidence": "inferred"
     }

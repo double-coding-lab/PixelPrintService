@@ -1,6 +1,6 @@
 ---
 id: project-architecture
-revision: 12
+revision: 13
 summary: "Fastify全栈入口、宣传首页、登录、数据连接与部署"
 primary: module
 confidence: inferred
@@ -60,3 +60,7 @@ Node.js 24 在一个 Fastify 应用中提供公开宣传首页、React 工作台
 - 修改示例分别覆盖主题替换、点击滑动与源码交付，明确视觉保留和实际效果验收；首页使用固定链接与响应式样式。
 - 用户操作集中在`docs/使用指南.md`，包含凭据、空间、会话、过程与恢复、编辑、版本、广场及执行诊断；截图不包含凭据值。
 - 公版指南以pp.lantao.work实拍界面为准，说明GitHub/访客/本地账号入口、个人模型连接、公共协作与副本保存边界；截图只取自公开实例。
+
+## 社区CLI入口
+
+`packages/cli`提供独立终端客户端，浏览器授权沿本站GitHub、本地或访客身份。专用Bearer与本人凭据仍由服务端核对；流程和安全边界见[社区CLI](community-cli.md)。

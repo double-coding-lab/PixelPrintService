@@ -1,0 +1,12 @@
+{
+  "id": "m-community-cli",
+  "version": "1.0.0",
+  "schema": "flow2spec.matcher.v1",
+  "includeAny": [
+    "CLI",
+    "命令行",
+    "终端生成",
+    "浏览器授权",
+    "credentials"
+  ]
+}
