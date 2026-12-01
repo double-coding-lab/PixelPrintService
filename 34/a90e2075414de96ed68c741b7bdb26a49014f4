@@ -1,0 +1,29 @@
+.Knowledge/matchers/m-project-config.json
+  s_f084de538b079d::t_02e42f794de49e 28-32
+docs/reference/字体配置.md
+  s_f084de538b079d::t_02e42f794de49e 1-65
+.Knowledge/index.md
+  s_f084de538b079d::t_02e42f794de49e 45
+.Knowledge/stock-docs/project-config.md
+  s_f084de538b079d::t_02e42f794de49e 66-69
+.Knowledge/topics/project-config.md
+  s_f084de538b079d::t_02e42f794de49e 3,69-76
+docs/README.md
+  s_f084de538b079d::t_02e42f794de49e 28-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "34a90e2075414de96ed68c741b7bdb26a49014f4",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
