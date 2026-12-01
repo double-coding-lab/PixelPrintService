@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 43
+revision: 44
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断"
 primary: module
 confidence: inferred
@@ -54,7 +54,7 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 ## 子模型网络故障与有限重试
 
 - SDK 的 APIConnectionTimeoutError/APIConnectionError 可能没有状态码或网络 code，按真实异常类型及固定网络码识别；不使用任意错误正文猜测。模型请求包装可沿 cause 检查；取消、权限、存储、失租和共享预算异常继续阻止重试。每次实际请求计入原预算，最多追加两次，等待可被取消。
-- 重试在当前主/子图模型调用内进行，复用已有消息与成功工具结果；不重建子任务、不重放已完成工具。超时耗尽保留 NETWORK_TIMEOUT/模型阶段与安全 SDK 类型，普通模型失败保留 MODEL_REQUEST_FAILED，不被 execute 边界覆盖为 SUBAGENT_FAILED。settle/observe 故障仍属于存储；未知异常不自动重试。
+- 重试在当前主/子图模型调用内进行，复用已有消息与成功工具结果；不重建子任务、不重放已完成工具。超时耗尽保留 NETWORK_TIMEOUT/模型阶段与安全 SDK 类型，普通模型失败保留 MODEL_REQUEST_FAILED，不被 execute 边界覆盖为 SUBAGENT_FAILED。settle/observe 故障仍属于存储；未知非HTTP异常不自动重试。
 - 每模型 requestTimeoutMs 默认 180000，允许 1000–600000 毫秒；主模型、子模型、摘要和思考变体均沿同一配置。旧配置及缺少字段的旧快照使用默认值，已显式保存的值按快照保持。该值是单次 SDK 请求设置，整轮时间与请求预算仍独立限制；不是已验证的最优值。
 - 验证包括实际 SDK 异常、真实图中的原子任务身份与工具不重放、次数耗尽/停止、分类优先级及配置透传。历史失败仍保留原状态，不自动启动历史任务，也不能据时长推断具体网络故障。
 
@@ -243,3 +243,8 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 - read_file(resource=true,view=outline)按章节条目分页，默认32、最多64条；sections中的offset/end是正文字符位置，view=full继续按字符读取并沿nextOffset接续。默认读取仍返回正文。目录忽略前置元数据和代码块中的假标题，长标签可截断预览，真实原文及字符范围完整保留。
 - 长Skill先定位当前阶段，再读必要章节及命中规则；目录不代替适用约束、完整扫描或验收。会话源码及历史继续使用full；实际目录与正文读取均核对原固定包权限、取消和租约，无新增配置或资源升级要求。
 - 回归readCoverage与markdownOutline核对所有字符仍可见、版本隔离、真实工具目录到正文、错误保留及恢复重算；真实摘要中间件验证重复分页去重可避免一次多余摘要。该受控回归不代表历史会话固定提速幅度，实际效果须同稿复测。
+
+## 未知上游请求拒绝重试
+
+- 原因不明的HTTP 400（空原因或via_upstream且无具体code/type/param）在主/子模型调用内最多追加两次，分别等待1秒、3秒；与临时故障共用原重试预算，摘要仍最多两次尝试。明确的上下文、思考字段、工具配对、图片或参数拒绝，以及401/403/404、取消、失租、存储及共享预算异常保持终止。
+- 重试复用成功工具结果及原图片，带图的未知400不额外触发图片降级重试；每次实际请求独立保存operationId、retryIndex和经过校验的gatewayRequestId，缺失编号保持缺失。失败记录在恢复成功后仍保留，等待受停止信号、租约、轮次时限及请求上限约束。
