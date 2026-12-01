@@ -2090,7 +2090,12 @@ export async function runAgent(input: AgentRunInput): Promise<{
       await guard();
       const status =
         error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-      if (images.hasImages && !visionRejected && [400, 415, 422].includes(Number(status))) {
+      if (
+        images.hasImages &&
+        !visionRejected &&
+        [400, 415, 422].includes(Number(status)) &&
+        !(Number(status) === 400 && modelRetryPlan(error, 0))
+      ) {
         visionRejected = true;
         await closeStreams(true);
         return guardModelCall(request, handler, repairAttempts, outputAttempts, requestAttempts);

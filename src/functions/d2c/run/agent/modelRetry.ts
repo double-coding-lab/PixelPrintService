@@ -1,6 +1,24 @@
 import { RunExecutionError } from '../errors';
+import { diagnoseGatewayFailure } from '../gatewayDiagnostics';
 
 export type ModelRetryPlan = { delayMs: number; attempt: number; rateLimited: boolean };
+
+/** 空原因或 via_upstream 的 400 可短暂重试；已知拒绝原因和参数标识保持终止。 */
+function unknownBadRequest(error: object): boolean {
+  const diagnostic = diagnoseGatewayFailure(error);
+  if (diagnostic.gatewayReason !== '网关未返回可安全识别的原因，请按请求编号查询网关日志')
+    return false;
+  const body = Object.getOwnPropertyDescriptor(error, 'error')?.value;
+  for (const source of [error, body]) {
+    if (!source || typeof source !== 'object') continue;
+    for (const key of ['code', 'type', 'param']) {
+      const value = Object.getOwnPropertyDescriptor(source, key)?.value;
+      if (value !== undefined && value !== null && value !== '' && value !== 'via_upstream')
+        return false;
+    }
+  }
+  return true;
+}
 
 /** 读取响应等待头，兼容SDK的Headers和普通对象；不把上游正文加入事件。 */
 function header(headers: unknown, name: string): string | undefined {
@@ -24,6 +42,7 @@ export function modelRetryPlan(
   let retryable = false;
   let rateLimited = false;
   let requestedDelay = 0;
+  let unknown400 = false;
   const seen = new Set<unknown>();
   for (let depth = 0; current && typeof current === 'object' && depth < 8; depth++) {
     if (seen.has(current)) return;
@@ -36,6 +55,7 @@ export function modelRetryPlan(
     const value = current as {
       name?: unknown;
       status?: unknown;
+      statusCode?: unknown;
       code?: unknown;
       cause?: unknown;
       headers?: unknown;
@@ -46,7 +66,12 @@ export function modelRetryPlan(
         return;
       if (['APIConnectionTimeoutError', 'APIConnectionError'].includes(kind)) retryable = true;
     }
-    if (typeof value.status === 'number' && [400, 401, 403, 404].includes(value.status)) return;
+    const status = value.status ?? value.statusCode;
+    if (status === 400) {
+      if (!unknownBadRequest(current)) return;
+      unknown400 = retryable = true;
+    }
+    if (typeof status === 'number' && [401, 403, 404].includes(status)) return;
     if (value.status === 429) {
       rateLimited = true;
       const after = header(value.headers, 'retry-after');
@@ -90,7 +115,11 @@ export function modelRetryPlan(
   if (current) return;
   if ((!rateLimited && !retryable) || requestedDelay > 60000) return;
   return {
-    delayMs: rateLimited ? Math.ceil(requestedDelay) : 250 * (attempt + 1),
+    delayMs: rateLimited
+      ? Math.ceil(requestedDelay)
+      : unknown400
+        ? [1000, 3000][attempt]
+        : 250 * (attempt + 1),
     attempt: attempt + 1,
     rateLimited,
   };
