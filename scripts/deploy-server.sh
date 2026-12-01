@@ -94,6 +94,10 @@ build=(docker build)
 if [[ -n ${DEPLOY_BUILD_PROXY:-} ]]; then
   build+=(--build-arg "HTTP_PROXY=$DEPLOY_BUILD_PROXY" --build-arg "HTTPS_PROXY=$DEPLOY_BUILD_PROXY" --add-host host.docker.internal:host-gateway)
 fi
+# Route only explicitly selected build downloads directly; runtime proxy settings are separate.
+if [[ -n ${DEPLOY_BUILD_NO_PROXY:-} ]]; then
+  build+=(--build-arg "NO_PROXY=$DEPLOY_BUILD_NO_PROXY" --build-arg "no_proxy=$DEPLOY_BUILD_NO_PROXY")
+fi
 # Bind the fingerprint to the exact running image, not a mutable tag.
 if [[ -n $previous_id && -f .runtime/runtime-signature && -f .runtime/runtime-image && $(cat .runtime/runtime-signature) == "$signature" && $(cat .runtime/runtime-image) == "$previous_id" ]]; then
   runtime_base=$previous

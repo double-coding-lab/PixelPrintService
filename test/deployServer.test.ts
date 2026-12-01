@@ -32,6 +32,8 @@ async function fixture(
     fetchFailures?: number;
     fetchError?: string;
     proxy?: boolean;
+    buildNoProxy?: string;
+    rebuild?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'pixelprint-deploy smoke-'));
@@ -106,14 +108,23 @@ async function fixture(
     TEST_FETCH_COUNT: path.join(root, 'fetch-count'),
     TEST_FETCH_FAILURES: String(options.fetchFailures ?? 0),
     TEST_FETCH_ERROR: options.fetchError ?? 'SSL_ERROR_SYSCALL',
-    ...(options.proxy ? { DEPLOY_GIT_PROXY: 'http://127.0.0.1:7890' } : {}),
+    ...(options.proxy
+      ? {
+          DEPLOY_GIT_PROXY: 'http://127.0.0.1:7890',
+          DEPLOY_BUILD_PROXY: 'http://host.docker.internal:7890',
+        }
+      : {}),
+    DEPLOY_BUILD_NO_PROXY: options.buildNoProxy ?? '',
   };
   const signature = execFileSync('bash', ['scripts/runtime-signature.sh'], {
     cwd: app,
     encoding: 'utf8',
     env,
   });
-  await writeFile(path.join(app, '.runtime/runtime-signature'), signature);
+  await writeFile(
+    path.join(app, '.runtime/runtime-signature'),
+    options.rebuild ? 'different' : signature,
+  );
   await writeFile(path.join(app, '.runtime/runtime-image'), 'sha256:111111');
   const run = () =>
     spawnSync('bash', [script, release], {
@@ -181,4 +192,25 @@ for (const error of ['SSL_ERROR_SYSCALL', 'Authentication failed'])
     assert.equal(result.status, 128);
     assert.equal(await readFile(f.fetchCount, 'utf8'), error === 'SSL_ERROR_SYSCALL' ? '3' : '1');
     assert.equal(await readFile(f.log, 'utf8'), '');
+  });
+
+for (const buildNoProxy of ['', 'localhost,127.0.0.1,mirror.example.org'])
+  test(`build bypass applies only to runtime image build; noProxy=${buildNoProxy || 'unset'}`, async (t) => {
+    const f = await fixture(t, { proxy: true, rebuild: true, buildNoProxy });
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    const events = (await readFile(f.log, 'utf8')).split('\n');
+    const runtimeBuild = events.find(
+      (line) => line.startsWith('build ') && line.includes('Dockerfile.runtime'),
+    )!;
+    assert.ok(runtimeBuild);
+    assert.match(runtimeBuild, /--build-arg HTTPS_PROXY=http:\/\/host.docker.internal:7890/);
+    if (buildNoProxy) {
+      assert.ok(runtimeBuild.includes(`--build-arg NO_PROXY=${buildNoProxy}`));
+      assert.ok(runtimeBuild.includes(`--build-arg no_proxy=${buildNoProxy}`));
+    } else {
+      assert.doesNotMatch(runtimeBuild, /--build-arg (NO_PROXY|no_proxy)=/);
+    }
+    for (const line of events.filter((line) => !line.includes('Dockerfile.runtime')))
+      assert.doesNotMatch(line, /--build-arg|NO_PROXY=/);
   });
