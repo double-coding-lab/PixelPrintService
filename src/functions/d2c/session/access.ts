@@ -103,22 +103,25 @@ export async function ownedSession(
 
 /** 元数据能力只由持久化创建者及当前团队上下文决定，不接受客户端 capability。 */
 export function workspaceCapabilities(
-  workspace: Pick<D2cWorkspace, 'createdUserId' | 'teamId'>,
+  workspace: Pick<D2cWorkspace, 'createdUserId' | 'teamId'> &
+    Partial<Pick<D2cWorkspace, 'workspaceId'>>,
   userId: string,
   managedTeams: ReadonlySet<string> = new Set(),
 ) {
   const isOwner = sameUser(workspace.createdUserId, userId);
+  const cli = /^cli-[a-f0-9]{40}-[0-9]+$/.test(workspace.workspaceId ?? '');
   return {
     isOwner,
     canRename: isOwner,
-    canChangeTeam: isOwner,
+    canChangeTeam: isOwner && !cli,
     canDelete:
-      isOwner ||
-      Boolean(
-        workspace.teamId &&
-          workspace.teamId !== PUBLIC_TEAM_ID &&
-          managedTeams.has(workspace.teamId),
-      ),
+      !cli &&
+      (isOwner ||
+        Boolean(
+          workspace.teamId &&
+            workspace.teamId !== PUBLIC_TEAM_ID &&
+            managedTeams.has(workspace.teamId),
+        )),
   };
 }
 
@@ -133,7 +136,10 @@ export function sessionCapabilities(
   return {
     isOwner,
     canRename: isOwner,
-    canDelete: isOwner || workspaceCapabilities(workspace, userId, managedTeams).canDelete,
+    canDelete:
+      isOwner ||
+      sameUser(workspace.createdUserId, userId) ||
+      workspaceCapabilities(workspace, userId, managedTeams).canDelete,
   };
 }
 

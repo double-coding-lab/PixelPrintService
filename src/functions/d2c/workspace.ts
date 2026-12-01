@@ -84,6 +84,17 @@ export default async function workspaceRoutes(
     return reply.code(status).send(responseData.error({ message, data: { reason } }));
   });
 
+  /** 幂等取得认证用户的个人CLI工作区，客户端不提供归属。 */
+  app.post('/workspaces/cli', async (request, reply) => {
+    const user = await request.getUser();
+    const display = user as unknown as { name?: string; cname?: string };
+    const result = await service.ensureCli({
+      userId: user.userId,
+      ...((display.name ?? display.cname) ? { name: display.name ?? display.cname } : {}),
+    });
+    return reply.code(200).send(responseData.success({ data: result }));
+  });
+
   /**
    * POST /workspaces：以当前用户归属创建工作区，返回 202 和服务结果。
    * 请求体仅接受去除首尾空白后 1～200 字符的 name；等待服务保存并激活资源后返回，不启动模型。

@@ -1,6 +1,6 @@
 import { findOrderedPage } from '../utils/orderedRead';
-import { randomUUID } from 'node:crypto';
-import { Op, type Sequelize, type Transaction } from 'sequelize';
+import { createHash, randomUUID } from 'node:crypto';
+import { Op, UniqueConstraintError, type Sequelize, type Transaction } from 'sequelize';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cWorkspaceRevision } from '@/models/D2cWorkspaceRevision';
 import type { D2cSession } from '@/models/D2cSession';
@@ -259,6 +259,8 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     /** 原创建者调整分享；事务前及锁内复查 owner，目标团队在写入前后复查成员资格。 */
     async setTeam(userId: string, id: string, teamId: string | null) {
       sharingOwner(await owned(userId, id), userId);
+      if (/^cli-[a-f0-9]{40}-[0-9]+$/.test(id) && teamId !== null)
+        throw new WorkspaceError(422, 'CLI_WORKSPACE_PERSONAL', 'CLI工作区保留在个人区');
       if (teamId !== null) await requireTeamMember(mysql, userId, teamId);
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
@@ -280,6 +282,12 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
+        if (/^cli-[a-f0-9]{40}-[0-9]+$/.test(id))
+          throw new WorkspaceError(
+            403,
+            'CLI_WORKSPACE_PROTECTED',
+            'CLI工作区不可删除，可删除其中的会话',
+          );
         try {
           if (!(await canDeleteWorkspace(mysql, row, userId, transaction)))
             throw new WorkspaceError(403, 'WORKSPACE_DELETE_FORBIDDEN', '无权删除此工作区');
@@ -296,6 +304,31 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         return { workspaceId: id, deleted: true };
       });
     },
+    /** 按用户稳定标识幂等创建个人CLI工作区；软删除后使用下一槽位，保留历史。 */
+    async ensureCli(owner: { userId: string; name?: string }) {
+      identifier(owner.userId);
+      const user = normalizeUserId(owner.userId);
+      const prefix = `cli-${createHash('sha256').update(user).digest('hex').slice(0, 40)}`;
+      for (let slot = 0; slot < 1000; slot++) {
+        const workspaceId = `${prefix}-${slot}`;
+        const row = await workspaces.findOne({ where: { workspaceId }, paranoid: false });
+        if (row?.deletedAt) continue;
+        if (row) {
+          if (row.createdUserId !== user || row.teamId !== null)
+            throw new WorkspaceError(409, 'CLI_WORKSPACE_CONFLICT', 'CLI工作区必须属于本人个人区');
+          return this.get(user, workspaceId);
+        }
+        try {
+          return await this.create(owner, 'CLI 工作区', null, { cliSlot: slot });
+        } catch (error) {
+          if (!(error instanceof UniqueConstraintError)) throw error;
+          // 唯一索引决定跨进程的唯一工作区，创建中的副本交由CLI轮询等待。
+          return this.get(user, workspaceId);
+        }
+      }
+      throw new WorkspaceError(409, 'CLI_WORKSPACE_LIMIT', 'CLI工作区历史数量已达上限');
+    },
+
     /**
      * 为用户创建拥有独立模板副本的工作区。
      * 先提交 preparing 记录，再在事务外上传并回读资源，最后短事务激活修订和默认配置。
@@ -308,6 +341,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       owner: { userId: string; name?: string },
       name: string,
       teamId: string | null = null,
+      createOptions: { cliSlot?: number } = {},
     ) {
       identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const cleanName = workspaceName(name);
@@ -317,7 +351,10 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       if (teamId !== null) await requireTeamMember(mysql, user, teamId);
       store();
       const bundle = await template();
-      const workspaceId = randomUUID(),
+      const workspaceId =
+          createOptions.cliSlot === undefined
+            ? randomUUID()
+            : `cli-${createHash('sha256').update(user).digest('hex').slice(0, 40)}-${createOptions.cliSlot}`,
         resourceRevisionId = randomUUID();
       /** 准备阶段先落库，跨服务上传期间不持续持有数据库锁。 */
       await mysql.transaction(async (transaction) => {

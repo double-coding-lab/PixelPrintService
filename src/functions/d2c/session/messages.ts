@@ -264,7 +264,7 @@ export function createMessageService(
         )
           throw new SessionError(503, 'RESOURCE_UNAVAILABLE', '工作区资源修订不可用');
         let credentialId = session.credentialId;
-        if (credentialId || workspace.teamId) {
+        if (credentialId || workspace.teamId || session.figmaUrl) {
           let credential = credentialId
             ? await credentials.findOne({
                 where: {
@@ -285,7 +285,7 @@ export function createMessageService(
               lock: transaction.LOCK.UPDATE,
             });
           if (
-            credentialId &&
+            (credentialId || session.figmaUrl) &&
             (!credential || credential.ownerUserId !== userId || credential.status !== 'active')
           )
             throw new SessionError(422, 'CREDENTIAL_UNAVAILABLE', '请先配置本人的有效 Figma 凭据');
