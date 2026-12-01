@@ -25,6 +25,10 @@
     "模型凭据",
     "modelCredentialId",
     "个人模型地址",
-    "模型Base URL"
+    "模型Base URL",
+    "字体",
+    "fontFaces",
+    "font-face",
+    "按需字体"
   ]
 }

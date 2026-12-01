@@ -1,6 +1,6 @@
 ---
 id: project-config
-revision: 11
+revision: 12
 summary: "本地配置字段、模型预算、存储与生效时机"
 primary: config
 confidence: inferred
@@ -66,3 +66,11 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 - 未配置部署主机时仅检查，PR不部署；历史数据库迁移仍先按SQL说明处理。详见[自动部署](../../docs/deployment/自动部署.md)。
 
 - CI浏览器依赖准备仅在临时Runner中停用未使用的packages.microsoft.com软件源，保留Ubuntu源和签名校验；服务端Git fetch按原DEPLOY_GIT_PROXY设置执行，明确的临时TLS/DNS/连接错误最多尝试三次，认证及其他错误立即停止。源码拉取全部失败时保留原应用，更新部署脚本须同步服务器受控安装副本。
+
+## 按需生成字体
+
+- runtime.d2c.fontFaces定义字体家族、字重、样式和公开HTTPS文件地址；省略时使用src/config/fontFaces.ts中的六款默认字体，显式空数组关闭自动注入。同身份重复声明及非法地址拒绝。
+- 生成工具保存CSS/SCSS时按静态字体声明、字重与嵌套继承添加受平台标记的font-face，已有手写声明保留，移除用法或改字重后更新自动范围。未配置精确字重按CSS匹配顺序选择一款，独立字重选择器保留已用字体的继承候选。
+- 注入后完整字节同时进入稳定存储和执行副本；edit_file回执使用最终摘要。JS内联、变量计算、跨文件继承与RN原生注册不作为该静态机制已覆盖的证明。
+- 预览仅在font-src开放配置字体来源，截图只预取产物引用的目录URL，按限额和字体文件头检查后交隔离子进程；浏览器按精确URL提供预取内容，没有任意网络回退。字体失败保留缺失与错误，旧文件及版本保持原样。
+- 配置示例、作用范围见[字体配置](../../docs/reference/字体配置.md)；回归fontFaces、fontFacesGateway覆盖真实生成写入/编辑摘要、字重筛选、CSP及预取边界。

@@ -63,3 +63,7 @@ Figma Token 用 AES-256-GCM 加密保存。`activeKeyId` 选择当前加密材�
 - publicUrl、DNS记录、HTTPS证书和OAuth回调按同一个公开来源配置；通配证书与DNS解析分别管理。可复制的部署步骤见[自主部署指南](../../docs/deployment/部署与配置.md)。
 
 自动部署对明确的Git临时连接错误有限重试，并在临时CI环境排除无关Microsoft软件源故障；配置、证书校验和失败保留边界见[自动部署排查](../../docs/deployment/自动部署.md#软件源与git连接失败)。
+
+## 按需生成字体
+
+字体目录按实际生成CSS/SCSS使用的家族与字重注入，保留手写声明和最终编辑摘要；预览只开放配置字体来源，截图仅预取产物引用的字体并提供给隔离浏览器。配置与静态识别边界见[字体配置](../../docs/reference/字体配置.md)及[执行约定](../topics/project-config.md#按需生成字体)。
