@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 31
+revision: 32
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -157,3 +157,8 @@ confidence: inferred
 ## 工作区默认会话入口
 
 进入仅含工作区ID的路径时，等首屏会话列表及工作区加载成功后打开最新创建的会话，以替换路由保留返回列表的历史；显式会话深链保持指定目标。空工作区就绪后打开一次新建会话表单，关闭后保留创建提示；读取失败提供重试，加载期间展示骨架。自动定位只读已有数据，创建仍经用户提交；工作区切换卸载旧请求，手动会话选择与分页保持原流程。
+
+## 个人CLI工作区与凭据
+
+- POST /api/d2c/workspaces/cli按认证userId幂等创建或复用个人CLI工作区，跨进程并发由已有workspaceId唯一索引仲裁。名称变化仍按稳定业务标识复用，默认workspace不可删除、不可转团队；能力摘要canDelete/canChangeTeam为false，删除接口返回CLI_WORKSPACE_PROTECTED。会话删除保持原创建者/工作区管理权限和未结束轮次保护。
+- CLI继续使用本人模型与Figma凭据；设计稿会话即使缺少credentialId，也在入队事务选用当前发起人的有效Figma凭据，缺失时原子拒绝。普通无设计稿对话保持原行为；显式workspace/new-workspace覆盖默认选择。无需DDL或新增配置。

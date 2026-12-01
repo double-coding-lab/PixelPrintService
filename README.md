@@ -18,7 +18,7 @@
 
 ## 命令行使用
 
-提供可独立安装的[社区版 CLI](https://github.com/double-coding-lab/PixelPrintCLI)，支持浏览器登录授权、个人模型与 Figma 凭据配置、H5/RN生成、续聊、进度查看和源码下载。CLI与网页使用同一账号及个人凭据，任务仍在服务端执行。
+提供可独立安装的[社区版 CLI](https://github.com/double-coding-lab/PixelPrintCLI)，支持浏览器登录授权、个人模型与 Figma 凭据配置、H5/RN生成、续聊、进度查看和源码下载。CLI与网页使用同一账号及个人凭据，任务仍在服务端执行。 默认生成复用个人「CLI 工作区」，该工作区不可删除，其中会话仍可删除；可显式指定其他工作区。
 
 ## 自己部署
 
