@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const chrome =
+  process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const playwright = fileURLToPath(
+  new URL('../preview-browser/node_modules/playwright-core/index.mjs', import.meta.url),
+);
+type Route = {
+  request(): { url(): string; method(): string; postDataJSON(): Record<string, unknown> };
+  fulfill(input: {
+    status?: number;
+    json?: unknown;
+    contentType?: string;
+    body?: string;
+  }): Promise<void>;
+};
+
+/** 默认会话入口复用真实工作台与路由，仅隔离会话正文和业务接口。 */
+test(
+  '进入工作区默认会话、深链保留、返回历史、空态与过期响应隔离',
+  {
+    skip:
+      process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
+      !existsSync(chrome) ||
+      !existsSync(playwright),
+    timeout: 90000,
+  },
+  async (t) => {
+    const bundle = await build({
+      entryPoints: [root + '/web/src/main.tsx'],
+      bundle: true,
+      write: false,
+      outdir: '/tmp/pixelprint-header-bundle',
+      platform: 'browser',
+      format: 'iife',
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"development"' },
+      plugins: [
+        {
+          name: 'isolated-editor',
+          setup(builder) {
+            builder.onResolve({ filter: /^\.\/CodeEditor$/ }, () => ({
+              path: 'editor',
+              namespace: 'stub',
+            }));
+            builder.onResolve({ filter: /^\.\/SessionPanel$/ }, () => ({
+              path: 'session',
+              namespace: 'stub',
+            }));
+            builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
+              contents:
+                args.path === 'session'
+                  ? 'import React,{useState} from "react";export default function Session(p){const [v,set]=useState("");return <input aria-label="测试会话草稿" value={v} onChange={e=>{set(e.target.value);p.onDirty(!!e.target.value)}}/>}'
+                  : 'export default function Editor(){return null}',
+              loader: 'tsx',
+              resolveDir: root,
+            }));
+          },
+        },
+      ],
+    });
+    const js = bundle.outputFiles.find((f) => f.path.endsWith('.js'))!.text;
+    const css = bundle.outputFiles.find((f) => f.path.endsWith('.css'))!.text;
+    const server = createServer((req, res) => {
+      const asset = req.url === '/app.js' ? js : req.url === '/app.css' ? css : null;
+      res.setHeader(
+        'Content-Type',
+        req.url === '/app.js'
+          ? 'text/javascript'
+          : req.url === '/app.css'
+            ? 'text/css'
+            : 'text/html; charset=utf-8',
+      );
+      res.end(
+        asset ??
+          (req.url === '/'
+            ? '<h1>宣传首页</h1>'
+            : '<!doctype html><link rel="stylesheet" href="/app.css"><div id="root"></div><script src="/app.js"></script>'),
+      );
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const { chromium } = await import(pathToFileURL(playwright).href);
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: chrome,
+      chromiumSandbox: false,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    page.setDefaultTimeout(8000);
+    const workspace = (workspaceId: string) => ({
+      workspaceId,
+      name: workspaceId,
+      status: 'ready',
+      configRevision: 1,
+      teamId: null,
+      isOwner: true,
+      createdEid: 'owner',
+      createdUserId: 'owner',
+    });
+    const sessions = (workspaceId: string) =>
+      workspaceId === 'empty'
+        ? []
+        : [
+            { sessionId: workspaceId + '-new', name: '最新会话', target: 'h5' },
+            { sessionId: workspaceId + '-old', name: '旧会话', target: 'rn' },
+          ];
+    let retryFailure = true;
+    let writes = 0;
+    await page.route('**/auth/me', (route: Route) =>
+      route.fulfill({
+        json: {
+          userId: 'owner',
+          eid: 'owner',
+          name: 'Owner',
+          provider: 'local',
+        },
+      }),
+    );
+    await page.route('**/api/d2c/**', async (route: Route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname.slice('/api/d2c'.length);
+      if (req.method() !== 'GET' && /^\/workspaces\/[^/]+\/sessions$/.test(path)) writes++;
+      if (path === '/workspaces')
+        return route.fulfill({
+          json: {
+            success: true,
+            rows: ['one', 'two', 'empty'].map(workspace),
+            total: 3,
+          },
+        });
+      if (path === '/teams' || path === '/sessions/active')
+        return route.fulfill({ json: { success: true, rows: [], total: 0 } });
+      const match = path.match(/^\/workspaces\/([^/]+)(\/sessions)?$/);
+      if (match) {
+        if (match[2]) {
+          if (match[1] === 'retry' && retryFailure)
+            return route.fulfill({
+              status: 503,
+              json: { success: false, resultMessage: '暂时不可用' },
+            });
+          if (match[1] === 'slow') await new Promise((resolve) => setTimeout(resolve, 250));
+          const rows = sessions(match[1]);
+          return route.fulfill({ json: { success: true, rows, total: rows.length } });
+        }
+        return route.fulfill({ json: { success: true, data: workspace(match[1]) } });
+      }
+      return route.fulfill({ json: { success: true, data: { configured: false } } });
+    });
+    const base = 'http://127.0.0.1:' + String((server.address() as { port: number }).port);
+    await page.goto(base + '/workbench');
+    await page.locator('.workspace-home-row').filter({ hasText: 'one' }).click();
+    await page.waitForURL('**/workbench/one/sessions/one-new');
+    assert.equal(writes, 0);
+    await page.goBack();
+    await page.waitForURL(base + '/workbench');
+    await page.locator('.workspace-home-row').first().waitFor();
+    // Explicit session links preserve the requested session instead of selecting the first row.
+    await page.goto(base + '/workbench/one/sessions/one-old');
+    await page.getByLabel('测试会话草稿').waitFor();
+    assert.equal(new URL(page.url()).pathname, '/workbench/one/sessions/one-old');
+    await page.goto(base + '/workbench/empty');
+    await page.getByRole('dialog', { name: '新建会话' }).waitFor();
+    assert.equal(writes, 0);
+    await page.getByRole('dialog', { name: '新建会话' }).locator('.ant-modal-close').click();
+    await page.getByText('创建第一个会话，开始设计与生成。', { exact: true }).waitFor();
+    // Cancel stays cancelled until the user explicitly starts creating again.
+    await page.getByRole('button', { name: '新建会话', exact: true }).first().click();
+    await page.getByRole('dialog', { name: '新建会话' }).waitFor();
+    await page.goto(base + '/workbench/retry');
+    await page.getByRole('button', { name: '重新加载会话', exact: true }).waitFor();
+    retryFailure = false;
+    await page.getByRole('button', { name: '重新加载会话', exact: true }).click();
+    await page.waitForURL('**/workbench/retry/sessions/retry-new');
+    await page.goto(base + '/workbench/slow');
+    await page.goto(base + '/workbench/two');
+    await page.waitForURL('**/workbench/two/sessions/two-new');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(new URL(page.url()).pathname, '/workbench/two/sessions/two-new');
+    assert.equal(writes, 0);
+  },
+);

@@ -225,7 +225,7 @@ test(
       calls.find((c) => c.path === '/workspaces' && c.method === 'POST')?.body.teamId,
       't-new',
     );
-    await page.getByRole('button', { name: '新建会话', exact: true }).first().click();
+    await page.getByRole('dialog', { name: '新建会话', exact: true }).waitFor();
     await page.getByRole('radio', { name: 'H5 / React', exact: true }).check();
     await page.getByRole('radio', { name: 'React Native', exact: true }).check();
     await page.getByRole('dialog').getByRole('button', { name: '创建会话', exact: true }).click();
