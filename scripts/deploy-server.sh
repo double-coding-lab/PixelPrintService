@@ -72,7 +72,8 @@ if [[ -n ${DEPLOY_BUILD_FILES:-} ]]; then
   for file in "${context_files[@]}"; do
     [[ $file != /* && $file != *..* && $file != *project.config* && $file != *.env* && $file != *.private.json && ! -L $file && -f $file ]] || { echo 'Invalid extra build input' >&2; exit 2; }
     mkdir -p "$stage/source/$(dirname "$file")"
-    cp "$file" "$stage/source/$file"
+    # Keep declared public build inputs readable to sandboxed package managers.
+    cp -p "$file" "$stage/source/$file"
   done
 fi
 signature=$(cd "$stage/source" && bash scripts/runtime-signature.sh Dockerfile.runtime ${context_files[@]+"${context_files[@]}"})

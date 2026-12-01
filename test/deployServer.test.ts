@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, chmod } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -34,6 +34,7 @@ async function fixture(
     proxy?: boolean;
     buildNoProxy?: string;
     rebuild?: boolean;
+    extraInput?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'pixelprint-deploy smoke-'));
@@ -63,6 +64,10 @@ async function fixture(
   execFileSync('tar', ['-czf', archive, '-C', build, 'dist'], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
   });
+  if (options.extraInput) {
+    await writeFile(path.join(app, 'build-ca.crt'), 'public build certificate');
+    await chmod(path.join(app, 'build-ca.crt'), 0o644);
+  }
   const log = path.join(root, 'events');
   await writeFile(log, '');
   async function executable(name: string, body: string) {
@@ -88,6 +93,11 @@ async function fixture(
     'docker',
     `printf '%s\\n' "$*" >> "$TEST_LOG"
   case "$1" in
+    build)
+      if [ "$TEST_EXTRA_INPUT" = 1 ]; then
+        for context do :; done
+        python3 -c 'import pathlib,stat,sys; p=pathlib.Path(sys.argv[1])/"build-ca.crt"; assert stat.S_IMODE(p.stat().st_mode)==0o644; assert p.read_text()=="public build certificate"' "$context"
+      fi ;;
     inspect) echo sha256:111111 ;;
     image) case "$2" in inspect) echo sha256:222222 ;; esac ;;
     compose) case "$*" in *'ps -q app'*) echo fixture-container ;; esac ;;
@@ -115,6 +125,8 @@ async function fixture(
         }
       : {}),
     DEPLOY_BUILD_NO_PROXY: options.buildNoProxy ?? '',
+    DEPLOY_BUILD_FILES: options.extraInput ? 'build-ca.crt' : '',
+    TEST_EXTRA_INPUT: options.extraInput ? '1' : '0',
   };
   const signature = execFileSync('bash', ['scripts/runtime-signature.sh'], {
     cwd: app,
@@ -214,3 +226,13 @@ for (const buildNoProxy of ['', 'localhost,127.0.0.1,mirror.example.org'])
     for (const line of events.filter((line) => !line.includes('Dockerfile.runtime')))
       assert.doesNotMatch(line, /--build-arg|NO_PROXY=/);
   });
+
+test('declared public build inputs retain readable modes despite private deployment umask', async (t) => {
+  const f = await fixture(t, { extraInput: true, rebuild: true });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    (await readFile(path.join(f.app, '.runtime/deployed-commit'), 'utf8')).trim(),
+    release,
+  );
+});
