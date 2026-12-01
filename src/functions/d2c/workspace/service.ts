@@ -5,8 +5,15 @@ import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cWorkspaceRevision } from '@/models/D2cWorkspaceRevision';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cRun } from '@/models/D2cRun';
-import { ownedWorkspace, SessionError } from '../session/access';
 import {
+  canDeleteWorkspace,
+  ownedWorkspace,
+  sessionCapabilities,
+  workspaceCapabilities,
+  SessionError,
+} from '../session/access';
+import {
+  managedTeamIds,
   normalizeUserId,
   requireTeamMember,
   sameUser,
@@ -129,7 +136,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
 
   /** 所有工作区服务复用会话授权入口，避免复制 owner 条件绕过团队授权。 */
   async function owned(userId: string, id: string, transaction?: Transaction) {
-    identifier(userId);
+    identifier(typeof userId === 'string' ? userId.trim() : userId);
     identifier(id);
     try {
       return await ownedWorkspace(mysql, userId, id, transaction);
@@ -140,10 +147,10 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     }
   }
 
-  /** 分享只能由工作区原创建者调整，团队成员的共同编辑权不包含转移分享。 */
+  /** 元数据改名与归属仅原创建者可调整，共同编辑权不包含元数据管理。 */
   function sharingOwner(row: D2cWorkspace, userId: string) {
     if (!sameUser(row.createdUserId, userId))
-      throw new WorkspaceError(403, 'WORKSPACE_OWNER_REQUIRED', '仅工作区创建者可调整分享');
+      throw new WorkspaceError(403, 'WORKSPACE_OWNER_REQUIRED', '仅工作区创建者可修改元数据');
   }
 
   /** 准备或失败的工作区不能保存配置或发起资源更新。 */
@@ -163,12 +170,17 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
   }
 
   /** 仅返回工作区与当前资源元数据，不暴露存储定位或全部配置。 */
-  function summary(row: D2cWorkspace, resource: D2cWorkspaceRevision | null, userId: string) {
+  function summary(
+    row: D2cWorkspace,
+    resource: D2cWorkspaceRevision | null,
+    userId: string,
+    managedTeams: ReadonlySet<string> = new Set(),
+  ) {
     return {
       workspaceId: row.workspaceId,
       name: row.name,
       teamId: row.teamId || null,
-      isOwner: sameUser(row.createdUserId, userId),
+      ...workspaceCapabilities(row, userId, managedTeams),
       createdUserId: row.createdUserId,
       creatorName: row.creatorName,
       status: row.status,
@@ -187,6 +199,22 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
           }
         : null,
     };
+  }
+
+  /** 单条摘要复用相同团队上下文，创建者无需额外查询团队。 */
+  async function describe(
+    row: D2cWorkspace,
+    resource: D2cWorkspaceRevision | null,
+    userId: string,
+    transaction?: Transaction,
+  ) {
+    const managedTeams = await managedTeamIds(
+      mysql,
+      userId,
+      sameUser(row.createdUserId, userId) ? [] : [row.teamId],
+      transaction,
+    );
+    return summary(row, resource, userId, managedTeams);
   }
 
   /** 读取指定工作区内的资源修订，不能跨工作区借用默认配置。 */
@@ -240,10 +268,11 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         const confirmed = await owned(userId, id, transaction);
         sharingOwner(confirmed, userId);
         if (teamId !== null) await requireTeamMember(mysql, userId, teamId, transaction);
-        return summary(
+        return describe(
           confirmed,
           confirmed.activeResourceRevisionId ? await active(confirmed, transaction) : null,
           userId,
+          transaction,
         );
       });
     },
@@ -251,6 +280,14 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
+        try {
+          if (!(await canDeleteWorkspace(mysql, row, userId, transaction)))
+            throw new WorkspaceError(403, 'WORKSPACE_DELETE_FORBIDDEN', '无权删除此工作区');
+        } catch (error) {
+          if (error instanceof SessionError)
+            throw new WorkspaceError(error.statusCode, error.reason, error.message);
+          throw error;
+        }
         if (['preparing', 'updating'].includes(row.status))
           throw new WorkspaceError(409, 'WORKSPACE_BUSY', '工作区正在处理中，请稍后删除');
         await noUnsettledRuns(row, transaction);
@@ -272,7 +309,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       name: string,
       teamId: string | null = null,
     ) {
-      identifier(owner.userId);
+      identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const cleanName = workspaceName(name);
       if (owner.name !== undefined && (typeof owner.name !== 'string' || owner.name.length > 100))
         throw new WorkspaceError(400, 'INVALID_OWNER', '用户姓名无效');
@@ -335,7 +372,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
             },
             { transaction },
           );
-          return summary(row, await active(row, transaction), owner.userId);
+          return describe(row, await active(row, transaction), owner.userId, transaction);
         });
       } catch (error) {
         await mysql.transaction(async (transaction) => {
@@ -357,7 +394,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
      * 排序以创建时间和工作区 ID 稳定确定；响应不携带聊天、配置正文或对象定位。
      */
     async list(userId: string, page = 1, pageSize = 20, filter: WorkspaceVisibility = {}) {
-      identifier(userId);
+      identifier(typeof userId === 'string' ? userId.trim() : userId);
       if (
         !Number.isSafeInteger(page) ||
         page < 1 ||
@@ -376,6 +413,11 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
+      const managedTeams = await managedTeamIds(
+        mysql,
+        userId,
+        rows.filter((row) => !sameUser(row.createdUserId, userId)).map((row) => row.teamId),
+      );
       const items = await Promise.all(
         rows.map(async (row) => {
           const [resource, sessionCount, latest] = await Promise.all([
@@ -383,7 +425,15 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
             sessions.count({ where: { workspaceId: row.workspaceId } }),
             sessions.findOne({
               where: { workspaceId: row.workspaceId },
-              attributes: ['sessionId', 'name', 'target', 'activeRunId', 'updatedAt'],
+              attributes: [
+                'sessionId',
+                'name',
+                'target',
+                'activeRunId',
+                'updatedAt',
+                'createdUserId',
+                'creatorName',
+              ],
               order: [
                 ['createdAt', 'DESC'],
                 ['sessionId', 'DESC'],
@@ -391,10 +441,13 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
             }),
           ]);
           return {
-            ...summary(row, resource, userId),
+            ...summary(row, resource, userId, managedTeams),
             sessionCount,
             latestSession: latest
               ? {
+                  ...sessionCapabilities(latest, row, userId, managedTeams),
+                  createdUserId: latest.createdUserId ?? null,
+                  creatorName: latest.creatorName ?? null,
                   sessionId: latest.sessionId,
                   name: latest.name,
                   target: latest.target,
@@ -411,7 +464,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     /** 本人详情提供当前资源状态与配置修订。 */
     async get(userId: string, id: string) {
       const row = await owned(userId, id);
-      return summary(row, row.activeResourceRevisionId ? await active(row) : null, userId);
+      return describe(row, row.activeResourceRevisionId ? await active(row) : null, userId);
     },
 
     /** 仅修改元数据，不影响任何已冻结执行快照。 */
@@ -419,11 +472,13 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       const cleanName = workspaceName(name);
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
+        sharingOwner(row, userId);
         await row.update({ name: cleanName }, { transaction });
-        return summary(
+        return describe(
           row,
           row.activeResourceRevisionId ? await active(row, transaction) : null,
           userId,
+          transaction,
         );
       });
     },
@@ -552,7 +607,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
           { transaction },
         );
         await row.update({ activeResourceRevisionId: resourceRevisionId }, { transaction });
-        return summary(row, await active(row, transaction), userId);
+        return describe(row, await active(row, transaction), userId, transaction);
       });
     },
   };

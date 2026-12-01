@@ -1,7 +1,8 @@
 import type { Sequelize, Transaction } from 'sequelize';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
-import { requireTeamMember, sameUser, TeamError } from '../team/access';
+import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
+import { normalizeUserId, requireTeamMember, sameUser, TeamError } from '../team/access';
 
 /** 会话接口只暴露稳定错误，不透传数据库、凭据或对象存储诊断。 */
 export class SessionError extends Error {
@@ -38,7 +39,7 @@ export async function ownedWorkspace(
   transaction?: Transaction,
   mode: 'read' | 'write' = 'write',
 ) {
-  requireIdentifier(userId);
+  normalizeUserId(userId);
   requireIdentifier(id);
   const model = mysql.models.D2cWorkspace as typeof D2cWorkspace;
   const row = await model.findOne({
@@ -74,7 +75,7 @@ export async function ownedSession(
   transaction?: Transaction,
   mode: 'read' | 'write' = 'write',
 ) {
-  requireIdentifier(userId);
+  normalizeUserId(userId);
   requireIdentifier(id);
   const model = mysql.models.D2cSession as typeof D2cSession;
   const initial = await model.findOne({
@@ -98,4 +99,59 @@ export async function ownedSession(
     throw new SessionError(404, 'SESSION_NOT_FOUND', '会话不存在');
   }
   return { workspace, session };
+}
+
+/** 元数据能力只由持久化创建者及当前团队上下文决定，不接受客户端 capability。 */
+export function workspaceCapabilities(
+  workspace: Pick<D2cWorkspace, 'createdUserId' | 'teamId'>,
+  userId: string,
+  managedTeams: ReadonlySet<string> = new Set(),
+) {
+  const isOwner = sameUser(workspace.createdUserId, userId);
+  return {
+    isOwner,
+    canRename: isOwner,
+    canChangeTeam: isOwner,
+    canDelete:
+      isOwner ||
+      Boolean(
+        workspace.teamId &&
+          workspace.teamId !== PUBLIC_TEAM_ID &&
+          managedTeams.has(workspace.teamId),
+      ),
+  };
+}
+
+/** 旧会话缺少 createdUserId 时不能猜测创建者；上层只提供删除权。 */
+export function sessionCapabilities(
+  session: Pick<D2cSession, 'createdUserId'>,
+  workspace: Pick<D2cWorkspace, 'createdUserId' | 'teamId'>,
+  userId: string,
+  managedTeams: ReadonlySet<string> = new Set(),
+) {
+  const isOwner = sameUser(session.createdUserId, userId);
+  return {
+    isOwner,
+    canRename: isOwner,
+    canDelete: isOwner || workspaceCapabilities(workspace, userId, managedTeams).canDelete,
+  };
+}
+
+/** 删除时在工作区锁内核对当前普通团队创建者与成员资格，不复用读摘要。 */
+export async function canDeleteWorkspace(
+  mysql: Sequelize,
+  workspace: D2cWorkspace,
+  userId: string,
+  transaction: Transaction,
+) {
+  if (sameUser(workspace.createdUserId, userId)) return true;
+  if (!workspace.teamId || workspace.teamId === PUBLIC_TEAM_ID) return false;
+  try {
+    const team = await requireTeamMember(mysql, userId, workspace.teamId, transaction);
+    return sameUser(team.createdUserId, userId);
+  } catch (error) {
+    if (error instanceof TeamError)
+      throw new SessionError(error.statusCode, error.reason, error.message);
+    throw error;
+  }
 }

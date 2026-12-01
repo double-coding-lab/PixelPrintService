@@ -122,3 +122,35 @@ export async function visibleWorkspaceWhere(
   ];
   return ids.length ? { [Op.or]: [owner, { teamId: { [Op.in]: ids } }] } : { [Op.and]: [owner] };
 }
+
+/** 同请求批量取得可管理的普通团队；公共团队没有管理员，不按成员 role 推断创建者。 */
+export async function managedTeamIds(
+  mysql: Sequelize,
+  userId: string,
+  teamIds: Array<string | null | undefined>,
+  transaction?: Transaction,
+): Promise<ReadonlySet<string>> {
+  const ids = [
+    ...new Set(teamIds.filter((id): id is string => Boolean(id) && id !== PUBLIC_TEAM_ID)),
+  ];
+  if (!ids.length) return new Set();
+  // 兼容未注册团队模型的旧个人调用方；这类调用方不能获得团队管理权。
+  if (!mysql.models.D2cTeam && !mysql.models.D2cTeamMember) return new Set();
+  const { teams, members } = teamModels(mysql);
+  const user = normalizeUserId(userId);
+  const memberships = await members.findAll({
+    where: { userId: user, teamId: { [Op.in]: ids } },
+    attributes: ['teamId', 'userId'],
+    transaction,
+  });
+  const currentIds = memberships.filter((row) => row.userId === user).map((row) => row.teamId!);
+  if (!currentIds.length) return new Set();
+  const rows = await teams.findAll({
+    where: { teamId: { [Op.in]: currentIds } },
+    attributes: ['teamId', 'createdUserId'],
+    transaction,
+  });
+  return new Set(
+    rows.filter((row) => sameUser(row.createdUserId, userId)).map((row) => row.teamId!),
+  );
+}

@@ -7,6 +7,8 @@ import { sliceProgressSchema } from '../run/sliceProgress';
 import { randomUUID } from 'node:crypto';
 import { Op, Transaction, type Sequelize } from 'sequelize';
 import { z } from 'zod';
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
+import { managedTeamIds, sameUser } from '../team/access';
 import type { D2cSession, D2cTarget } from '@/models/D2cSession';
 import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cCredential } from '@/models/D2cCredential';
@@ -15,6 +17,8 @@ import { runFailureSchema } from '../run/errors';
 import { toolFeedbackSchema } from '../run/toolFeedback';
 import { subagentEventSchema } from '../run/subagent';
 import {
+  canDeleteWorkspace,
+  sessionCapabilities,
   ownedSession,
   ownedWorkspace,
   requireIdentifier,
@@ -213,8 +217,14 @@ function figmaAddress(value?: string) {
 }
 
 /** 摘要使用显式字段，不包含配置、上下文摘要、对象定位或私有 SDK 记录。 */
-function summary(row: D2cSession) {
+function summary(
+  row: D2cSession,
+  workspace: D2cWorkspace,
+  userId: string,
+  managedTeams: ReadonlySet<string> = new Set(),
+) {
   return {
+    ...sessionCapabilities(row, workspace, userId, managedTeams),
     sessionId: row.sessionId,
     workspaceId: row.workspaceId,
     name: row.name,
@@ -334,11 +344,13 @@ export function createSessionService(mysql: Sequelize) {
     active(userId: string, page = 1, pageSize = 20) {
       return listActiveSessions(mysql, userId, page, pageSize);
     },
-    /** 有编辑权限的用户可随时修改会话标题，与名称事件在同一事务内保存。 */
+    /** 仅会话创建者可修改标题，与名称事件在同一事务内保存。 */
     async rename(userId: string, id: string, value: string) {
       const name = sessionName(value);
       return mysql.transaction(async (transaction) => {
-        const { session } = await ownedSession(mysql, userId, id, transaction);
+        const { session, workspace } = await ownedSession(mysql, userId, id, transaction);
+        if (!sameUser(session.createdUserId, userId))
+          throw new SessionError(403, 'SESSION_OWNER_REQUIRED', '仅会话创建者可修改名称');
         if (session.name !== name) {
           await session.update({ name }, { transaction });
           await appendSessionEvent(mysql, session, transaction, {
@@ -346,13 +358,18 @@ export function createSessionService(mysql: Sequelize) {
             displayPayload: { name },
           });
         }
-        return summary(session);
+        return summary(session, workspace, userId);
       });
     },
-    /** 只删除本人空闲会话；paranoid destroy 更新 deletedAt，不移除文件或历史。 */
+    /** 会话创建者或上层创建者可删除空闲会话；软删除保留文件与历史。 */
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
-        const { session } = await ownedSession(mysql, userId, id, transaction);
+        const { session, workspace } = await ownedSession(mysql, userId, id, transaction);
+        if (
+          !sameUser(session.createdUserId, userId) &&
+          !(await canDeleteWorkspace(mysql, workspace, userId, transaction))
+        )
+          throw new SessionError(403, 'SESSION_DELETE_FORBIDDEN', '无权删除此会话');
         const runs = mysql.models.D2cRun as typeof D2cRun;
         if (
           session.activeRunId ||
@@ -440,14 +457,14 @@ export function createSessionService(mysql: Sequelize) {
             transaction,
           });
           if (!started) throw new SessionError(503, 'SESSION_NOT_FOUND', '会话创建结果不可用');
-          return summary(started);
+          return summary(started, workspace, userId);
         }
-        return summary(session);
+        return summary(session, workspace, userId);
       });
     },
     /** 分页按创建时间及业务 ID 确定排序，只读取本人工作区会话。 */
     async list(userId: string, workspaceId: string, page = 1, pageSize = 20) {
-      await ownedWorkspace(mysql, userId, workspaceId);
+      const workspace = await ownedWorkspace(mysql, userId, workspaceId);
       if (
         !Number.isSafeInteger(page) ||
         page < 1 ||
@@ -467,14 +484,22 @@ export function createSessionService(mysql: Sequelize) {
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
-      return { items: result.rows.map(summary), total: result.count };
+      const managedTeams = await managedTeamIds(
+        mysql,
+        userId,
+        sameUser(workspace.createdUserId, userId) ? [] : [workspace.teamId],
+      );
+      return {
+        items: result.rows.map((row) => summary(row, workspace, userId, managedTeams)),
+        total: result.count,
+      };
     },
     /** 只读快照返回一致的会话和运行状态，不争用后台保存所持有的写锁。 */
     async get(userId: string, id: string) {
       return mysql.transaction(
         { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
         async (transaction) => {
-          const { session } = await ownedSession(mysql, userId, id, transaction, 'read');
+          const { session, workspace } = await ownedSession(mysql, userId, id, transaction, 'read');
           const run = session.activeRunId
             ? await (mysql.models.D2cRun as typeof D2cRun).findOne({
                 where: { runId: session.activeRunId, sessionId: id },
@@ -482,8 +507,16 @@ export function createSessionService(mysql: Sequelize) {
                 attributes: ['status', 'pendingInteraction'],
               })
             : null;
+          const managedTeams = await managedTeamIds(
+            mysql,
+            userId,
+            sameUser(workspace.createdUserId, userId) || sameUser(session.createdUserId, userId)
+              ? []
+              : [workspace.teamId],
+            transaction,
+          );
           return {
-            ...summary(session),
+            ...summary(session, workspace, userId, managedTeams),
             activeRunStatus: run?.status ?? null,
             pendingQuestion:
               run?.status === 'waiting_input' ? publicQuestion(run.pendingInteraction) : null,
