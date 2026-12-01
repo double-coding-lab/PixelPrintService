@@ -1,3 +1,5 @@
+import { formatCreatorLabel } from './creatorLabel';
+import { mayDeleteWorkspace } from './managementPermissions';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Empty, Input, Pagination, Skeleton, Tooltip } from 'antd';
 import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../src/shared/publicTeam';
@@ -80,7 +82,7 @@ export default function WorkspaceHome({
 
   /** 沿用已有软删除接口；取消或失败保留列表，成功通知所有工作区入口刷新。 */
   async function remove(workspace: Workspace) {
-    if (disabled || removing.current) return;
+    if (disabled || removing.current || !mayDeleteWorkspace(workspace)) return;
     removing.current = true;
     setPendingId(workspace.workspaceId);
     setDeleteError('');
@@ -275,6 +277,16 @@ export default function WorkspaceHome({
                           <span className="workspace-home-name">
                             <strong>{workspace.name}</strong>
                             <WorkspaceAttribution workspace={workspace} />
+                            <span
+                              className="creator-caption"
+                              title={formatCreatorLabel(
+                                workspace.createdUserId,
+                                workspace.creatorName,
+                              )}
+                            >
+                              创建人：
+                              {formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
+                            </span>
                           </span>
                           {workspace.status !== 'ready' && (
                             <span className="workspace-home-status">
@@ -287,18 +299,20 @@ export default function WorkspaceHome({
                           )}
                           <Icon name="chevron" />
                         </button>
-                        <Tooltip title="删除工作区">
-                          <Button
-                            className="workspace-home-delete"
-                            type="text"
-                            danger
-                            aria-label={`删除工作区：${workspace.name}`}
-                            icon={<Icon name="trash" />}
-                            loading={pendingId === workspace.workspaceId}
-                            disabled={disabled || !!pendingId}
-                            onClick={() => void remove(workspace)}
-                          />
-                        </Tooltip>
+                        {mayDeleteWorkspace(workspace) && (
+                          <Tooltip title="删除工作区">
+                            <Button
+                              className="workspace-home-delete"
+                              type="text"
+                              danger
+                              aria-label={`删除工作区：${workspace.name}`}
+                              icon={<Icon name="trash" />}
+                              loading={pendingId === workspace.workspaceId}
+                              disabled={disabled || !!pendingId}
+                              onClick={() => void remove(workspace)}
+                            />
+                          </Tooltip>
+                        )}
                       </div>
                     ))}
                   </div>

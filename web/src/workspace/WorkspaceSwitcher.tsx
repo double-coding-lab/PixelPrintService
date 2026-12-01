@@ -1,3 +1,5 @@
+import { formatCreatorLabel } from './creatorLabel';
+import { mayDeleteWorkspace } from './managementPermissions';
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert, App, Modal, Popover } from 'antd';
@@ -89,7 +91,7 @@ export default function WorkspaceSwitcher({
 
   /** 软删除隐藏工作区和下属会话，删除失败不清空当前页面与草稿。 */
   async function remove(workspace: Workspace) {
-    if (pending || blocked) return;
+    if (pending || blocked || !mayDeleteWorkspace(workspace)) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -250,16 +252,24 @@ export default function WorkspaceSwitcher({
                           <WorkspaceAttribution workspace={workspace} />
                         </span>
                       </strong>
+                      <span
+                        className="creator-caption"
+                        title={formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
+                      >
+                        创建人：{formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
+                      </span>
                     </button>
-                    <button
-                      className="row-delete icon-button"
-                      title="删除工作区"
-                      disabled={blocked || pending}
-                      aria-label={`删除工作区：${workspace.name}`}
-                      onClick={() => void remove(workspace)}
-                    >
-                      <Icon name="trash" />
-                    </button>
+                    {mayDeleteWorkspace(workspace) && (
+                      <button
+                        className="row-delete icon-button"
+                        title="删除工作区"
+                        disabled={blocked || pending}
+                        aria-label={`删除工作区：${workspace.name}`}
+                        onClick={() => void remove(workspace)}
+                      >
+                        <Icon name="trash" />
+                      </button>
+                    )}
                   </div>
                 ))}
             </nav>

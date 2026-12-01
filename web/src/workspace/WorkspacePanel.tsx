@@ -1,3 +1,9 @@
+import { formatCreatorLabel } from './creatorLabel';
+import {
+  mayRenameWorkspace,
+  mayChangeWorkspaceTeam,
+  mayDeleteSession,
+} from './managementPermissions';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Radio, Skeleton } from 'antd';
 import { data, errorMessage, id } from './api';
@@ -96,7 +102,7 @@ export default function WorkspacePanel({
   /** 保存工作区名称后通知共享列表刷新，不重建会话或清空聊天草稿。 */
   async function renameWorkspace(event: FormEvent) {
     event.preventDefault();
-    if (nameSaving.current || !workspace) return;
+    if (nameSaving.current || !workspace || !mayRenameWorkspace(workspace)) return;
     if (!nameDraft.trim()) {
       setNameError('请输入工作区名称');
       return;
@@ -125,7 +131,7 @@ export default function WorkspacePanel({
   /** 仅原创建者调整归属，更新元数据不会重建会话或清空编辑草稿。 */
   async function changeTeam(event: FormEvent) {
     event.preventDefault();
-    if (teamPending || blocked || !workspace?.isOwner) return;
+    if (teamPending || blocked || !mayChangeWorkspaceTeam(workspace)) return;
     setTeamPending(true);
     onBusy(true);
     setTeamError('');
@@ -146,7 +152,7 @@ export default function WorkspacePanel({
 
   /** 会话仅隐藏不清理产物；后端事务保证不会删除仍在执行的会话。 */
   async function remove(session: Session) {
-    if (pending || blocked) return;
+    if (pending || blocked || !mayDeleteSession(session)) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -241,7 +247,7 @@ export default function WorkspacePanel({
             />
           )}
           <Icon name="folder" />
-          {editingName ? (
+          {editingName && mayRenameWorkspace(workspace) ? (
             <form className="session-name-edit" onSubmit={renameWorkspace}>
               <Input
                 autoFocus
@@ -270,9 +276,11 @@ export default function WorkspacePanel({
             <button
               type="button"
               className="session-name-button workspace-name-button"
-              aria-label="修改工作区名称"
-              title="点击修改工作区名称"
-              disabled={!workspace}
+              aria-label={mayRenameWorkspace(workspace) ? '修改工作区名称' : '工作区名称'}
+              title={
+                mayRenameWorkspace(workspace) ? '点击修改工作区名称' : '仅创建者可修改工作区名称'
+              }
+              disabled={!mayRenameWorkspace(workspace)}
               onClick={() => {
                 setNameDraft(workspace?.name ?? '');
                 setNameError('');
@@ -283,9 +291,14 @@ export default function WorkspacePanel({
               {workspace && <WorkspaceAttribution workspace={workspace} />}
             </button>
           )}
+          {workspace && (
+            <span className="creator-caption workspace-creator">
+              创建人：{formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
+            </span>
+          )}
           <span className="context-slash">/</span>
           <span>会话</span>
-          {workspace?.isOwner && (
+          {workspace && mayChangeWorkspaceTeam(workspace) && (
             <Button
               type="text"
               size="small"
@@ -456,7 +469,7 @@ export default function WorkspacePanel({
                     key={session.sessionId}
                     title={
                       session.creatorName || session.createdUserId
-                        ? `创建人：${session.creatorName || session.createdUserId}`
+                        ? `创建人：${formatCreatorLabel(session.createdUserId, session.creatorName)}`
                         : undefined
                     }
                   >
@@ -466,15 +479,17 @@ export default function WorkspacePanel({
                       disabled={blocked || pending}
                       onSelect={() => onSelect(session.sessionId)}
                     />
-                    <button
-                      className="row-delete icon-button"
-                      title="删除会话"
-                      disabled={blocked || pending}
-                      aria-label={`删除会话：${session.name}`}
-                      onClick={() => void remove(session)}
-                    >
-                      <Icon name="trash" />
-                    </button>
+                    {mayDeleteSession(session) && (
+                      <button
+                        className="row-delete icon-button"
+                        title="删除会话"
+                        disabled={blocked || pending}
+                        aria-label={`删除会话：${session.name}`}
+                        onClick={() => void remove(session)}
+                      >
+                        <Icon name="trash" />
+                      </button>
+                    )}
                   </div>
                 ))}
             </nav>

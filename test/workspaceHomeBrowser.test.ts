@@ -44,9 +44,35 @@ test(
       { teamId: 'team-code', name: '研发团队' },
     ];
     const rows = [
-      { workspaceId: 'public-page', name: '粉丝票', teamId: 'pixelprint-public', status: 'ready' },
-      { workspaceId: 'team-page', name: '多页面 UI 测试', teamId: 'team-design', status: 'ready' },
-      { workspaceId: 'private-page', name: '营销活动', teamId: null, status: 'ready' },
+      {
+        workspaceId: 'public-page',
+        name: '粉丝票',
+        teamId: 'pixelprint-public',
+        status: 'ready',
+        createdUserId: 'owner',
+        creatorName: '张三',
+        isOwner: true,
+        canDelete: true,
+      },
+      {
+        workspaceId: 'team-page',
+        name: '多页面 UI 测试',
+        teamId: 'team-design',
+        status: 'ready',
+        createdUserId: 'other',
+        creatorName: '李四',
+        canDelete: false,
+      },
+      {
+        workspaceId: 'private-page',
+        name: '营销活动',
+        teamId: null,
+        status: 'ready',
+        createdUserId: 'owner',
+        creatorName: '张三',
+        isOwner: true,
+        canDelete: true,
+      },
     ];
     const requests: string[] = [];
     let holdDesign = false;

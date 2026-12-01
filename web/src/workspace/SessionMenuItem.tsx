@@ -1,3 +1,4 @@
+import { formatCreatorLabel } from './creatorLabel';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Tooltip } from 'antd';
 import Icon from '../components/Icon';
@@ -47,6 +48,7 @@ export default function SessionMenuItem({
     '--title-scroll-distance': `${-distance}px`,
     '--title-scroll-duration': `${Math.max(4, distance / 35 + 2)}s`,
   } as CSSProperties;
+  const creator = formatCreatorLabel(session.createdUserId, session.creatorName);
   const status = session.activeRunId
     ? (runLabels[session.activeRunStatus ?? ''] ?? '有未结束任务')
     : '空闲';
@@ -58,6 +60,7 @@ export default function SessionMenuItem({
       title={
         <div className="session-menu-summary">
           <div className="session-menu-summary-name">{session.name}</div>
+          <div>创建人：{creator}</div>
           <div>目标：{session.target === 'h5' ? 'H5 / React' : 'React Native'}</div>
           <div>状态：{status}</div>
           <div>文件修订：r{session.fileRevision}</div>
@@ -87,6 +90,9 @@ export default function SessionMenuItem({
         <span>
           {session.target.toUpperCase()}
           {session.activeRunId ? ` · ${status}` : ''}
+        </span>
+        <span className="creator-caption" title={creator}>
+          创建人：{creator}
         </span>
       </button>
     </Tooltip>

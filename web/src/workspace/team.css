@@ -113,3 +113,30 @@
   order: 1;
   margin: 0;
 }
+
+/* 创建人信息与名称分层展示，收窄空间时保留省略和完整悬停信息。 */
+.creator-caption {
+  color: var(--muted, #68748a);
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+.list-item .creator-caption,
+.workspace-home-name .creator-caption {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-creator,
+.session-heading .creator-caption {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-name-button:disabled {
+  color: inherit;
+  cursor: default;
+  opacity: 1;
+}

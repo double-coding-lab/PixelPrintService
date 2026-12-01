@@ -652,7 +652,7 @@ test(
     await wait(`document.querySelectorAll('.workspace-home-row').length===1`);
     assert.equal(
       await evaluate(`document.querySelector('.workspace-home-name').textContent`),
-      '个人页面（个人）',
+      '个人页面（个人）创建人：创建人（owner）',
     );
     assert.ok(calls.some((call) => call.path.includes('scope=personal')));
     await click('研发组');
@@ -749,7 +749,7 @@ test(
       `document.querySelector('.workspace-spaces button[aria-pressed="true"]').textContent.includes('全部工作区')`,
     );
     await wait(
-      `[...document.querySelectorAll('.workspace-home-name')].some(e=>e.textContent==='团队页面改名（团队）')`,
+      `[...document.querySelectorAll('.workspace-home-name')].some(e=>e.querySelector('strong')?.textContent==='团队页面改名' && e.textContent.includes('创建人：创建人（owner）'))`,
     );
     assert.equal(
       await evaluate(

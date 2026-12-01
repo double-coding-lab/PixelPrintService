@@ -1,3 +1,5 @@
+import { formatCreatorLabel } from './creatorLabel';
+import { mayRenameSession } from './managementPermissions';
 import SessionSharing from './SessionSharing';
 import { findPagedEntry, revealPagedContent } from './pagedContent';
 import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
@@ -148,7 +150,7 @@ export default function SessionPanel({
   /** 标题写入独立于任务执行，成功后立即更新当前页和左侧菜单。 */
   async function saveName(event: React.FormEvent) {
     event.preventDefault();
-    if (nameSaving.current) return;
+    if (nameSaving.current || !mayRenameSession(session)) return;
     if (!nameDraft.trim()) {
       setNameError('请输入会话名称');
       return;
@@ -623,7 +625,7 @@ export default function SessionPanel({
       />
       <div className="session-heading">
         <div>
-          {editingName ? (
+          {editingName && mayRenameSession(session) ? (
             <form className="session-name-edit" onSubmit={saveName}>
               <Input
                 autoFocus
@@ -656,9 +658,9 @@ export default function SessionPanel({
               <button
                 type="button"
                 className="session-name-button"
-                aria-label="修改会话名称"
-                disabled={!session}
-                title="点击修改会话名称"
+                aria-label={mayRenameSession(session) ? '修改会话名称' : '会话名称'}
+                disabled={!mayRenameSession(session)}
+                title={mayRenameSession(session) ? '点击修改会话名称' : '仅创建者可修改会话名称'}
                 onClick={() => {
                   setNameDraft(session?.name ?? '');
                   setNameError('');
@@ -669,6 +671,9 @@ export default function SessionPanel({
               </button>
             </h2>
           )}
+          <span className="creator-caption">
+            创建人：{formatCreatorLabel(session?.createdUserId, session?.creatorName)}
+          </span>
           <span className="pill">{session?.target.toUpperCase() ?? '—'}</span>
           <span className={`session-state${session?.activeRunId ? ' is-running' : ''}`}>
             {waiting

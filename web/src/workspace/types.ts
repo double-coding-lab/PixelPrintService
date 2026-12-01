@@ -25,6 +25,9 @@ export type Workspace = {
   createdUserId?: string | null;
   creatorName?: string | null;
   isOwner?: boolean;
+  canRename?: boolean;
+  canChangeTeam?: boolean;
+  canDelete?: boolean;
 };
 
 export type PendingQuestion = {
@@ -35,6 +38,8 @@ export type PendingQuestion = {
 };
 
 export type Session = {
+  canRename?: boolean;
+  canDelete?: boolean;
   sessionId: string;
   workspaceId: string;
   name: string;
