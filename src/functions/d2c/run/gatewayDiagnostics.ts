@@ -1,3 +1,5 @@
+import { APIError } from 'openai/error';
+
 /** 网关诊断仅进入服务端日志；原因使用固定说明，绝不回显供应商正文。 */
 export type GatewayDiagnostics = {
   gatewayRequestId?: string;
@@ -5,7 +7,16 @@ export type GatewayDiagnostics = {
   gatewayType?: string;
   gatewayParam?: string;
   gatewayReason?: string;
+  gatewayStatusMissing?: boolean;
+  modelResponseStatus?: number;
 };
+
+const capturedFailures = new WeakMap<object, GatewayDiagnostics>();
+
+/** 原生模型边界保存的固定诊断，供框架再包装错误后按当前请求继续关联。 */
+export function attachGatewayFailure(error: unknown, diagnostic: GatewayDiagnostics): void {
+  if (error && typeof error === 'object') capturedFailures.set(error, { ...diagnostic });
+}
 
 const codes = new Set([
   'invalid_request_error',
@@ -119,8 +130,14 @@ export function diagnoseGatewayFailure(error: unknown): GatewayDiagnostics {
   for (let depth = 0; current && typeof current === 'object' && depth < 8; depth++) {
     if (seen.has(current)) break;
     seen.add(current);
+    const captured = capturedFailures.get(current);
+    if (captured) return captured;
     const status = field(current, 'status') ?? field(current, 'statusCode');
-    if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599) {
+    const httpError =
+      typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599;
+    // SSE 错误由真实 SDK 创建 APIError，HTTP 状态缺失仍保留经过白名单的原因。
+    const statuslessSdkError = status == null && current instanceof APIError;
+    if (httpError || statuslessSdkError) {
       const body = field(current, 'error');
       const code = field(body, 'code') ?? field(current, 'code');
       const type = field(body, 'type') ?? field(current, 'type');
@@ -134,6 +151,7 @@ export function diagnoseGatewayFailure(error: unknown): GatewayDiagnostics {
         headerRequestId(field(current, 'headers')) ??
         requestId(field(body, 'request_id'));
       return {
+        ...(statuslessSdkError ? { gatewayStatusMissing: true } : {}),
         ...(gatewayRequestId ? { gatewayRequestId } : {}),
         ...(gatewayCode ? { gatewayCode } : {}),
         ...(gatewayType ? { gatewayType } : {}),

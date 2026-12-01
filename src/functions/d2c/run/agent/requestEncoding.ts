@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 /** 请求摘要只保留数字、固定枚举和散列，正文及动态键名始终留在请求内。 */
 export type RequestEncodingDiagnostic = {
+  bodyChanged: boolean;
   bytes: number;
   sha256: string;
   repairedCodeUnits: number;
@@ -76,6 +77,7 @@ export function prepareModelRequestBody(body: string) {
   return {
     body: output,
     diagnostic: {
+      bodyChanged: output !== body,
       bytes: Buffer.byteLength(output),
       sha256: createHash('sha256').update(output).digest('hex'),
       repairedCodeUnits,
@@ -83,4 +85,18 @@ export function prepareModelRequestBody(body: string) {
       repairedMessageIndexes: [...messageIndexes].slice(0, 32),
     } satisfies RequestEncodingDiagnostic,
   };
+}
+
+/** 未修复正文时原样透传 SDK 的 init 和 headers，只有实际替换字符才更新字节长度。 */
+export function prepareModelRequestInit(init?: RequestInit) {
+  if (typeof init?.body !== 'string') return { init, diagnostic: undefined };
+  const prepared = prepareModelRequestBody(init.body);
+  if (!prepared.diagnostic.bodyChanged) return { init, diagnostic: prepared.diagnostic };
+  let headers = init.headers;
+  const inspected = new Headers(headers);
+  if (inspected.has('content-length')) {
+    inspected.set('content-length', String(prepared.diagnostic.bytes));
+    headers = inspected;
+  }
+  return { init: { ...init, headers, body: prepared.body }, diagnostic: prepared.diagnostic };
 }

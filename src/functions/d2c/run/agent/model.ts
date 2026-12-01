@@ -1,4 +1,4 @@
-import { prepareModelRequestBody } from './requestEncoding';
+import { prepareModelRequestInit } from './requestEncoding';
 import {
   ChatOpenAICompletions,
   convertMessagesToCompletionsMessageParams,
@@ -13,6 +13,7 @@ import {
   observeModelChunk,
   observeModelResponseHeaders,
   observeModelRequestEncoding,
+  observeModelProviderFailure,
 } from './modelActivity';
 
 export type DeepModelConfig = {
@@ -113,12 +114,16 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
         ),
       };
     }
-    return request.stream
+    const result = request.stream
       ? super.completionWithRetry(request, sdkOptions)
       : super.completionWithRetry(
           request as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
           sdkOptions,
         );
+    return result.catch((error: unknown) => {
+      observeModelProviderFailure(error);
+      throw error;
+    });
   }
 
   /** 原生内容块事件路径与普通分片路径共用计时上下文，不读取 provider 原始载荷。 */
@@ -126,9 +131,14 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
     ...args: Parameters<ChatOpenAICompletions['_streamChatModelEvents']>
   ) {
     args[1] = Object.assign({}, args[1], { [requestMessages]: args[0] });
-    for await (const event of super._streamChatModelEvents(...args)) {
-      observeNativeChunk(event);
-      yield event;
+    try {
+      for await (const event of super._streamChatModelEvents(...args)) {
+        observeNativeChunk(event);
+        yield event;
+      }
+    } catch (error) {
+      observeModelProviderFailure(error);
+      throw error;
     }
   }
 
@@ -137,9 +147,14 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
     ...args: Parameters<ChatOpenAICompletions['_streamResponseChunks']>
   ) {
     args[1] = Object.assign({}, args[1], { [requestMessages]: args[0] });
-    for await (const chunk of super._streamResponseChunks(...args)) {
-      observeModelChunk(chunk.message);
-      yield chunk;
+    try {
+      for await (const chunk of super._streamResponseChunks(...args)) {
+        observeModelChunk(chunk.message);
+        yield chunk;
+      }
+    } catch (error) {
+      observeModelProviderFailure(error);
+      throw error;
     }
   }
 }
@@ -156,17 +171,10 @@ export function createDeepModel(config: DeepModelConfig, effort?: 'low' | 'high'
       baseURL: config.baseURL.replace(/\/chat\/completions\/?$/, ''),
       /** fetch 收到 HTTP 响应即可保存编号，流失败或取消时仍能使用。 */
       fetch: async (url, init) => {
-        const prepared =
-          typeof init?.body === 'string' ? prepareModelRequestBody(init.body) : undefined;
-        if (prepared) observeModelRequestEncoding(prepared.diagnostic);
-        const headers = new Headers(init?.headers);
-        if (prepared && headers.has('content-length'))
-          headers.set('content-length', String(prepared.diagnostic.bytes));
-        const response = await globalThis.fetch(
-          url,
-          prepared ? { ...init, headers, body: prepared.body } : init,
-        );
-        observeModelResponseHeaders(response.headers);
+        const prepared = prepareModelRequestInit(init);
+        if (prepared.diagnostic) observeModelRequestEncoding(prepared.diagnostic);
+        const response = await globalThis.fetch(url, prepared.init);
+        observeModelResponseHeaders(response.headers, response.status);
         return response;
       },
     },

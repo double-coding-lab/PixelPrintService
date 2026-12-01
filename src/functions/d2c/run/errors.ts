@@ -193,6 +193,7 @@ export { frameworkErrorCodes };
 export type FrameworkCode = (typeof frameworkErrorCodes)[number];
 const frameworkCodeSchema = z.enum(frameworkErrorCodes);
 const errorTypeSchema = z.enum([
+  'APIError',
   'TimeoutError',
   'APIConnectionTimeoutError',
   'APIConnectionError',
@@ -570,9 +571,12 @@ export function diagnoseRunFailure(
       current instanceof StorageOperationError
         ? 'StorageOperationError'
         : current instanceof Error &&
-            ['APIConnectionTimeoutError', 'APIConnectionError', 'APIUserAbortError'].includes(
-              current.constructor.name,
-            )
+            [
+              'APIError',
+              'APIConnectionTimeoutError',
+              'APIConnectionError',
+              'APIUserAbortError',
+            ].includes(current.constructor.name)
           ? current.constructor.name
           : value.name,
     );

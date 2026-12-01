@@ -49,7 +49,11 @@ export function modelRetryPlan(
   for (let depth = 0; current && typeof current === 'object' && depth < 8; depth++) {
     if (seen.has(current)) return;
     seen.add(current);
-    if (current instanceof ModelRequestEncodingError) return;
+    if (
+      current instanceof ModelRequestEncodingError ||
+      diagnoseGatewayFailure(current).gatewayCode === 'json_parse_error'
+    )
+      return;
     if (
       current instanceof RunExecutionError &&
       !(current.code === 'MODEL_REQUEST_FAILED' && current.context.stage === 'model')

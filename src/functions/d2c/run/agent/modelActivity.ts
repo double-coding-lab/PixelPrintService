@@ -2,7 +2,11 @@ import { attachRequestEncoding, type RequestEncodingDiagnostic } from './request
 import type { ModelRetryPlan } from './modelRetry';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { diagnoseGatewayFailure } from '../gatewayDiagnostics';
+import {
+  diagnoseGatewayFailure,
+  attachGatewayFailure,
+  type GatewayDiagnostics,
+} from '../gatewayDiagnostics';
 import { beginFailureOccurrence, diagnoseRunFailure, runFailureSchema } from '../errors';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
@@ -34,6 +38,7 @@ export const modelActivitySchema = z.object({
   diagnosticFailure: runFailureSchema.optional(),
   requestEncoding: z
     .object({
+      bodyChanged: z.boolean().optional(),
       bytes: z.number().int().nonnegative(),
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
       repairedCodeUnits: z.number().int().nonnegative(),
@@ -72,6 +77,8 @@ const requestTiming = new AsyncLocalStorage<{
   gatewayRequestId?: string;
   closed?: boolean;
   requestEncoding?: RequestEncodingDiagnostic;
+  providerFailure?: GatewayDiagnostics;
+  modelResponseStatus?: number;
 }>();
 
 /** 记录本次实际发送字节的摘要；并发请求各自隔离，不持有正文。 */
@@ -80,10 +87,20 @@ export function observeModelRequestEncoding(diagnostic: RequestEncodingDiagnosti
   if (timing && !timing.closed) timing.requestEncoding = diagnostic;
 }
 
-/** 仅投影已知响应编号头；响应头和响应体均不进入事件或上下文。 */
-export function observeModelResponseHeaders(headers: Headers): void {
+/** 在 SDK 原生流边界捕获白名单诊断，错误正文和原始异常不留在请求上下文。 */
+export function observeModelProviderFailure(error: unknown): void {
   const timing = requestTiming.getStore();
-  if (!timing || timing.closed || timing.gatewayRequestId) return;
+  if (timing && !timing.closed)
+    timing.providerFailure = { ...timing.providerFailure, ...diagnoseGatewayFailure(error) };
+}
+
+/** 仅投影已知响应编号头；响应头和响应体均不进入事件或上下文。 */
+export function observeModelResponseHeaders(headers: Headers, status?: number): void {
+  const timing = requestTiming.getStore();
+  if (!timing || timing.closed) return;
+  if (Number.isInteger(status) && status! >= 100 && status! <= 599)
+    timing.modelResponseStatus = status;
+  if (timing.gatewayRequestId) return;
   for (const name of ['x-request-id', 'request-id', 'x-ms-request-id']) {
     const id = gatewayRequestIdSchema.safeParse(headers.get(name));
     if (id.success) {
@@ -162,6 +179,15 @@ export async function observeModelRequest<T>(
     result = await requestTiming.run(timing, action);
   } catch (error) {
     attachRequestEncoding(error, timing.requestEncoding);
+    if (timing.providerFailure || timing.modelResponseStatus !== undefined)
+      attachGatewayFailure(error, {
+        ...diagnoseGatewayFailure(error),
+        ...timing.providerFailure,
+        ...(timing.modelResponseStatus === undefined
+          ? {}
+          : { modelResponseStatus: timing.modelResponseStatus }),
+        ...(timing.gatewayRequestId ? { gatewayRequestId: timing.gatewayRequestId } : {}),
+      });
     const measured = finishTiming();
     const failedRequestId = gatewayRequestIdSchema.safeParse(
       diagnoseGatewayFailure(error).gatewayRequestId,
