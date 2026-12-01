@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 29
+revision: 30
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -149,3 +149,7 @@ confidence: inferred
 - 绑定事件只投影安全名称或地址，前端按会话及seq实时更新；私有恢复身份锚点随绑定保存，首次补齐主稿后保持原子任务namespace。执行子任务冻结委派时目标，工具排队执行时复核；目标变化交回父任务，纯源码子任务保持可用。部署后适用于已有会话的后续轮次，无新增表、配置或工作区资源升级；历史失败记录保持原样。
 - 实现及回归：run/designContext.ts、persistence.ts、tools.ts；test/designContext.test.ts、designContextRuntime.test.ts、sessionDesignRecovery.test.ts和designBindingEvents.test.ts。
 - 子工具向旧能力转发figma或rules时，没有可信设计范围须保持原两参数调用；仅真实提供设计目标或委派根时传第三参数。原参数及权限白名单保持，回归使用subagentCapabilities、subagentRuleChecks和designContextRuntime，缺省参数不以显式undefined替代。
+
+## 新建会话目标点选
+
+新建会话直接展示当前项目支持的目标单选项，默认选择H5；可用鼠标或键盘切换，提交及全局忙碌期间禁用。选中值沿原创建接口提交，Figma凭据、设计稿及会话创建流程保持原约定。

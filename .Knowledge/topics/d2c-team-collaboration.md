@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 7
+revision: 8
 summary: "团队成员、共享工作区、操作者和凭据隔离"
 primary: feature
 confidence: inferred
@@ -62,3 +62,7 @@ confidence: inferred
 
 - 工作区会话页面包屑最左侧提供图标式“返回工作区”，悬停与可访问名称明确目的。点击通过主应用已有导航返回 `/workbench` 的工作区列表，沿用保存中禁用与未保存内容确认；不依赖浏览器历史，也不停止后台任务。
 - 入口由 WorkspacePanel 的 onBack 接至 main 的 select，teamWorkspaceUi 验证取消离开保留草稿、正常返回列表。
+
+## 工作区首页删除
+
+工作区卡片右侧提供独立删除按钮，与进入工作区分别响应；点击先确认，取消不发送请求。复用有权工作区软删除接口，未结束任务及准备/升级状态由服务端拦截；失败保留卡片并显示错误，成功刷新首页与顶部工作区目录。
