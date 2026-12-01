@@ -245,6 +245,7 @@ export async function executeGenerationRun(input: {
   });
   const preview = input.preview
     ? createPreviewInspection({
+        fontFaces: config.d2c.fontFaces,
         service: input.preview,
         userId: snapshot.ownerUserId,
         sessionId: lease.sessionId,
@@ -296,6 +297,7 @@ export async function executeGenerationRun(input: {
         proxyUrl: input.proxyUrl,
         allowedHosts: config.d2c.network.allowedExternalHosts,
         textFileBytes: config.d2c.limits.textFileBytes,
+        fontFaces: config.d2c.fontFaces,
         uploadBytes: config.d2c.limits.uploadBytes,
         signal,
         progress: (entry) => persistence.recordProgress(entry),

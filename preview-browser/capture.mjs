@@ -165,6 +165,24 @@ try {
       },
     ]),
   );
+  // Only pre-fetched, typed font assets from the host manifest can be fulfilled.
+  const fontUrls = new Set(
+    (input.fontUrls ?? []).filter((value) => {
+      try {
+        const url = new URL(value);
+        return (
+          url.protocol === 'https:' &&
+          !url.username &&
+          !url.password &&
+          cdn.has(value) &&
+          cdn.get(value).mimeType.startsWith('font/')
+        );
+      } catch {
+        return false;
+      }
+    }),
+  );
+  const fontSources = [...new Set([...fontUrls].map((url) => new URL(url).origin))].join(' ');
   let origin;
   server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -199,7 +217,7 @@ try {
     const base = `${origin}/dist/`;
     response.setHeader(
       'Content-Security-Policy',
-      `sandbox allow-scripts; default-src 'none'; script-src ${base}; style-src 'unsafe-inline' ${base}; img-src ${base} data: blob: ${assetBase.href}; font-src ${base} data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+      `sandbox allow-scripts; default-src 'none'; script-src ${base}; style-src 'unsafe-inline' ${base}; img-src ${base} data: blob: ${assetBase.href}; font-src ${base} data: ${fontSources}; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
     );
     response.setHeader('Content-Type', file.mimeType);
     response.end(file.content);
@@ -247,7 +265,8 @@ try {
     } else if (
       cdn.has(url.href) &&
       request.method() === 'GET' &&
-      request.resourceType() === 'image'
+      (request.resourceType() === 'image' ||
+        (fontUrls.has(url.href) && request.resourceType() === 'font'))
     ) {
       const file = cdn.get(url.href);
       await route.fulfill({

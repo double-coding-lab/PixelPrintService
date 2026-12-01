@@ -1,3 +1,4 @@
+import { defaultFontFaces, fontFaceSources } from '@/config/fontFaces';
 import { installImageVariants } from '@/hooks/tools/imageVariants';
 import { installSharingEditors } from '../sharing/runtime';
 import { previewAssetBase } from './assetPolicy';
@@ -143,7 +144,7 @@ export function installPreview(
           const nonce = html ? randomBytes(24).toString('base64url') : undefined;
           reply.header(
             'Content-Security-Policy',
-            `sandbox allow-scripts; default-src 'none'; script-src ${base}${nonce ? ` 'nonce-${nonce}'` : ''}; style-src 'unsafe-inline' ${base}; img-src ${base} data: blob: ${previewAssetBase()}; font-src ${base} data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+            `sandbox allow-scripts; default-src 'none'; script-src ${base}${nonce ? ` 'nonce-${nonce}'` : ''}; style-src 'unsafe-inline' ${base}; img-src ${base} data: blob: ${previewAssetBase()}; font-src ${base} data: ${fontFaceSources((app.runtimeConfig?.get() as { d2c?: { fontFaces?: unknown } } | undefined)?.d2c?.fontFaces ?? defaultFontFaces)}; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
           );
           const debuggerAsset = path === previewDebuggerAsset;
           const asset = await (

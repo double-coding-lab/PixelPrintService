@@ -1,3 +1,5 @@
+import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
+import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
 import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
@@ -103,6 +105,7 @@ export async function createGenerationTools(input: {
   proxyUrl: string;
   allowedHosts: string[];
   textFileBytes: number;
+  fontFaces?: readonly FontFace[];
   uploadBytes: number;
   signal: AbortSignal;
   progress?: (value: SliceProgress) => Promise<void>;
@@ -990,6 +993,8 @@ export async function createGenerationTools(input: {
         }
       }
       if (/check-report|validation-report/i.test(relative)) reject('FILE_WRITE_NOT_ALLOWED');
+      if (!internal)
+        content = injectFontFaces(relative, content, input.fontFaces ?? defaultFontFaces);
       if (hasLocalImageUrl(relative, content))
         throw toolIssue(
           'INVALID_ASSET_URL',
@@ -1051,10 +1056,11 @@ export async function createGenerationTools(input: {
       }
       const content = editFileText(relative, current, oldText, newText, expectedSha256);
       await tools.write(relative, content);
+      const saved = await fs.readFile(filename, 'utf8');
       return JSON.stringify({
         ok: true,
         path: relative,
-        sha256: createHash('sha256').update(content).digest('hex'),
+        sha256: createHash('sha256').update(saved).digest('hex'),
         message: '片段已替换并保存',
       });
     },

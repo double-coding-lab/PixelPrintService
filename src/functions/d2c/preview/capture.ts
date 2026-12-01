@@ -1,3 +1,5 @@
+import { prefetchFontAssets } from './fontAssets';
+import type { FontFace } from '@/config/fontFaces';
 import {
   previewInspectionOptionsSchema,
   previewInteractionResultSchema,
@@ -380,6 +382,7 @@ function decode(output: Buffer, width: number): PreviewCaptureResult {
 }
 
 export interface PreviewCaptureInput {
+  fontFaces?: readonly FontFace[];
   files: Array<{ path: string; content: Buffer; mimeType: string }>;
   target: 'h5' | 'rn';
   signal: AbortSignal;
@@ -444,9 +447,20 @@ async function runCapture(
   input.signal.addEventListener('abort', abort, { once: true });
   try {
     const cdn = await prefetchCdn(input.files, controller.signal);
+    const fonts = await prefetchFontAssets(
+      input.files,
+      input.fontFaces,
+      controller.signal,
+      64 * 1024 * 1024 -
+        cdn.assets.reduce((sum, asset) => sum + Buffer.from(asset.content, 'base64').length, 0),
+    );
+    cdn.assets.push(...fonts.assets);
+    cdn.missingAssets.push(...fonts.missingAssets);
+    for (const error of fonts.errors) cdn.errors.add(error);
     if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
     const payload = JSON.stringify({
       assets: cdn.assets,
+      fontUrls: fonts.assets.map((asset) => asset.url),
       ...(input.inspection === undefined ? {} : { inspection: inspection.data }),
       assetBase: previewAssetBase(),
       width,

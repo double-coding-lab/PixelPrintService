@@ -1,3 +1,4 @@
+import type { FontFace } from '@/config/fontFaces';
 import {
   previewInspectionOptionsSchema,
   type PreviewInspectionOptions,
@@ -14,6 +15,7 @@ import type { AgentImage } from '../run/agent/images';
  * 构建状态与源码仍由预览服务和 MySQL 管理，不为预览创建暂存版本。
  */
 export function createPreviewInspection(input: {
+  fontFaces?: readonly FontFace[];
   service: PreviewService;
   userId: string;
   sessionId: string;
@@ -200,6 +202,7 @@ export function createPreviewInspection(input: {
           const files = await input.service.captureInputs(input.userId, preview.previewId);
           const capture = await (input.capture ?? runPreviewCapture)({
             files: files.files,
+            fontFaces: input.fontFaces,
             target: files.target,
             signal: input.signal,
             width: 375,
