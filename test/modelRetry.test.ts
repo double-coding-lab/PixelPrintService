@@ -25,7 +25,7 @@ test('temporary model errors are retryable but typed fatal causes and authorizat
       false,
     );
   }
-  for (const status of [400, 401, 403]) assert.equal(canRetryModelRequest({ status }), false);
+  for (const status of [401, 403, 404]) assert.equal(canRetryModelRequest({ status }), false);
   assert.equal(canRetryModelRequest(new Error('unknown failure')), false);
 });
 
@@ -295,4 +295,121 @@ test('SDK异常类型识别、包装与致命原因优先，未知错误不重�
     ),
     undefined,
   );
+});
+
+test('未知上游400最多重试两次，明确拒绝原因及嵌套致命原因不重试', () => {
+  for (const error of [
+    { status: 400 },
+    { statusCode: 400 },
+    { status: 400, error: { code: 'via_upstream', message: '' } },
+    new RunExecutionError('MODEL_REQUEST_FAILED', { stage: 'model' }, { status: 400 }),
+  ]) {
+    assert.deepEqual(modelRetryPlan(error, 0), { delayMs: 1000, attempt: 1, rateLimited: false });
+    assert.equal(modelRetryPlan(error, 1)?.delayMs, 3000);
+    assert.equal(modelRetryPlan(error, 2), undefined);
+  }
+  for (const error of [
+    { status: 400, error: { message: 'Missing reasoning_content in tool call message' } },
+    { status: 400, error: { message: 'maximum context length exceeded' } },
+    { status: 400, error: { message: 'tool_calls must be followed by tool messages' } },
+    { status: 400, error: { message: 'unsupported parameter' } },
+    { status: 400, error: { message: 'invalid image input' } },
+    { status: 400, error: { type: 'invalid_request_error' } },
+    { status: 400, error: { code: 'provider_parameter_rejected' } },
+    { status: 400, error: { param: 'messages[3]' } },
+    { status: 400, cause: { statusCode: 401 } },
+    { status: 400, cause: new RunExecutionError('LEASE_LOST', { stage: 'worker' }) },
+    { status: 400, cause: new DOMException('stopped', 'AbortError') },
+  ])
+    assert.equal(modelRetryPlan(error, 0), undefined);
+});
+
+test('真实Agent循环未知400恢复或耗尽，逐次保存请求编号且工具不重放', async (t) => {
+  const { FakeToolCallingModel } = await import('langchain');
+  const { AIMessage, HumanMessage } = await import('@langchain/core/messages');
+  const { runAgent } = await import('../src/functions/d2c/run/agent/agent');
+  const { APIError } = await import('openai/error');
+  for (const recover of [true, false]) {
+    const model = new FakeToolCallingModel();
+    t.mock.method(model, 'bindTools', () => model);
+    let calls = 0,
+      lists = 0;
+    t.mock.method(model, '_generate', async () => {
+      calls++;
+      if (calls === 1)
+        return {
+          generations: [
+            {
+              text: '',
+              message: new AIMessage({
+                content: '',
+                tool_calls: [{ id: 'list-once', name: 'list_files', args: {} }],
+              }),
+            },
+          ],
+        };
+      if (!recover || calls < 4)
+        throw APIError.generate(
+          400,
+          { error: { code: 'via_upstream' } },
+          undefined,
+          new Headers({ 'x-request-id': `gw-unknown-${calls}` }),
+        );
+      return { generations: [{ text: 'done', message: new AIMessage('done') }] };
+    });
+    const forbidden = async (): Promise<never> => {
+      throw new Error('unexpected tool');
+    };
+    const events: import('../src/functions/d2c/run/agent/modelActivity').ModelActivity[] = [];
+    const action = runAgent({
+      model,
+      messages: [
+        new HumanMessage({
+          content: [
+            { type: 'text', text: '先列文件后回复' },
+            { type: 'image_url', image_url: { url: 'attachment://probe' } },
+          ],
+        }),
+      ],
+      resolveImage: async () => ({ mimeType: 'image/png', data: Buffer.from('fixture') }),
+      instructions: '先列文件后回复',
+      tools: {
+        list: async () => {
+          lists++;
+          return [];
+        },
+        read: forbidden,
+        write: forbidden,
+        remove: forbidden,
+        figma: forbidden,
+        rules: forbidden,
+        slices: forbidden,
+      },
+      contextBudgetTokens: 100000,
+      maxTurns: 10,
+      signal: new AbortController().signal,
+      assertLease: async () => {},
+      onModelActivity: async (event) => {
+        events.push(event);
+      },
+    });
+    if (recover) assert.equal((await action).output, 'done');
+    else await assert.rejects(action);
+    assert.equal(calls, 4);
+    assert.equal(lists, 1);
+    const failures = events.filter((event) => event.status === 'failed');
+    assert.deepEqual(
+      failures.map((event) => event.gatewayRequestId),
+      recover ? ['gw-unknown-2', 'gw-unknown-3'] : ['gw-unknown-2', 'gw-unknown-3', 'gw-unknown-4'],
+    );
+    assert.deepEqual(
+      failures.map((event) => event.retryAttempt),
+      recover ? [1, 2] : [1, 2, undefined],
+    );
+    assert.deepEqual(
+      failures.map((event) => event.retryIndex),
+      recover ? [0, 1] : [0, 1, 2],
+    );
+    assert.equal(events.filter((event) => event.status === 'started').length, 4);
+  }
 });
