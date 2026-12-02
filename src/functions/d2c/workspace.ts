@@ -12,6 +12,7 @@ const id = z.string().min(1).max(64);
 const paramsSchema = z.object({ id });
 const nameSchema = z.object({ name: z.string().trim().min(1).max(200) }).strict();
 const createSchema = nameSchema.extend({ teamId: id.nullable().optional() });
+const cliSchema = z.object({ target: z.enum(['h5', 'rn']).optional() });
 const revision = z.number().int().min(1).max(4294967294);
 const pageSchema = z
   .object({
@@ -86,13 +87,23 @@ export default async function workspaceRoutes(
 
   /** 幂等取得认证用户的个人CLI工作区，客户端不提供归属。 */
   app.post('/workspaces/cli', async (request, reply) => {
+    const { target } = cliSchema.parse(request.body === undefined ? {} : request.body);
     const user = await request.getUser();
     const display = user as unknown as { name?: string; cname?: string };
-    const result = await service.ensureCli({
-      userId: user.userId,
-      ...((display.name ?? display.cname) ? { name: display.name ?? display.cname } : {}),
-    });
-    return reply.code(200).send(responseData.success({ data: result }));
+    const result = await service.ensureCli(
+      {
+        userId: user.userId,
+        ...((display.name ?? display.cname) ? { name: display.name ?? display.cname } : {}),
+      },
+      target,
+    );
+    return reply
+      .code(200)
+      .send(
+        responseData.success({
+          data: target === undefined ? result : { ...result, cliTarget: target },
+        }),
+      );
   });
 
   /**

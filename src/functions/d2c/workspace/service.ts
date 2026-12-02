@@ -1,5 +1,5 @@
 import { findOrderedPage } from '../utils/orderedRead';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Op, UniqueConstraintError, type Sequelize, type Transaction } from 'sequelize';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cWorkspaceRevision } from '@/models/D2cWorkspaceRevision';
@@ -21,6 +21,14 @@ import {
   type WorkspaceVisibility,
 } from '../team/access';
 import { parseWorkspaceConfigs } from '../utils/config';
+import {
+  CLI_WORKSPACE_SLOT_LIMIT,
+  cliWorkspaceId,
+  cliWorkspaceName,
+  isCliWorkspaceId,
+  isCliWorkspaceTarget,
+  type CliWorkspaceTarget,
+} from './cliWorkspace';
 import {
   readTemplateResources,
   validateResourceBundle,
@@ -78,6 +86,16 @@ function configs(value: unknown) {
   } catch {
     throw new WorkspaceError(422, 'INVALID_CONFIG', '工作区 H5/RN 配置无效');
   }
+}
+
+function cliTarget(value: unknown): asserts value is CliWorkspaceTarget | undefined {
+  if (value !== undefined && !isCliWorkspaceTarget(value))
+    throw new WorkspaceError(422, 'INVALID_TARGET', '目标必须为 h5 或 rn');
+}
+
+function personalCli(row: D2cWorkspace, userId: string) {
+  if (!sameUser(row.createdUserId, userId) || row.teamId !== null)
+    throw new WorkspaceError(409, 'CLI_WORKSPACE_CONFLICT', 'CLI工作区必须属于本人个人区');
 }
 
 /**
@@ -259,7 +277,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     /** 原创建者调整分享；事务前及锁内复查 owner，目标团队在写入前后复查成员资格。 */
     async setTeam(userId: string, id: string, teamId: string | null) {
       sharingOwner(await owned(userId, id), userId);
-      if (/^cli-[a-f0-9]{40}-[0-9]+$/.test(id) && teamId !== null)
+      if (isCliWorkspaceId(id) && teamId !== null)
         throw new WorkspaceError(422, 'CLI_WORKSPACE_PERSONAL', 'CLI工作区保留在个人区');
       if (teamId !== null) await requireTeamMember(mysql, userId, teamId);
       return mysql.transaction(async (transaction) => {
@@ -282,7 +300,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
-        if (/^cli-[a-f0-9]{40}-[0-9]+$/.test(id))
+        if (isCliWorkspaceId(id))
           throw new WorkspaceError(
             403,
             'CLI_WORKSPACE_PROTECTED',
@@ -304,25 +322,31 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         return { workspaceId: id, deleted: true };
       });
     },
-    /** 按用户稳定标识幂等创建个人CLI工作区；软删除后使用下一槽位，保留历史。 */
-    async ensureCli(owner: { userId: string; name?: string }) {
-      identifier(owner.userId);
+    /** 按身份与可选目标幂等创建；省略目标沿旧工作区，软删除历史使用下一槽位。 */
+    async ensureCli(owner: { userId: string; name?: string }, target?: CliWorkspaceTarget) {
+      cliTarget(target);
+      identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const user = normalizeUserId(owner.userId);
-      const prefix = `cli-${createHash('sha256').update(user).digest('hex').slice(0, 40)}`;
-      for (let slot = 0; slot < 1000; slot++) {
-        const workspaceId = `${prefix}-${slot}`;
+      for (let slot = 0; slot < CLI_WORKSPACE_SLOT_LIMIT; slot++) {
+        const workspaceId = cliWorkspaceId(user, slot, target);
         const row = await workspaces.findOne({ where: { workspaceId }, paranoid: false });
         if (row?.deletedAt) continue;
         if (row) {
-          if (row.createdUserId !== user || row.teamId !== null)
-            throw new WorkspaceError(409, 'CLI_WORKSPACE_CONFLICT', 'CLI工作区必须属于本人个人区');
+          personalCli(row, user);
           return this.get(user, workspaceId);
         }
         try {
-          return await this.create(owner, 'CLI 工作区', null, { cliSlot: slot });
+          return await this.create(owner, cliWorkspaceName(target), null, {
+            cliSlot: slot,
+            cliTarget: target,
+          });
         } catch (error) {
           if (!(error instanceof UniqueConstraintError)) throw error;
           // 唯一索引决定跨进程的唯一工作区，创建中的副本交由CLI轮询等待。
+          const winner = await workspaces.findOne({ where: { workspaceId }, paranoid: false });
+          if (!winner) throw error;
+          if (winner.deletedAt) continue;
+          personalCli(winner, user);
           return this.get(user, workspaceId);
         }
       }
@@ -341,8 +365,18 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       owner: { userId: string; name?: string },
       name: string,
       teamId: string | null = null,
-      createOptions: { cliSlot?: number } = {},
+      createOptions: { cliSlot?: number; cliTarget?: CliWorkspaceTarget } = {},
     ) {
+      cliTarget(createOptions.cliTarget);
+      const { cliSlot, cliTarget: target } = createOptions;
+      if (
+        (cliSlot !== undefined &&
+          (!Number.isInteger(cliSlot) || cliSlot < 0 || cliSlot >= CLI_WORKSPACE_SLOT_LIMIT)) ||
+        (target !== undefined && cliSlot === undefined)
+      )
+        throw new WorkspaceError(422, 'INVALID_CLI_SLOT', 'CLI工作区槽位无效');
+      if (cliSlot !== undefined && teamId !== null)
+        throw new WorkspaceError(422, 'CLI_WORKSPACE_PERSONAL', 'CLI工作区保留在个人区');
       identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const cleanName = workspaceName(name);
       if (owner.name !== undefined && (typeof owner.name !== 'string' || owner.name.length > 100))
@@ -352,9 +386,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       store();
       const bundle = await template();
       const workspaceId =
-          createOptions.cliSlot === undefined
-            ? randomUUID()
-            : `cli-${createHash('sha256').update(user).digest('hex').slice(0, 40)}-${createOptions.cliSlot}`,
+          cliSlot === undefined ? randomUUID() : cliWorkspaceId(user, cliSlot, target),
         resourceRevisionId = randomUUID();
       /** 准备阶段先落库，跨服务上传期间不持续持有数据库锁。 */
       await mysql.transaction(async (transaction) => {
