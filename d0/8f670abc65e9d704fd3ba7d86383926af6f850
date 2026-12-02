@@ -1,0 +1,23 @@
+test/cliWorkspace.test.ts
+  s_e16f52fd1de115::t_d4ffb90d516025 5,8,11,65-69,88-91,96,249-260
+  s_e16f52fd1de115::t_c6b7187410f2f6 526-529,541
+  s_e16f52fd1de115::t_d30882a3c3cf82 297-381,383-422,434-525,530-531,539-540,542-570
+  s_e16f52fd1de115::t_0d2b708595f73a 532-538
+  s_e16f52fd1de115::t_a8e29e27af935e 382,423-433
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "d08f670abc65e9d704fd3ba7d86383926af6f850",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
