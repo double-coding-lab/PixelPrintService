@@ -10,10 +10,47 @@
 }
 .team-heading {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  margin-top: 12px;
+}
+.team-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.team-heading > .muted {
+  flex-shrink: 0;
+}
+.team-info h3,
+.team-member-section h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.team-facts {
+  margin: 12px 0 0;
+}
+.team-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+}
+.team-facts dt {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.team-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.team-member-section {
   margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 .team-members {
   list-style: none;
@@ -32,8 +69,14 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.team-create {
-  margin-bottom: 16px;
+.team-create > .muted {
+  margin: 0;
+}
+.team-create-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .workspace-scope-select {
   min-width: 160px;

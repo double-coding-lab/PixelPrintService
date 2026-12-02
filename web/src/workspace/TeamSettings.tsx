@@ -1,4 +1,5 @@
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
+import { formatCreatorLabel } from './creatorLabel';
 import React, {
   createContext,
   useCallback,
@@ -299,6 +300,7 @@ export default function TeamSettings() {
       creationReturn.current =
         (event as CustomEvent<{ onCreated?: TeamCreationReturn }>).detail?.onCreated ?? null;
       setError('');
+      setName('');
       setCreating(true);
       setOpen(true);
       directory.reload();
@@ -309,9 +311,22 @@ export default function TeamSettings() {
   function close() {
     if (pending) return;
     setOpen(false);
+    setCreating(false);
+    setName('');
+    setError('');
     const done = creationReturn.current;
     creationReturn.current = null;
     done?.(null);
+  }
+  /** 外部创建入口取消时归还原表单；管理页内取消则返回当前团队。 */
+  function cancelCreation() {
+    if (pending) return;
+    if (creationReturn.current) close();
+    else {
+      setCreating(false);
+      setName('');
+      setError('');
+    }
   }
   const team = !directory.loading && detail?.teamId === selected ? detail : null;
   useEffect(() => {
@@ -325,6 +340,8 @@ export default function TeamSettings() {
   useEffect(() => {
     const controller = new AbortController();
     setDetail(null);
+    setReading(false);
+    if (creating) return () => controller.abort();
     setError('');
     setUserId('');
     setReading(open && !!selected && !directory.error);
@@ -344,7 +361,7 @@ export default function TeamSettings() {
         },
       );
     return () => controller.abort();
-  }, [open, selected, directory.loading, directory.error, directory.revision, refresh]);
+  }, [open, creating, selected, directory.loading, directory.error, directory.revision, refresh]);
 
   /** 成员变动后刷新目录及详情，服务端拒绝时保留输入供修正。 */
   async function mutate(path: string, method: string, body?: object) {
@@ -417,94 +434,154 @@ export default function TeamSettings() {
         type="text"
         onClick={() => {
           closeHeaderPanels();
+          setCreating(false);
+          setName('');
+          setError('');
           setOpen(true);
           directory.reload();
         }}
       >
         团队管理
       </Button>
-      <Modal title="团队管理" open={open} onCancel={close} footer={null} width={520}>
-        <div className="team-toolbar">
-          <Select
-            aria-label="选择团队"
-            placeholder="选择团队"
-            value={directory.teams.some((team) => team.teamId === selected) ? selected : undefined}
-            options={directory.teams.map((team) => ({ value: team.teamId, label: team.name }))}
-            onChange={setSelected}
-            disabled={pending || directory.loading}
-          />
-          <Button
-            aria-label="刷新团队"
-            loading={directory.loading || reading}
-            disabled={pending}
-            onClick={() => {
-              directory.reload();
-              setRefresh((value) => value + 1);
-            }}
-            icon={<Icon name="refresh" />}
-          />
-          <Button disabled={pending} onClick={() => setCreating((value) => !value)}>
-            新建团队
-          </Button>
-        </div>
-        {creating && (
+      <Modal
+        title={creating ? '新建团队' : '团队管理'}
+        open={open}
+        onCancel={close}
+        footer={null}
+        width={520}
+      >
+        {creating ? (
           <form className="compact-form team-create" onSubmit={create}>
+            <p className="muted">创建独立的团队空间，创建后可添加成员共同协作。</p>
+            {error && <Alert type="error" showIcon title={error} />}
             <label htmlFor="team-name">团队名称</label>
-            <div className="inline">
-              <input
-                id="team-name"
-                required
-                maxLength={200}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                disabled={pending}
-              />
-              <button disabled={pending || !name.trim()}>创建团队</button>
+            <input
+              id="team-name"
+              required
+              maxLength={200}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              disabled={pending}
+            />
+            <p className="muted">团队成员可共同编辑团队工作区；Figma及模型凭据各自使用。</p>
+            <div className="team-create-actions">
+              <Button disabled={pending} onClick={cancelCreation}>
+                取消
+              </Button>
+              <Button
+                type="primary"
+                htmlType="submit"
+                aria-label="创建团队"
+                loading={pending}
+                disabled={!name.trim()}
+              >
+                创建团队
+              </Button>
             </div>
           </form>
-        )}
-        {(error || directory.error) && (
-          <Alert type="error" showIcon title={error || directory.error} />
-        )}
-        {reading ? (
-          <p role="status">正在加载团队…</p>
-        ) : team ? (
+        ) : (
           <>
-            <div className="team-heading">
-              <strong>{team.name}</strong>
-              <span className="muted">
-                {team.isPublic ? '所有用户（含访客）' : `${team.memberCount} 人`}
-              </span>
-            </div>
-            <TeamMembers team={team} pending={pending} onRemove={(userId) => void remove(userId)} />
-            {team.isOwner && (
-              <form
-                className="compact-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (userId.trim())
-                    void mutate(`/teams/${id(team.teamId)}/members`, 'POST', {
-                      userId: userId.trim(),
-                    });
+            <div className="team-toolbar">
+              <Select
+                aria-label="选择团队"
+                placeholder="选择团队"
+                value={
+                  directory.teams.some((team) => team.teamId === selected) ? selected : undefined
+                }
+                options={directory.teams.map((team) => ({ value: team.teamId, label: team.name }))}
+                onChange={setSelected}
+                disabled={pending || directory.loading}
+              />
+              <Button
+                aria-label="刷新团队"
+                loading={directory.loading || reading}
+                disabled={pending}
+                onClick={() => {
+                  directory.reload();
+                  setRefresh((value) => value + 1);
+                }}
+                icon={<Icon name="refresh" />}
+              />
+              <Button
+                disabled={pending}
+                onClick={() => {
+                  setName('');
+                  setError('');
+                  setCreating(true);
                 }}
               >
-                <label htmlFor="team-member-userId">成用户号</label>
-                <div className="inline">
-                  <input
-                    id="team-member-userId"
-                    required
-                    value={userId}
-                    onChange={(event) => setUserId(event.target.value)}
-                    disabled={pending}
-                  />
-                  <button disabled={pending || !userId.trim()}>添加成员</button>
-                </div>
-              </form>
+                新建团队
+              </Button>
+            </div>
+            {(error || directory.error) && (
+              <Alert type="error" showIcon title={error || directory.error} />
             )}
+            {reading ? (
+              <p role="status">正在加载团队…</p>
+            ) : team ? (
+              <>
+                <section className="team-info" aria-labelledby="team-info-title">
+                  <h3 id="team-info-title">团队信息</h3>
+                  <div className="team-heading">
+                    <span className="muted">当前管理团队</span>
+                    <strong>{team.name}</strong>
+                  </div>
+                  <dl className="team-facts">
+                    <div>
+                      <dt>创建者</dt>
+                      <dd>
+                        {team.isPublic
+                          ? '系统公共空间（无创建者）'
+                          : formatCreatorLabel(team.createdUserId, team.creatorName)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>成员人数</dt>
+                      <dd>{team.isPublic ? '所有用户（含访客）' : `${team.memberCount} 人`}</dd>
+                    </div>
+                  </dl>
+                </section>
+                <section className="team-member-section" aria-labelledby="team-members-title">
+                  <h3 id="team-members-title">成员管理</h3>
+                  {!team.isPublic && !team.isOwner && (
+                    <p className="muted">仅团队创建者可添加或移除成员。</p>
+                  )}
+                  <TeamMembers
+                    team={team}
+                    pending={pending}
+                    onRemove={(userId) => void remove(userId)}
+                  />
+                  {team.isOwner && !team.isPublic && (
+                    <form
+                      className="compact-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (userId.trim())
+                          void mutate(`/teams/${id(team.teamId)}/members`, 'POST', {
+                            userId: userId.trim(),
+                          });
+                      }}
+                    >
+                      <label htmlFor="team-member-userId">成员账号</label>
+                      <div className="inline">
+                        <input
+                          id="team-member-userId"
+                          required
+                          value={userId}
+                          onChange={(event) => setUserId(event.target.value)}
+                          disabled={pending}
+                        />
+                        <button disabled={pending || !userId.trim()}>添加成员</button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+              </>
+            ) : !directory.loading && !directory.error && !error && !directory.teams.length ? (
+              <p className="empty">暂无团队，点击“新建团队”开始协作。</p>
+            ) : null}
           </>
-        ) : !directory.loading && !directory.error && !error && !directory.teams.length ? (
-          <p className="empty">暂无团队</p>
-        ) : null}
+        )}
       </Modal>
     </>
   );
