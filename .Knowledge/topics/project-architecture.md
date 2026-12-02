@@ -1,6 +1,6 @@
 ---
 id: project-architecture
-revision: 14
+revision: 15
 summary: "Fastify全栈入口、宣传首页、登录、数据连接与部署"
 primary: module
 confidence: inferred
@@ -64,3 +64,7 @@ Node.js 24 在一个 Fastify 应用中提供公开宣传首页、React 工作台
 ## 社区CLI入口
 
 [PixelPrintCLI](https://github.com/double-coding-lab/PixelPrintCLI)独立仓库提供终端客户端，浏览器授权沿本站GitHub、本地或访客身份。专用Bearer与本人凭据仍由服务端核对；流程和安全边界见[社区CLI](community-cli.md)。
+
+## CI离线测试配置
+
+依赖项目配置模块的离线测试先导入test/helpers/projectFixture，在系统模块求值前用公开示例构造独立临时配置并于测试结束清理。CI全新检出不提供部署方project.config.json或真实密钥；模型流、编码和超时测试也遵守该入口。可将PIXELPRINT_CONFIG指向不存在的路径运行同一完整测试命令，确认本机私有配置不能掩盖缺失夹具。生产启动仍严格校验真实配置，测试修复不放宽运行时规则。
