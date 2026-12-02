@@ -126,7 +126,7 @@ for (const stored of [null, 'application/octet-stream', 'image/png']) {
     assert.doesNotMatch(JSON.stringify(result), /objectLocator|provider|fileName/);
     const tree = buildSourceFileTree(result.files as FileInfo[], result.webpFiles as FileInfo[]);
     assert.equal(tree[0].key, 'virtual:webp');
-    assert.equal(tree[0].title, 'WebP 缩略图');
+    assert.equal(tree[0].title, 'WebP 图片');
   });
 }
 

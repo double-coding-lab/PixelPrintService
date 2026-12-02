@@ -66,7 +66,7 @@ with Image.open(io.BytesIO(sys.stdin.buffer.read())) as image:
     print(json.dumps(dict(format=image.format, width=image.width, height=image.height,
                          frames=getattr(image, 'n_frames', 1),
                          pixel=list(image.convert('RGBA').getpixel((0, 0))),
-                         pixels=hashlib.sha256(image.tobytes()).hexdigest())))
+                         pixels=hashlib.sha256(image.convert('RGBA').tobytes()).hexdigest())))
 `,
       ],
       { input: content, maxBuffer: 1024 * 1024 },
@@ -81,37 +81,36 @@ with Image.open(io.BytesIO(sys.stdin.buffer.read())) as image:
   };
 }
 
-test(
-  'long raster keeps its full proportions, shrinks bytes, and leaves source pixels untouched',
-  codec,
-  async () => {
-    const original = picture(640, 4000);
-    const bytesBefore = createHash('sha256').update(original).digest('hex');
-    const pixelsBefore = inspect(original);
-    const output = await createWebpThumbnail(original);
-    const result = inspect(output);
-    assert.equal(result.format, 'WEBP');
-    assert.equal(result.width, 320);
-    assert.equal(result.height, 2000);
-    assert.equal(result.frames, 1);
-    assert.ok(output.length < original.length / 10);
-    assert.ok(output.length <= 5_000_000);
-    assert.notStrictEqual(output, original);
-    assert.equal(createHash('sha256').update(original).digest('hex'), bytesBefore);
-    assert.deepEqual(inspect(original), pixelsBefore);
-  },
-);
+test('long raster preserves original dimensions and all decoded pixels', codec, async () => {
+  const original = picture(640, 4000);
+  const bytesBefore = createHash('sha256').update(original).digest('hex');
+  const pixelsBefore = inspect(original);
+  const output = await createWebpThumbnail(original);
+  const result = inspect(output);
+  assert.equal(result.format, 'WEBP');
+  assert.equal(result.width, 640);
+  assert.equal(result.height, 4000);
+  assert.equal(result.frames, 1);
+  assert.equal(result.pixels, pixelsBefore.pixels);
+  assert.ok(output.length < original.length / 10);
+  assert.ok(output.length <= 30_000_000);
+  assert.notStrictEqual(output, original);
+  assert.equal(createHash('sha256').update(original).digest('hex'), bytesBefore);
+  assert.deepEqual(inspect(original), pixelsBefore);
+});
 
 test(
   'tiny PNG/JPEG/WebP/BMP images are never enlarged; PNG transparency survives',
   codec,
   async () => {
     for (const format of ['PNG', 'JPEG', 'WEBP', 'BMP']) {
-      const output = await createWebpThumbnail(picture(17, 11, format));
+      const source = picture(17, 11, format);
+      const output = await createWebpThumbnail(source);
       const result = inspect(output);
       assert.equal(result.format, 'WEBP');
       assert.equal(result.width, 17);
       assert.equal(result.height, 11);
+      assert.equal(result.pixels, inspect(source).pixels);
       if (format === 'PNG') {
         // The bottom of the fixture is translucent, unlike its opaque first pixel.
         const alpha = execFileSync(
@@ -143,14 +142,53 @@ test('animated GIF/WebP produce only the first frame', codec, async () => {
   }
 });
 
-test('extreme aspect ratio fits the WebP height limit without cropping', codec, async () => {
-  const output = await createWebpThumbnail(picture(100, 100_000));
-  const result = inspect(output);
-  assert.equal(result.height, 16383);
-  assert.ok(result.width <= 320);
-  assert.ok(Math.abs(result.width - result.height / 1000) < 1);
-  assert.ok(output.length <= 5_000_000);
-});
+test(
+  'dimensions exceeding WebP capacity reject instead of shrinking the source',
+  codec,
+  async () => {
+    await assert.rejects(createWebpThumbnail(picture(100, 100_000)), /IMAGE_DIMENSION_LIMIT/);
+  },
+);
+
+test(
+  'lossless encoding preserves detailed colors and hidden RGB under zero alpha',
+  codec,
+  async () => {
+    const source = execFileSync(python, [
+      '-I',
+      '-c',
+      `
+import sys
+from PIL import Image
+image = Image.new('RGBA', (517, 71))
+image.putdata([((x*19+y*7)%256, (x*3+y*23)%256, (x*31+y*13)%256,
+                0 if x%7 == 0 else (x*11+y*17)%256)
+               for y in range(71) for x in range(517)])
+image.save(sys.stdout.buffer, format='PNG')
+`,
+    ]);
+    const output = await createWebpThumbnail(source);
+    assert.deepEqual(inspect(output), { ...inspect(source), format: 'WEBP' });
+  },
+);
+
+test(
+  'sixteen-bit PNG keeps its original format instead of losing channel precision',
+  codec,
+  async () => {
+    const source = execFileSync(python, [
+      '-I',
+      '-c',
+      `
+import sys
+from PIL import Image
+image = Image.new('I;16', (5, 3), 1000)
+image.save(sys.stdout.buffer, format='PNG')
+`,
+    ]);
+    await assert.rejects(createWebpThumbnail(source), /IMAGE_BIT_DEPTH_UNSUPPORTED/);
+  },
+);
 
 test('empty and over-30MB input reject before starting a converter', async () => {
   await assert.rejects(createWebpThumbnail(Buffer.alloc(0)), /THUMBNAIL_INPUT_LIMIT/);
@@ -221,7 +259,8 @@ test('prepared compression and thumbnails work from an unrelated cwd', codec, as
     assert.ok(compressed.afterBytes < compressed.beforeBytes);
     const thumbnail = await createWebpThumbnail(original);
     assert.equal(inspect(thumbnail).format, 'WEBP');
-    assert.equal(inspect(thumbnail).width, 320);
+    assert.equal(inspect(thumbnail).width, 640);
+    assert.equal(inspect(thumbnail).pixels, inspect(original).pixels);
   } finally {
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });

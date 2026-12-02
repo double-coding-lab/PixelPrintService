@@ -57,7 +57,7 @@ test('WebP缩略图使用独立虚拟目录和身份，保留路径、搜索及�
     url: 'https://images.example.test/actual.webp',
   };
   const tree = buildSourceFileTree(files, [derivative]);
-  assert.equal(tree[0].title, 'WebP 缩略图');
+  assert.equal(tree[0].title, 'WebP 图片');
   assert.equal(tree[0].key, 'virtual:webp');
   const leaf = tree[0].children?.[0].children?.[0];
   assert.equal(leaf?.key, 'webp:original');
