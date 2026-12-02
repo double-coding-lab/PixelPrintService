@@ -1,0 +1,21 @@
+.Knowledge/index.md
+  s_e16f52fd1de115::t_f1eb74a6b46bfb 51
+.Knowledge/stock-docs/community-cli_终稿.md
+  s_e16f52fd1de115::t_1891502dec6a30 27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "272a4ab9d958a240f00be24c597253489eed4c04",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
