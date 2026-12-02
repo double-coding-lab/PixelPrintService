@@ -167,7 +167,7 @@ export default function FilesPanel({
             </button>
           </div>
           <p className="muted" style={{ padding: '0 12px', fontSize: 12 }}>
-            WebP 缩略图生成后显示在独立目录，点击刷新查看。
+            WebP 图片生成后显示在独立目录，点击刷新查看。
           </p>
           <div className="file-tree-scroll">
             {loading && !list && <p className="muted">正在加载文件…</p>}

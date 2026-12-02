@@ -1,4 +1,4 @@
-"""Create a bounded still WebP thumbnail over stdin/stdout; never modify the source."""
+"""Create a bounded lossless still WebP image over stdin/stdout; never modify the source."""
 
 import io
 import sys
@@ -7,24 +7,32 @@ import warnings
 from PIL import Image, ImageOps
 
 MAX_INPUT_BYTES = 30_000_000
-MAX_OUTPUT_BYTES = 5_000_000
+MAX_OUTPUT_BYTES = 30_000_000
 # Match the attachment pixel budget, while allowing very narrow, tall source images.
 Image.MAX_IMAGE_PIXELS = 40_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 
 def thumbnail(content):
-    """Fit the first frame proportionally, preserving transparency and EXIF orientation."""
+    """Keep first-frame dimensions and pixels, preserving transparency and display metadata."""
     with Image.open(io.BytesIO(content)) as source:
         if source.width * source.height > Image.MAX_IMAGE_PIXELS:
             raise ValueError("IMAGE_PIXEL_LIMIT")
+        if source.width > 16383 or source.height > 16383:
+            raise ValueError("IMAGE_DIMENSION_LIMIT")
+        # WebP stores eight-bit channels; higher bit depth must keep its original format.
+        if source.mode in ("I", "I;16", "I;16B", "I;16L", "F") or (
+            source.format == "PNG" and len(content) > 24 and content[24] == 16
+        ):
+            raise ValueError("IMAGE_BIT_DEPTH_UNSUPPORTED")
         source.seek(0)
         image = ImageOps.exif_transpose(source)
-        image.thumbnail((320, 16383), Image.Resampling.LANCZOS)
         transparent = image.mode in ("RGBA", "LA") or "transparency" in image.info
         image = image.convert("RGBA" if transparent else "RGB")
         output = io.BytesIO()
-        image.save(output, format="WEBP", quality=80, method=4)
+        metadata = {key: image.info[key] for key in ("icc_profile", "exif")
+                    if isinstance(image.info.get(key), bytes)}
+        image.save(output, format="WEBP", lossless=True, exact=True, method=4, **metadata)
         result = output.getvalue()
         if not result or len(result) > MAX_OUTPUT_BYTES:
             raise ValueError("THUMBNAIL_OUTPUT_LIMIT")
@@ -43,7 +51,8 @@ if __name__ == "__main__":
         sys.exit(2)
     except ValueError as error:
         reason = str(error)
-        sys.stderr.write(reason if reason in ("IMAGE_PIXEL_LIMIT", "THUMBNAIL_OUTPUT_LIMIT")
+        sys.stderr.write(reason if reason in ("IMAGE_PIXEL_LIMIT", "IMAGE_DIMENSION_LIMIT",
+                                               "IMAGE_BIT_DEPTH_UNSUPPORTED", "THUMBNAIL_OUTPUT_LIMIT")
                          else "INVALID_IMAGE")
         sys.exit(2)
     except Exception:

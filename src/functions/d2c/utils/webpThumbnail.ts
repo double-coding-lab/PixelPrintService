@@ -3,10 +3,10 @@ import path from 'node:path';
 import { applicationRoot } from '../../../paths';
 
 const maxInputBytes = 30_000_000;
-const maxOutputBytes = 5_000_000;
+const maxOutputBytes = 30_000_000;
 
 /**
- * 异步生成首帧 WebP 缩略图：宽 ≤320、长边 ≤16383，不放大、不裁切、不修改原始字节。
+ * 异步生成首帧原尺寸无损 WebP，保留透明像素；超出格式尺寸或位深能力时拒绝转换。
  * 复用部署时准备的 Pillow；15 秒超时或取消会杀死子进程，转换失败交由调用方处理。
  * 本方法只转换字节，不上传、不排队；调用方决定何时在后台调用。
  */
@@ -33,7 +33,7 @@ export async function createWebpThumbnail(content: Buffer, signal?: AbortSignal)
             const reason = stderr.toString().trim();
             reject(
               new Error(
-                /^(IMAGE_PIXEL_LIMIT|THUMBNAIL_OUTPUT_LIMIT|INVALID_IMAGE|THUMBNAIL_INPUT_LIMIT)$/.test(
+                /^(IMAGE_PIXEL_LIMIT|IMAGE_DIMENSION_LIMIT|IMAGE_BIT_DEPTH_UNSUPPORTED|THUMBNAIL_OUTPUT_LIMIT|INVALID_IMAGE|THUMBNAIL_INPUT_LIMIT)$/.test(
                   reason,
                 )
                   ? reason

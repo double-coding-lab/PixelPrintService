@@ -56,7 +56,7 @@ export function buildSourceFileTree(files: FileInfo[], webpFiles: FileInfo[], se
     );
   }
   return [
-    { key: 'virtual:webp', title: 'WebP 缩略图', isLeaf: false, children: namespace(derivatives) },
+    { key: 'virtual:webp', title: 'WebP 图片', isLeaf: false, children: namespace(derivatives) },
     ...roots,
   ];
 }
