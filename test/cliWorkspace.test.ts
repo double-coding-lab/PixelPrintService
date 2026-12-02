@@ -2,11 +2,13 @@ import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import Fastify from 'fastify';
 import workspaceRoutes from '../src/functions/d2c/workspace';
-import { Op, type Sequelize } from 'sequelize';
+import { Op, UniqueConstraintError, type Sequelize } from 'sequelize';
 import { matchesSqlExpression } from './helpers/sqlExpression';
 import { createWorkspaceService, WorkspaceError } from '../src/functions/d2c/workspace/service';
+import { cliWorkspaceId, isCliWorkspaceId } from '../src/functions/d2c/workspace/cliWorkspace';
 import {
   type ResourceBundle,
   type ResourceBundleStore,
@@ -60,6 +62,11 @@ function fixture(root = templateRoot) {
       {
         async create(values: Row, options: Row) {
           assert.ok(options.transaction);
+          if (
+            table === 'D2cWorkspace' &&
+            tables[table].some((row) => row.workspaceId === values.workspaceId)
+          )
+            throw new UniqueConstraintError({ message: 'duplicate workspaceId' });
           if (table === 'D2cWorkspaceRevision' && failRevision) {
             failRevision = false;
             throw new Error('offline DB failure');
@@ -78,12 +85,15 @@ function fixture(root = templateRoot) {
             assert.equal(options.lock, 'UPDATE');
             locks.push(options.where.workspaceId);
           }
-          const row = tables[table].find((item) => matches(item, options.where));
+          const row = tables[table].find(
+            (item) =>
+              (options.paranoid === false || !item.deletedAt) && matches(item, options.where),
+          );
           return row ? instance(table, row) : null;
         },
         async findAll(options: Row) {
           return tables[table]
-            .filter((item) => matches(item, options.where))
+            .filter((item) => !item.deletedAt && matches(item, options.where))
             .map((row) => instance(table, row));
         },
         async findAndCountAll(options: Row) {
@@ -236,22 +246,18 @@ test('CLI默认工作区跨服务复用、个人隔离，重命名后复用并�
 });
 
 test('并发CLI初始化由唯一索引复用一份工作区', async () => {
-  const f = fixture();
-  const { UniqueConstraintError } = await import('sequelize');
-  const model = f.mysql.models.D2cWorkspace;
-  const original = model.create.bind(model);
-  model.create = (async (values: Row, options: Row) => {
-    if (f.tables.D2cWorkspace.some((row) => row.workspaceId === values.workspaceId))
-      throw new UniqueConstraintError({ message: 'duplicate' });
-    return original(values, options);
-  }) as typeof model.create;
-  const second = createWorkspaceService(f.mysql, { templateRoot, resourceStore: f.store });
-  const results = await Promise.all([
-    f.service.ensureCli({ userId: 'employee-a' }),
-    second.ensureCli({ userId: 'employee-a' }),
-  ]);
-  assert.equal(results[0].workspaceId, results[1].workspaceId);
-  assert.equal(f.tables.D2cWorkspace.length, 1);
+  for (const target of [undefined, 'h5', 'rn'] as const) {
+    const f = fixture();
+    const second = createWorkspaceService(f.mysql, { templateRoot, resourceStore: f.store });
+    const results = await Promise.all([
+      f.service.ensureCli({ userId: 'employee-a' }, target),
+      second.ensureCli({ userId: ' Employee-A ' }, target),
+    ]);
+    assert.equal(results[0].workspaceId, results[1].workspaceId);
+    assert.equal(f.tables.D2cWorkspace.length, 1);
+    assert.equal(f.tables.D2cWorkspaceRevision.length, 1);
+    assert.equal(f.bundles.size, 1);
+  }
 });
 
 test('CLI工作区HTTP入口只采用认证用户，重复调用复用且不接受团队归属', async () => {
@@ -287,4 +293,278 @@ test('CLI工作区HTTP入口只采用认证用户，重复调用复用且不接�
   } finally {
     await app.close();
   }
+});
+
+test('h5/rn按规范化身份独立复用，旧工作区及会话原样保留，改名不会重新创建', async () => {
+  const f = fixture();
+  const owner = { userId: 'employee-a' };
+  const legacy = await f.service.ensureCli(owner);
+  assert.equal(
+    legacy.workspaceId,
+    `cli-${createHash('sha256').update(owner.userId).digest('hex').slice(0, 40)}-0`,
+  );
+  f.tables.D2cSession.push({ sessionId: 'historical-session', workspaceId: legacy.workspaceId });
+  const history = structuredClone({
+    workspace: f.tables.D2cWorkspace[0],
+    sessions: f.tables.D2cSession,
+  });
+  const second = createWorkspaceService(f.mysql, { templateRoot, resourceStore: f.store });
+  const ids = new Set([legacy.workspaceId]);
+  for (const [target, name] of [
+    ['h5', 'WEB CLI 工作区'],
+    ['rn', 'RN CLI 工作区'],
+  ] as const) {
+    const row = await f.service.ensureCli(owner, target);
+    assert.equal(row.name, name);
+    assert.equal(row.teamId, null);
+    assert.equal(row.createdUserId, owner.userId);
+    assert.equal(row.canDelete, false);
+    assert.equal(row.canChangeTeam, false);
+    assert.ok(isCliWorkspaceId(row.workspaceId!));
+    assert.ok(row.workspaceId!.length <= 64);
+    assert.ok(!ids.has(row.workspaceId));
+    ids.add(row.workspaceId);
+    await f.service.rename(owner.userId, row.workspaceId!, '自定义名称');
+    const reused = await second.ensureCli({ userId: ' Employee-A ' }, target);
+    assert.equal(reused.workspaceId, row.workspaceId);
+    assert.equal(reused.name, '自定义名称');
+    assert.equal(reused.canDelete, false);
+    assert.equal(reused.canChangeTeam, false);
+    assert.notEqual(
+      (await second.ensureCli({ userId: 'employee-b' }, target)).workspaceId,
+      row.workspaceId,
+    );
+    await assert.rejects(
+      f.service.remove(owner.userId, row.workspaceId!),
+      errorIs(403, 'CLI_WORKSPACE_PROTECTED'),
+    );
+    await assert.rejects(
+      f.service.setTeam(owner.userId, row.workspaceId!, 'team-a'),
+      errorIs(422, 'CLI_WORKSPACE_PERSONAL'),
+    );
+    assert.equal((await f.service.setTeam(owner.userId, row.workspaceId!, null)).teamId, null);
+  }
+  assert.deepEqual(f.tables.D2cWorkspace[0], history.workspace);
+  assert.deepEqual(f.tables.D2cSession, history.sessions);
+  assert.equal((await second.ensureCli(owner)).workspaceId, legacy.workspaceId);
+  const list = await f.service.list(owner.userId);
+  assert.equal(list.total, 3);
+  for (const item of list.items) {
+    assert.equal(item.canDelete, false);
+    assert.equal(item.canChangeTeam, false);
+  }
+});
+
+test('软删除历史只推进对应身份和目标的槽位，不复活或迁移历史会话', async () => {
+  const f = fixture();
+  const owner = { userId: 'employee-a' };
+  const originals = await Promise.all([
+    f.service.ensureCli(owner),
+    f.service.ensureCli(owner, 'h5'),
+    f.service.ensureCli(owner, 'rn'),
+  ]);
+  for (const [index, target] of ([undefined, 'h5', 'rn'] as const).entries()) {
+    const previous = f.tables.D2cWorkspace.find(
+      (row) => row.workspaceId === originals[index].workspaceId,
+    )!;
+    previous.deletedAt = new Date();
+    f.tables.D2cSession.push({ sessionId: `old-${index}`, workspaceId: previous.workspaceId });
+    const snapshot = structuredClone(previous);
+    const row = await f.service.ensureCli(owner, target);
+    assert.equal(row.workspaceId, cliWorkspaceId(owner.userId, 1, target));
+    assert.deepEqual(previous, snapshot);
+    assert.equal(f.tables.D2cSession[index].workspaceId, previous.workspaceId);
+    assert.equal((await f.service.ensureCli(owner, target)).workspaceId, row.workspaceId);
+  }
+  assert.equal(f.tables.D2cWorkspace.length, 6);
+});
+
+test('创建中的同目标工作区可被另一服务读取，资源只保存一次', { timeout: 5000 }, async () => {
+  const f = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const saving = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  f.onSave(async () => {
+    entered();
+    await gate;
+  });
+  const creating = f.service.ensureCli({ userId: 'employee-a' }, 'rn');
+  await saving;
+  try {
+    const second = createWorkspaceService(f.mysql, { templateRoot, resourceStore: f.store });
+    const preparing = await second.ensureCli({ userId: 'employee-a' }, 'rn');
+    assert.equal(preparing.status, 'preparing');
+    assert.equal(preparing.canDelete, false);
+    assert.equal(f.bundles.size, 1);
+  } finally {
+    release();
+    assert.equal((await creating).status, 'ready');
+  }
+});
+
+test('create的CLI槽位与目标和ensure使用相同ID，非法槽位和团队归属在写入前拒绝', async () => {
+  for (const target of [undefined, 'h5', 'rn'] as const) {
+    const f = fixture();
+    const created = await f.service.create({ userId: ' Employee-A ' }, '直接创建', null, {
+      cliSlot: 0,
+      cliTarget: target,
+    });
+    assert.equal(created.workspaceId, cliWorkspaceId('employee-a', 0, target));
+    const ensured = await f.service.ensureCli({ userId: 'employee-a' }, target);
+    assert.equal(ensured.workspaceId, created.workspaceId);
+    assert.equal(ensured.name, '直接创建');
+    assert.equal(ensured.canDelete, false);
+    assert.equal(ensured.canChangeTeam, false);
+    const last = await f.service.create({ userId: 'employee-a' }, '最后槽位', null, {
+      cliSlot: 999,
+      cliTarget: target,
+    });
+    assert.equal(last.workspaceId, cliWorkspaceId('employee-a', 999, target));
+    assert.equal(last.canDelete, false);
+    assert.equal(last.canChangeTeam, false);
+    await assert.rejects(
+      f.service.remove('employee-a', last.workspaceId!),
+      errorIs(403, 'CLI_WORKSPACE_PROTECTED'),
+    );
+  }
+  const f = fixture();
+  for (const cliSlot of [-1, 0.5, 1000, NaN, Infinity, null, '0']) {
+    await assert.rejects(
+      f.service.create({ userId: 'employee-a' }, 'invalid', null, { cliSlot: cliSlot as any }),
+      errorIs(422, 'INVALID_CLI_SLOT'),
+    );
+  }
+  await assert.rejects(
+    f.service.create({ userId: 'employee-a' }, 'invalid', null, { cliTarget: 'h5' }),
+    errorIs(422, 'INVALID_CLI_SLOT'),
+  );
+  await assert.rejects(
+    f.service.create({ userId: 'employee-a' }, 'invalid', 'team-a', {
+      cliSlot: 0,
+      cliTarget: 'rn',
+    }),
+    errorIs(422, 'CLI_WORKSPACE_PERSONAL'),
+  );
+  for (const target of ['xtaro', '', 'H5', null, {}, 0]) {
+    await assert.rejects(
+      f.service.ensureCli({ userId: 'employee-a' }, target as any),
+      errorIs(422, 'INVALID_TARGET'),
+    );
+    await assert.rejects(
+      f.service.create({ userId: 'employee-a' }, 'invalid', null, {
+        cliSlot: 0,
+        cliTarget: target as any,
+      }),
+      errorIs(422, 'INVALID_TARGET'),
+    );
+  }
+  assert.equal(f.tables.D2cWorkspace.length, 0);
+  assert.equal(f.bundles.size, 0);
+  const ordinary = await f.service.create({ userId: 'employee-a' }, '普通工作区');
+  assert.equal(isCliWorkspaceId(ordinary.workspaceId!), false);
+  assert.equal(ordinary.canDelete, true);
+  assert.equal(ordinary.canChangeTeam, true);
+});
+
+test('既有或并发唯一索引命中的CLI工作区必须仍属本人个人区', async () => {
+  for (const race of [false, true]) {
+    for (const conflict of [
+      { createdUserId: 'employee-b', teamId: null },
+      { createdUserId: 'employee-a', teamId: 'public' },
+    ]) {
+      const f = fixture();
+      const row = { workspaceId: cliWorkspaceId('employee-a', 0, 'h5'), ...conflict };
+      if (race) {
+        const model = f.mysql.models.D2cWorkspace;
+        const original = model.findOne.bind(model);
+        let firstRead = true;
+        model.findOne = (async (options: Row) => {
+          if (firstRead) {
+            firstRead = false;
+            f.tables.D2cWorkspace.push(row);
+            return null;
+          }
+          return original(options);
+        }) as typeof model.findOne;
+      } else f.tables.D2cWorkspace.push(row);
+      await assert.rejects(
+        f.service.ensureCli({ userId: 'employee-a' }, 'h5'),
+        errorIs(409, 'CLI_WORKSPACE_CONFLICT'),
+      );
+      assert.equal(f.tables.D2cWorkspace.length, 1);
+      assert.equal(f.bundles.size, 0);
+    }
+  }
+});
+
+test('HTTP可选target兼容无请求体和旧调用，拒绝不支持目标且不采纳客户端身份', async (t) => {
+  const f = fixture();
+  const app = Fastify();
+  t.after(() => app.close());
+  app.decorateRequest('getUser', async () => ({ userId: 'employee-a' }) as any);
+  app.register(workspaceRoutes, {
+    prefix: '/api/d2c',
+    templateRoot,
+    environment: 'test',
+    workspaceService: f.service,
+  });
+  const headers = { 'x-requested-with': 'PixelPrint' };
+  const post = (payload?: Row) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/d2c/workspaces/cli',
+      headers,
+      ...(payload === undefined ? {} : { payload }),
+    });
+  const legacy = await post();
+  assert.equal(legacy.statusCode, 200, legacy.body);
+  assert.equal(Object.hasOwn(legacy.json().data, 'cliTarget'), false);
+  const oldCall = await post({ cliTarget: 'rn' });
+  assert.deepEqual(oldCall.json().data, legacy.json().data);
+  assert.deepEqual((await post({})).json().data, legacy.json().data);
+  const ids = new Set([legacy.json().data.workspaceId]);
+  for (const target of ['h5', 'rn']) {
+    const response = await post({
+      target,
+      userId: 'employee-b',
+      teamId: 'public',
+      cliSlot: 42,
+      cliTarget: target === 'h5' ? 'rn' : 'h5',
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const row = response.json().data;
+    assert.equal(row.cliTarget, target);
+    assert.equal(row.createdUserId, 'employee-a');
+    assert.equal(row.teamId, null);
+    assert.equal(row.canDelete, false);
+    assert.equal(row.canChangeTeam, false);
+    assert.equal(row.workspaceId, cliWorkspaceId('employee-a', 0, target as 'h5' | 'rn'));
+    assert.equal((await post({ target })).json().data.workspaceId, row.workspaceId);
+    ids.add(row.workspaceId);
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: `/api/d2c/workspaces/${row.workspaceId}`,
+      headers,
+    });
+    assert.equal(removed.statusCode, 403);
+    const shared = await app.inject({
+      method: 'PUT',
+      url: `/api/d2c/workspaces/${row.workspaceId}/team`,
+      headers,
+      payload: { teamId: 'public' },
+    });
+    assert.equal(shared.statusCode, 422);
+  }
+  assert.equal(ids.size, 3);
+  for (const target of ['xtaro', '', 'H5', null, 0, {}]) {
+    const response = await post({ target });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().data.reason, 'INVALID_INPUT');
+  }
+  assert.equal(f.tables.D2cWorkspace.length, 3);
 });
