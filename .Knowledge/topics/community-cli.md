@@ -1,6 +1,6 @@
 ---
 id: community-cli
-revision: 4
+revision: 6
 summary: "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
 primary: feature
 confidence: inferred
@@ -40,3 +40,10 @@ CLI发布版本、标签校验及npm配置见[独立仓库发布管理](https://
 - `sessions` 与 `sessions --active` 默认查询全部有权工作区中的排队、执行、等待回答和停止中会话；`sessions --all` 查询相同权限范围内全部状态会话，两个筛选参数互斥。
 - 默认端点 `GET /api/d2c/sessions/active` 保持；全部会话使用 `GET /api/d2c/sessions`，分页 `page/pageSize`，返回顶层 `rows/total`；列表只投影安全元数据，排除已删除数据及无权工作区。
 - `progress <会话ID> --verbose` 按序补读公开聊天与工具阶段；加 `--watch` 继续跟随。完整子 Agent 记录和截图通过会话在线地址查看；客户端不读私有检查点或工具原始正文。
+
+## 按目标复用默认工作区
+
+- h5 → WEB CLI 工作区、rn → RN CLI 工作区；生成客户端在默认工作区请求中提交 target。
+- 服务端按规范化身份与目标派生稳定 ID，唯一索引仲裁并发；重命名继续复用。新旧 CLI 工作区均保持个人归属、禁止删除，显式 workspace/new-workspace 沿原权限选择。
+- 省略 target 的旧客户端沿用原 CLI 工作区；历史工作区及会话保留，不按目标迁移。新 CLI 在创建会话前核对响应 cliTarget，缺失或不符即中止并提示升级。全部服务实例先升级，再发布 CLI；服务端回滚也须保留目标协议。
+- 公仓只开放 h5/rn，xtaro 请求由接口及 CLI 拒绝。

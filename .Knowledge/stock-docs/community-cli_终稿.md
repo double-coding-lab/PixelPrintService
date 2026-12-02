@@ -24,3 +24,5 @@ CLI已迁入[独立仓库PixelPrintCLI](https://github.com/double-coding-lab/Pix
 完整规则见[社区CLI主题](../topics/community-cli.md)。
 
 会话列表默认查询所有有权工作区中的进行中会话，`sessions --all` 包含全部状态。聊天过程使用 `progress <会话ID> --verbose`，可加 `--watch` 跟随；完整子 Agent 记录和截图沿会话在线地址查看。
+
+默认工作区映射为 h5 → WEB CLI 工作区、rn → RN CLI 工作区。默认请求传 target，身份和目标共同决定稳定工作区；省略 target 兼容原工作区。历史会话保留，显式工作区参数沿原规则覆盖。服务端先发布，CLI 后升级；无需迁移表结构。
