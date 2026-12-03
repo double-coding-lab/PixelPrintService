@@ -86,8 +86,14 @@ function validInspection(options) {
         return false;
     } else if (action.type === 'expect') {
       allowed.push('state');
-      if (action.state === 'visible') {
+      if (action.state === 'visible' || action.state === 'hidden') {
         /* no extra parameters */
+      } else if (action.state === 'value') {
+        allowed.push('value');
+        if (typeof action.value !== 'string' || action.value.length > 256) return false;
+      } else if (action.state === 'checked') {
+        allowed.push('value');
+        if (typeof action.value !== 'boolean') return false;
       } else if (action.state === 'text') {
         allowed.push('text');
         if (typeof action.text !== 'string' || action.text.length > 256) return false;
@@ -353,7 +359,7 @@ try {
   const steps = [];
   const interactionStarted = Date.now();
   /** Native CSS resolution stays in the main preview frame and rejects ambiguous targets. */
-  async function element(selector) {
+  async function element(selector, allowMissing = false) {
     const result = await frame.evaluateHandle((selector) => {
       try {
         const nodes = document.querySelectorAll(selector);
@@ -367,6 +373,7 @@ try {
     if (node) return node;
     const reason = await result.jsonValue();
     await result.dispose();
+    if (allowMissing && reason === 'not_found') return undefined;
     throw new Error(reason);
   }
   /** No page exceptions or arbitrary DOM text escape the fixed result protocol. */
@@ -376,7 +383,11 @@ try {
     const during = [];
     try {
       if (Date.now() - interactionStarted >= 18000) throw new Error('interaction_budget_exceeded');
-      if (action.selector) node = await element(action.selector);
+      if (action.selector)
+        node = await element(
+          action.selector,
+          action.type === 'expect' && action.state === 'hidden',
+        );
       if (action.type === 'expect') {
         if (action.state === 'centered') {
           container = await element(action.container);
@@ -384,57 +395,94 @@ try {
             throw new Error('not_visible');
         }
         const observed =
-          action.state === 'centered'
-            ? await node.evaluate((node, parent) => {
-                const r = node.getBoundingClientRect();
-                const c = parent.getBoundingClientRect();
-                return Math.round((r.x + r.width / 2 - c.x - c.width / 2) * 100) / 100;
-              }, container)
-            : await node.evaluate((node, action) => {
-                if (action.state === 'text') return (node.textContent ?? '').slice(0, 257);
-                if (action.state === 'attribute')
-                  return node.hasAttribute(action.attribute)
-                    ? node.getAttribute(action.attribute).slice(0, 257)
-                    : false;
-                if (action.state === 'scrollLeft') return Math.round(node.scrollLeft * 100) / 100;
-                const r = node.getBoundingClientRect();
-                if (
-                  !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
-                  r.width <= 0 ||
-                  r.height <= 0
-                )
-                  return false;
-                let left = Math.max(0, r.left),
-                  right = Math.min(innerWidth, r.right);
-                let top = Math.max(0, r.top),
-                  bottom = Math.min(innerHeight, r.bottom);
-                let parent = node.parentElement;
-                for (let depth = 0; parent && depth < 128; depth++, parent = parent.parentElement) {
-                  if (parent === document.body || parent === document.documentElement) continue;
-                  const style = getComputedStyle(parent);
-                  const bounds = parent.getBoundingClientRect();
-                  if (/^(hidden|clip|auto|scroll)$/.test(style.overflowX)) {
-                    left = Math.max(left, bounds.left);
-                    right = Math.min(right, bounds.right);
+          !node && action.state === 'hidden'
+            ? false
+            : action.state === 'centered'
+              ? await node.evaluate((node, parent) => {
+                  const r = node.getBoundingClientRect();
+                  const c = parent.getBoundingClientRect();
+                  return Math.round((r.x + r.width / 2 - c.x - c.width / 2) * 100) / 100;
+                }, container)
+              : await node.evaluate((node, action) => {
+                  if (action.state === 'text') return (node.textContent ?? '').slice(0, 257);
+                  if (action.state === 'attribute')
+                    return node.hasAttribute(action.attribute)
+                      ? node.getAttribute(action.attribute).slice(0, 257)
+                      : false;
+                  if (action.state === 'scrollLeft') return Math.round(node.scrollLeft * 100) / 100;
+                  if (action.state === 'value') {
+                    // Read native form state only, never an arbitrary object's value/getter.
+                    const prototype =
+                      node instanceof HTMLInputElement
+                        ? HTMLInputElement.prototype
+                        : node instanceof HTMLSelectElement
+                          ? HTMLSelectElement.prototype
+                          : node instanceof HTMLTextAreaElement
+                            ? HTMLTextAreaElement.prototype
+                            : undefined;
+                    if (!prototype) throw new Error('action_failed');
+                    return Object.getOwnPropertyDescriptor(prototype, 'value')
+                      .get.call(node)
+                      .slice(0, 257);
                   }
-                  if (/^(hidden|clip|auto|scroll)$/.test(style.overflowY)) {
-                    top = Math.max(top, bounds.top);
-                    bottom = Math.min(bottom, bounds.bottom);
+                  if (action.state === 'checked') {
+                    if (!(node instanceof HTMLInputElement)) throw new Error('action_failed');
+                    const type = Object.getOwnPropertyDescriptor(
+                      HTMLInputElement.prototype,
+                      'type',
+                    ).get.call(node);
+                    if (!['checkbox', 'radio'].includes(type)) throw new Error('action_failed');
+                    return Object.getOwnPropertyDescriptor(
+                      HTMLInputElement.prototype,
+                      'checked',
+                    ).get.call(node);
                   }
-                }
-                return !parent && left < right && top < bottom;
-              }, action);
+                  const r = node.getBoundingClientRect();
+                  if (
+                    !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+                    r.width <= 0 ||
+                    r.height <= 0
+                  )
+                    return false;
+                  // Offscreen is not proof of a closed dialog; hidden requires absent/hidden DOM.
+                  if (action.state === 'hidden') return true;
+                  let left = Math.max(0, r.left),
+                    right = Math.min(innerWidth, r.right);
+                  let top = Math.max(0, r.top),
+                    bottom = Math.min(innerHeight, r.bottom);
+                  let parent = node.parentElement;
+                  for (
+                    let depth = 0;
+                    parent && depth < 128;
+                    depth++, parent = parent.parentElement
+                  ) {
+                    if (parent === document.body || parent === document.documentElement) continue;
+                    const style = getComputedStyle(parent);
+                    const bounds = parent.getBoundingClientRect();
+                    if (/^(hidden|clip|auto|scroll)$/.test(style.overflowX)) {
+                      left = Math.max(left, bounds.left);
+                      right = Math.min(right, bounds.right);
+                    }
+                    if (/^(hidden|clip|auto|scroll)$/.test(style.overflowY)) {
+                      top = Math.max(top, bounds.top);
+                      bottom = Math.min(bottom, bounds.bottom);
+                    }
+                  }
+                  return !parent && left < right && top < bottom;
+                }, action);
         const passed =
           action.state === 'visible'
             ? observed === true
-            : action.state === 'text'
-              ? observed === action.text
-              : action.state === 'attribute'
-                ? observed === action.value
-                : action.state === 'centered'
-                  ? Math.abs(observed) <= (action.tolerance ?? 5)
-                  : (action.min === undefined || observed >= action.min) &&
-                    (action.max === undefined || observed <= action.max);
+            : action.state === 'hidden'
+              ? observed === false
+              : action.state === 'text'
+                ? observed === action.text
+                : ['attribute', 'value', 'checked'].includes(action.state)
+                  ? observed === action.value
+                  : action.state === 'centered'
+                    ? Math.abs(observed) <= (action.tolerance ?? 5)
+                    : (action.min === undefined || observed >= action.min) &&
+                      (action.max === undefined || observed <= action.max);
         steps.push({
           step,
           type: action.type,

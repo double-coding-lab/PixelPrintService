@@ -4,7 +4,12 @@ import { lstat, mkdir, open, readdir, rename, rm, utimes } from 'node:fs/promise
 import path from 'node:path';
 
 export type CachedPreviewFile = { path: string; mimeType: string; content: Buffer };
-type RecordFile = { path: string; mimeType: string; size: number; sha256: string };
+export type PreviewArtifactRecord = {
+  path: string;
+  mimeType: string;
+  size: number;
+  sha256: string;
+};
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const HASH = /^[a-f0-9]{64}$/;
 const queues = new Map<string, Promise<unknown>>();
@@ -136,16 +141,17 @@ export function createPreviewCache(
   }
 
   /** 检查完整清单和每个文件的摘要，未完成、过期或损坏目录均不是 ready 命中。 */
-  async function load(key: string, withContent = true): Promise<CachedPreviewFile[]> {
+  async function load(key: string, withContent: boolean) {
     const dir = location(key);
     await directory(dir);
     if (now() - (await lstat(dir)).mtimeMs > ttl) throw new Error('CACHE_EXPIRED');
-    const records: RecordFile[] = JSON.parse(
+    const records: PreviewArtifactRecord[] = JSON.parse(
       (await bytes(path.join(dir, 'manifest.json'), 1024 * 1024)).toString(),
     );
     if (!Array.isArray(records) || !records.length || records.length > 500)
       throw new Error('CACHE_MANIFEST');
     const files: CachedPreviewFile[] = [];
+    const paths = new Set<string>();
     let total = 0;
     for (const record of records) {
       if (
@@ -154,36 +160,41 @@ export function createPreviewCache(
         typeof record.mimeType !== 'string' ||
         !Number.isSafeInteger(record.size) ||
         record.size < 0 ||
-        files.some((file) => file.path === record.path)
+        paths.has(record.path)
       )
         throw new Error('CACHE_MANIFEST');
+      paths.add(record.path);
       total += record.size;
       if (total > Math.min(maxBytes, 30000000)) throw new Error('CACHE_LIMIT');
       const filename = path.join(dir, hash(record.path));
-      const info = await lstat(filename);
-      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== record.size)
+      const info = await lstat(filename, { bigint: true });
+      if (
+        !info.isFile() ||
+        info.isSymbolicLink() ||
+        info.nlink !== 1n ||
+        info.size !== BigInt(record.size)
+      )
         throw new Error('CACHE_CORRUPT');
       const stamp = JSON.stringify([
-        info.ino,
-        info.mtimeMs,
-        info.ctimeMs,
-        info.size,
+        String(info.dev),
+        String(info.ino),
+        String(info.mtimeNs),
+        String(info.ctimeNs),
+        record.size,
         record.sha256,
       ]);
-      let content = Buffer.alloc(0);
       if (withContent || verified.get(filename) !== stamp) {
-        content = await bytes(filename, record.size);
+        const content = await bytes(filename, record.size);
         if (content.length !== record.size || hash(content) !== record.sha256)
           throw new Error('CACHE_CORRUPT');
+        if (withContent) files.push({ path: record.path, mimeType: record.mimeType, content });
         verified.set(filename, stamp);
         if (verified.size > 10000) verified.delete(verified.keys().next().value!);
       }
-      files.push({ path: record.path, mimeType: record.mimeType, content });
     }
-    if (requireIndex && !files.some((file) => file.path === 'index.html'))
-      throw new Error('CACHE_MANIFEST');
+    if (requireIndex && !paths.has('index.html')) throw new Error('CACHE_MANIFEST');
     await utimes(dir, now() / 1000, now() / 1000);
-    return files;
+    return { files, records };
   }
 
   /** 删除过期结果，再按最后读取时间腾出空间；临时目录在短租约到期后回收。 */
@@ -246,14 +257,18 @@ export function createPreviewCache(
     },
     /** 内部截图执行器复用完整构建文件，调用方负责业务权限检查。 */
     readAll(key: string) {
-      return locked(() => load(key));
+      return locked(async () => (await load(key, true)).files);
+    },
+    /** 清单和按需读取的正文在同一缓存租约内校验。 */
+    readBundle(key: string, withContent: boolean) {
+      return locked(() => load(key, withContent));
     },
     /** 读取时复制完整结果，清理不会中断正在返回的资源。 */
     read(key: string, filePath: string) {
       return locked(async () => {
         await load(key, false);
         const dir = location(key);
-        const records: RecordFile[] = JSON.parse(
+        const records: PreviewArtifactRecord[] = JSON.parse(
           (await bytes(path.join(dir, 'manifest.json'), 1024 * 1024)).toString(),
         );
         const record = records.find((file) => file.path === filePath);

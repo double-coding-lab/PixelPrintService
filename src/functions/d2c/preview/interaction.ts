@@ -48,6 +48,18 @@ const expectations = [
       tolerance: z.number().finite().min(0).max(100).default(5),
     })
     .strict(),
+  z.object({ type: z.literal('expect'), selector, state: z.literal('hidden') }).strict(),
+  z
+    .object({ type: z.literal('expect'), selector, state: z.literal('value'), value: text })
+    .strict(),
+  z
+    .object({
+      type: z.literal('expect'),
+      selector,
+      state: z.literal('checked'),
+      value: z.boolean(),
+    })
+    .strict(),
 ] as const;
 
 /** Bounded geometry assertions use CSS pixels in the existing screenshot viewport. */

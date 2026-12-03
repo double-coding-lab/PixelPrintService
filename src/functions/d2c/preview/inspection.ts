@@ -1,10 +1,12 @@
+import { defaultFontFaces, fontFacesSchema } from '@/config/fontFaces';
+import { previewCaptureFingerprint, previewCaptureRevision } from './fingerprint';
 import type { FontFace } from '@/config/fontFaces';
 import {
   previewInspectionOptionsSchema,
   type PreviewInspectionOptions,
   type PreviewLayoutCheck,
 } from './interaction';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewService } from './service';
 import { runPreviewCapture, PreviewCaptureError, type PreviewCaptureResult } from './capture';
@@ -16,6 +18,7 @@ import type { AgentImage } from '../run/agent/images';
  */
 export function createPreviewInspection(input: {
   fontFaces?: readonly FontFace[];
+  readFontFaces?: () => readonly FontFace[] | undefined;
   service: PreviewService;
   userId: string;
   sessionId: string;
@@ -39,6 +42,7 @@ export function createPreviewInspection(input: {
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<unknown> | undefined;
   const images = new Map<string, AgentImage>();
+  // Saved attachments can outlive the run; completed inspections are local to this instance.
   const checked = new Map<string, string>();
   const reportedBuildFailures = new Set<string>();
 
@@ -165,7 +169,11 @@ export function createPreviewInspection(input: {
         return JSON.stringify(await ready(entryPath));
       },
       /** 同一不可变预览只截图一次；生产接线持久保存聊天附件，模型历史只保存短引用。 */
-      async inspect(entryPath?: string, options: PreviewInspectionOptions = {}) {
+      async inspect(
+        entryPath?: string,
+        options: PreviewInspectionOptions = {},
+        control: { force?: boolean } = {},
+      ) {
         const explicit = previewInspectionOptionsSchema.parse(options);
         const baseline =
           !explicit.actions?.length && !explicit.focusSelector
@@ -187,37 +195,70 @@ export function createPreviewInspection(input: {
         });
         dirty = false;
         if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
+        if (!inspection.actions?.length) delete inspection.actions;
+        if (!inspection.layoutChecks?.length) delete inspection.layoutChecks;
         const result = await ready(entryPath);
         if (!result.ok) return JSON.stringify(result);
         const preview = result.preview;
         if (preview.fileRevision === null) throw new Error('会话预览缺少源码修订');
-        const inspectionKey = createHash('sha256').update(JSON.stringify(inspection)).digest('hex');
-        const captureKey = `${preview.previewId}:${inspectionKey}`;
-        const cached = checked.get(captureKey);
-        if (cached) {
-          recordLayout(JSON.parse(cached).layout, inspection.layoutChecks ?? [], preview.entryPath);
-          return cached;
+        const fontFaces = fontFacesSchema.parse(
+          input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
+        );
+        const revision = await previewCaptureRevision();
+        async function readInputs(mode: 'files' | 'manifest') {
+          const bundle = await input.service.captureInputs(input.userId, preview.previewId, mode);
+          await input.assertLease();
+          input.signal.throwIfAborted();
+          const inspectionKey = previewCaptureFingerprint({
+            records: bundle.records,
+            target: bundle.target,
+            width: 375,
+            fontFaces,
+            inspection,
+            revision,
+          });
+          return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
         }
+        if (checked.size && !control.force) {
+          const { captureKey } = await readInputs('manifest');
+          const cached = checked.get(captureKey);
+          if (cached) {
+            const value = JSON.parse(cached);
+            if (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef)) {
+              recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
+              return cached;
+            }
+            checked.delete(captureKey);
+          }
+        }
+        // A rebuild between the probe and read must publish under the bytes actually captured.
+        const { bundle: files, inspectionKey, captureKey } = await readInputs('files');
+        // Explicit reinspection also gets a fresh publication identity, preserving historic attachments.
+        const publicationKey = control.force
+          ? createHash('sha256')
+              .update(JSON.stringify([inspectionKey, randomUUID()]))
+              .digest('hex')
+          : inspectionKey;
         try {
-          const files = await input.service.captureInputs(input.userId, preview.previewId);
           const capture = await (input.capture ?? runPreviewCapture)({
             files: files.files,
-            fontFaces: input.fontFaces,
+            fontFaces,
             target: files.target,
             signal: input.signal,
             width: 375,
             inspection,
           });
           await input.assertLease();
+          input.signal.throwIfAborted();
           const id = createHash('sha256')
-            .update(`${input.sessionId}:${captureKey}:375`)
+            .update(`${input.sessionId}:${preview.previewId}:${publicationKey}:375`)
             .digest('hex');
           const saved = await input.saveCapture?.({
             previewId: preview.previewId,
             fileRevision: preview.fileRevision,
             entryPath: preview.entryPath,
             capture,
-            inspectionKey,
+            inspectionKey: publicationKey,
           });
           const imageRef = saved?.imageRef ?? `preview://${id}`;
           images.set(imageRef, saved?.image ?? { mimeType: capture.mimeType, data: capture.image });
@@ -276,6 +317,7 @@ export function createPreviewInspection(input: {
           .catch(() => {});
       }
       await pending;
+      checked.clear();
       images.clear();
     },
   };

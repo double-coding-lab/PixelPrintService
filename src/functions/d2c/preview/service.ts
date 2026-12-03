@@ -1,3 +1,4 @@
+import { previewBuildRevision } from './fingerprint';
 import { findOrderedRows } from '../utils/orderedRead';
 import { previewDiagnostic, previewFailureDiagnostic, previewFailureDetails } from './diagnostics';
 import { PreviewBuildError } from './runner';
@@ -5,7 +6,12 @@ import { missingPreviewFile, unchangedMissingPreviewFile } from './session';
 import type { D2cRun } from '@/models/D2cRun';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Op, Transaction, fn, col, literal, type Sequelize } from 'sequelize';
-import { createPreviewCache, type PreviewCache, type CachedPreviewFile } from './cache';
+import {
+  createPreviewCache,
+  type PreviewCache,
+  type CachedPreviewFile,
+  type PreviewArtifactRecord,
+} from './cache';
 import { sessionPreviewInput, validateSessionEntry, type PreviewSnapshotFile } from './session';
 import type { D2cPreview } from '@/models/D2cPreview';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
@@ -40,11 +46,6 @@ type Manifest = {
   publicToken?: string;
 };
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-
-/** 读取与创建共用运行修订，避免自动预览命中旧模板产物。 */
-function runtimeRevision(target: string) {
-  return target === 'h5' ? 'h5-react-scss-v3' : 'rn-web-v3';
-}
 
 /** 预览元信息只投影状态，构建定位、读取票据和固定配置不向页面暴露。 */
 function summary(row: D2cPreview) {
@@ -82,6 +83,20 @@ export function createPreviewService(
   const listeners = new Set<(sessionId: string) => void>();
   const rebuilding = new Map<string, Promise<void>>();
   const rebuildErrors = new Map<string, NonNullable<ReturnType<typeof previewDiagnostic>>>();
+
+  /** Runtime and enforced limits isolate outputs; file revisions alone never identify builds. */
+  async function runtimeRevision(target: string) {
+    const { textFileBytes, filesPerSession, uploadBytes } = options.readLimits();
+    return sha(
+      JSON.stringify([
+        target,
+        await previewBuildRevision(),
+        textFileBytes,
+        filesPerSession,
+        uploadBytes,
+      ]),
+    );
+  }
 
   /** 私有预览必须沿用会话归属，版本路径保持登录用户共享语义。 */
   async function authorize(userId: string, row: D2cPreview) {
@@ -432,7 +447,7 @@ export function createPreviewService(
         });
         if (!workspace || !session.target) return null;
         const rows = await findOrderedRows(previews, 'previewId', {
-          where: { sessionId, runtimeRevision: runtimeRevision(session.target) },
+          where: { sessionId, runtimeRevision: await runtimeRevision(session.target) },
           attributes: headAttributes,
           order: [
             ['fileRevision', 'DESC'],
@@ -526,7 +541,7 @@ export function createPreviewService(
           options.readLimits(),
           create,
         );
-        const revision = runtimeRevision(input.session.target!);
+        const revision = await runtimeRevision(input.session.target!);
         const inputHash = sha(JSON.stringify([input.fingerprint, input.entryPath, revision]));
         const rows = await findOrderedRows(previews, 'previewId', {
           where: { sessionId },
@@ -666,7 +681,7 @@ export function createPreviewService(
       return sessionPreview(userId, sessionId, entryPath, false);
     },
     /** 内部截图读取：先校验会话归属，缺失缓存显式唤醒本机重建，不开放 HTTP。 */
-    async captureInputs(userId: string, previewId: string) {
+    async captureInputs(userId: string, previewId: string, mode: 'manifest' | 'files' = 'files') {
       requireIdentifier(userId);
       const row = await find(previewId, undefined, false);
       await authorize(userId, row);
@@ -674,10 +689,11 @@ export function createPreviewService(
         throw new SessionError(409, 'PREVIEW_NOT_READY', '预览尚未构建完成');
       const manifest = row.buildManifest as Manifest;
       let files: CachedPreviewFile[];
+      let records: PreviewArtifactRecord[];
       if (row.sessionId) {
         await requireCache(row);
         try {
-          files = await cache.readAll(cacheKey(row));
+          ({ files, records } = await cache.readBundle(cacheKey(row), mode === 'files'));
         } catch {
           void rebuild(row);
           throw new SessionError(
@@ -688,6 +704,12 @@ export function createPreviewService(
         }
       } else {
         files = [];
+        records = (manifest.files ?? []).map(({ path, mimeType, size, sha256 }) => ({
+          path,
+          mimeType,
+          size,
+          sha256,
+        }));
         for (const file of manifest.files ?? []) {
           const content = await options
             .binary()
@@ -697,11 +719,12 @@ export function createPreviewService(
             });
           if (content.length !== file.size || sha(content) !== file.sha256)
             throw new SessionError(503, 'PREVIEW_READ_FAILED', '预览资源读取失败');
-          files.push({ path: file.path, content, mimeType: file.mimeType });
+          if (mode === 'files') files.push({ path: file.path, content, mimeType: file.mimeType });
         }
       }
       return {
         files,
+        records,
         target: manifest.target,
         entryPath: manifest.entryPath,
         fileRevision: row.fileRevision,
@@ -743,7 +766,7 @@ export function createPreviewService(
         });
         if (entry?.path !== entryPath)
           throw new SessionError(422, 'INVALID_ENTRY', '版本中不存在该源码入口');
-        const revision = runtimeRevision(version.target);
+        const revision = await runtimeRevision(version.target);
         const existingRows = await findOrderedRows(previews, 'previewId', {
           where: { versionId, status: { [Op.in]: ['queued', 'building', 'ready'] } },
           order: [['createdAt', 'DESC']],
@@ -798,7 +821,7 @@ export function createPreviewService(
       const rows = await findOrderedRows(previews, 'previewId', {
         where: {
           versionId,
-          runtimeRevision: runtimeRevision(version.target),
+          runtimeRevision: await runtimeRevision(version.target),
           status: { [Op.in]: ['queued', 'building', 'ready'] },
         },
         order: [['createdAt', 'DESC']],
