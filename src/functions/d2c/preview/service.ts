@@ -36,6 +36,7 @@ type Manifest = {
   entries?: string[];
   observedFileRevision?: number;
   dependencyRetry?: boolean;
+  recoveryAttempted?: boolean;
   files?: Array<{
     path: string;
     mimeType: string;
@@ -48,6 +49,19 @@ type Manifest = {
 };
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
+type RetryPolicy = boolean | 'recover';
+
+function shouldRetry(row: D2cPreview, policy: RetryPolicy) {
+  if (row.status !== 'failed' || !policy) return false;
+  if (policy === true) return true;
+  if ((row.buildManifest as Manifest).recoveryAttempted) return false;
+  const diagnostic = previewFailureDiagnostic(row.error);
+  return (
+    ['BUILD_TIMEOUT', 'BUILD_INTERRUPTED', 'CACHE_WRITE_FAILED'].includes(diagnostic.code) ||
+    (diagnostic.code === 'BUILD_FAILED' && !diagnostic.file && !diagnostic.module)
+  );
+}
+
 /** 预览元信息只投影状态，构建定位、读取票据和固定配置不向页面暴露。 */
 function summary(row: D2cPreview) {
   const manifest = row.buildManifest as Manifest;
@@ -57,6 +71,9 @@ function summary(row: D2cPreview) {
     fileRevision: row.fileRevision,
     validatedFileRevision: manifest.observedFileRevision ?? row.fileRevision,
     ...(manifest.inputHash ? { inputHash: manifest.inputHash } : {}),
+    ...(row.sessionId && row.status === 'failed'
+      ? { recoveryAvailable: shouldRetry(row, 'recover') }
+      : {}),
     status: row.status,
     target: manifest.target,
     entryPath: manifest.entryPath,
@@ -83,7 +100,14 @@ export function createPreviewService(
   const shutdown = new AbortController();
   const listeners = new Set<(sessionId: string) => void>();
   const rebuilding = new Map<string, Promise<void>>();
-  const rebuildErrors = new Map<string, NonNullable<ReturnType<typeof previewDiagnostic>>>();
+  const rebuildErrors = new Map<
+    string,
+    {
+      diagnostic: ReturnType<typeof previewFailureDiagnostic>;
+      retryAt: number;
+      recoveryAttempted: boolean;
+    }
+  >();
 
   /** Runtime and enforced limits isolate outputs; file revisions alone never identify builds. */
   async function runtimeRevision(target: string) {
@@ -128,7 +152,10 @@ export function createPreviewService(
   /** 旧扁平缓存按原摘要迁入会话目录，升级服务不要求重新编译。 */
   async function cacheAvailable(row: D2cPreview) {
     const key = cacheKey(row);
-    if (await cache.has(key)) return true;
+    if (await cache.has(key)) {
+      rebuildErrors.delete(key);
+      return true;
+    }
     const value = row.buildManifest as Manifest;
     const legacy = sha(
       JSON.stringify([row.sessionId, value.inputHash, row.runtimeRevision, value.entryPath]),
@@ -180,10 +207,21 @@ export function createPreviewService(
   /** 本地 miss 不向调用方声称 ready；纯查询不会启动构建。 */
   async function visible(row: D2cPreview, activeRunId?: string | null) {
     const value = summary(row);
-    if (row.sessionId && row.status === 'ready' && !(await cacheAvailable(row)))
-      return rebuildErrors.has(cacheKey(row))
-        ? { ...value, status: 'failed' as const, error: rebuildErrors.get(cacheKey(row))! }
+    if (row.sessionId && row.status === 'ready' && !(await cacheAvailable(row))) {
+      const failure = rebuildErrors.get(cacheKey(row));
+      return failure
+        ? {
+            ...value,
+            status: 'failed' as const,
+            error: {
+              ...failure.diagnostic,
+              message: `本机预览重建失败。${failure.diagnostic.message} 可刷新重试，或在冷却结束后重新打开预览。`,
+            },
+            retryAt: failure.retryAt,
+            recoveryAvailable: !failure.recoveryAttempted,
+          }
         : { ...value, status: 'queued' as const };
+    }
     if (
       row.sessionId &&
       row.status === 'failed' &&
@@ -375,12 +413,16 @@ export function createPreviewService(
   }
 
   /** ready 在其他实例并不意味着本机有文件；本机重建合并且保留数据库票据。 */
-  function rebuild(row: D2cPreview) {
+  function rebuild(row: D2cPreview, retry: RetryPolicy = false) {
     const key = cacheKey(row);
     if (rebuilding.has(key)) return rebuilding.get(key)!;
+    const prior = rebuildErrors.get(key);
+    if (prior && retry !== true) {
+      if (retry === 'recover' ? prior.recoveryAttempted : Date.now() < prior.retryAt) return;
+    }
     rebuildErrors.delete(key);
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(120000)]);
-    let phase = 'cache';
+    let phase = 'cache_probe';
     let artifactPath: string | undefined;
     const task = Promise.resolve()
       .then(async () => {
@@ -403,14 +445,18 @@ export function createPreviewService(
         notify(row.sessionId!);
       })
       .catch((error) => {
-        rebuildErrors.set(
-          key,
-          previewFailureDiagnostic(
+        rebuildErrors.set(key, {
+          diagnostic: previewFailureDiagnostic(
             signal.aborted
               ? { reason: shutdown.signal.aborted ? 'BUILD_INTERRUPTED' : 'BUILD_TIMEOUT' }
-              : { diagnostic: error instanceof PreviewBuildError ? error.diagnostic : undefined },
+              : {
+                  phase,
+                  diagnostic: error instanceof PreviewBuildError ? error.diagnostic : undefined,
+                },
           ),
-        );
+          retryAt: Date.now() + 30_000,
+          recoveryAttempted: !!prior && (prior.recoveryAttempted || retry === 'recover'),
+        });
         if (rebuildErrors.size > 1000) rebuildErrors.delete(rebuildErrors.keys().next().value!);
         notify(row.sessionId!);
         try {
@@ -434,8 +480,15 @@ export function createPreviewService(
   /** miss 明确返回重建原因，后台构建不能在请求中运行未隔离代码。 */
   async function requireCache(row: D2cPreview) {
     if (await cacheAvailable(row)) return;
-    void rebuild(row);
-    throw new SessionError(409, 'PREVIEW_CACHE_MISS', '本机预览缓存已失效，正在重建，请稍后重试');
+    throw cacheMiss(row);
+  }
+
+  function cacheMiss(row: D2cPreview) {
+    const pending = rebuild(row);
+    const message = pending
+      ? '本机预览缓存已失效，正在重建，请稍后重试'
+      : '本机重建暂未成功，请在 30 秒后重新访问，或立即在会话预览中重试构建。';
+    return new SessionError(409, 'PREVIEW_CACHE_MISS', message);
   }
 
   /** 修订与配置未变时只读轻量元数据，不搬运所有源码或历史构建文件。 */
@@ -444,7 +497,7 @@ export function createPreviewService(
     sessionId: string,
     entryPath: string | undefined,
     create: boolean,
-    retry = false,
+    retry: RetryPolicy = false,
   ) {
     const result = await mysql.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
@@ -483,7 +536,7 @@ export function createPreviewService(
           );
         });
         if (!current) return null;
-        if (create && retry && current.status === 'failed') return null;
+        if (create && shouldRetry(current, retry)) return null;
         const manifest = current.buildManifest as Manifest;
         const entries =
           manifest.entries ??
@@ -523,9 +576,13 @@ export function createPreviewService(
     );
     if (!result) return null;
     const { row, activeRunId, ...state } = result;
-    if (create && row.status === 'ready' && state.lastReady?.previewId !== row.previewId)
-      void rebuild(row);
+    const localRebuild =
+      create &&
+      row.status === 'ready' &&
+      state.lastReady?.previewId !== row.previewId &&
+      !!rebuild(row, retry);
     return {
+      ...(localRebuild ? { localRebuild: true } : {}),
       current:
         state.lastReady?.previewId === row.previewId
           ? summary(row)
@@ -540,7 +597,7 @@ export function createPreviewService(
     sessionId: string,
     entryPath: string | undefined,
     create: boolean,
-    retry = false,
+    retry: RetryPolicy = false,
   ) {
     validateSessionEntry(entryPath);
     const cached = await cachedSessionPreview(userId, sessionId, entryPath, create, retry);
@@ -585,7 +642,7 @@ export function createPreviewService(
         // Only inspect the latest result for this entry/runtime. Never resurrect an older
         // missing-file failure over a newer syntax error, success or in-flight build.
         const blocked =
-          !current && !retry
+          !current && retry !== true
             ? await dependencyFailure(
                 matching.find((row) => row.error?.reason !== 'PREVIEW_SUPERSEDED'),
                 { ...input, target: input.session.target! },
@@ -597,9 +654,10 @@ export function createPreviewService(
         // revision has not been compiled; no database row or process-local cache is needed.
         if (create && current && !blocked) {
           const latest = await find(current.previewId!, transaction);
+          const requeue = shouldRetry(latest, retry);
           await latest.update(
             {
-              ...(retry && latest.status === 'failed'
+              ...(requeue
                 ? {
                     status: 'queued',
                     error: null,
@@ -612,14 +670,15 @@ export function createPreviewService(
                 ...latest.buildManifest,
                 entries: input.entries,
                 observedFileRevision: input.session.fileRevision,
+                ...(requeue && retry === 'recover' ? { recoveryAttempted: true } : {}),
                 dependencyRetry:
-                  retry || (latest.buildManifest as Manifest).dependencyRetry === true,
+                  retry === true || (latest.buildManifest as Manifest).dependencyRetry === true,
               },
             },
             { transaction },
           );
           current = latest;
-          if (retry && current.status === 'queued') changed(current, transaction);
+          if (requeue) changed(current, transaction);
         }
         if (create && input.entryPath && !current) {
           for (const row of matching.filter((row) => row.status === 'queued')) {
@@ -649,7 +708,7 @@ export function createPreviewService(
                 inputHash,
                 entries: input.entries,
                 observedFileRevision: input.session.fileRevision,
-                dependencyRetry: retry,
+                dependencyRetry: retry === true,
                 snapshot: input.snapshot,
               },
             },
@@ -674,9 +733,16 @@ export function createPreviewService(
       },
     );
     const { currentRow, activeRunId, ...rest } = result;
-    if (create && currentRow?.status === 'ready' && !(await cacheAvailable(currentRow)))
-      void rebuild(currentRow);
-    return { current: currentRow ? await visible(currentRow, activeRunId) : null, ...rest };
+    const localRebuild =
+      create &&
+      currentRow?.status === 'ready' &&
+      !(await cacheAvailable(currentRow)) &&
+      !!rebuild(currentRow, retry);
+    return {
+      current: currentRow ? await visible(currentRow, activeRunId) : null,
+      ...(localRebuild ? { localRebuild: true } : {}),
+      ...rest,
+    };
   }
 
   return {
@@ -689,7 +755,12 @@ export function createPreviewService(
       };
     },
     /** 当前会话预览幂等入队；没有可用入口时返回 current:null。 */
-    createSession(userId: string, sessionId: string, entryPath?: string, retry = false) {
+    createSession(
+      userId: string,
+      sessionId: string,
+      entryPath?: string,
+      retry: RetryPolicy = false,
+    ) {
       return sessionPreview(userId, sessionId, entryPath, true, retry);
     },
     /** 只读查询一致性输入和本机可用的最近成功结果，不触发编译。 */
@@ -711,12 +782,7 @@ export function createPreviewService(
         try {
           ({ files, records } = await cache.readBundle(cacheKey(row), mode === 'files'));
         } catch {
-          void rebuild(row);
-          throw new SessionError(
-            409,
-            'PREVIEW_CACHE_MISS',
-            '本机预览缓存已失效，正在重建，请稍后重试',
-          );
+          throw cacheMiss(row);
         }
       } else {
         files = [];
@@ -921,12 +987,7 @@ export function createPreviewService(
         } catch (error) {
           if (error instanceof Error && error.message === 'CACHE_FILE_NOT_FOUND')
             throw new SessionError(404, 'PREVIEW_FILE_NOT_FOUND', '预览资源不存在');
-          void rebuild(row);
-          throw new SessionError(
-            409,
-            'PREVIEW_CACHE_MISS',
-            '本机预览缓存已失效，正在重建，请稍后重试',
-          );
+          throw cacheMiss(row);
         }
       }
       const file = manifest.files?.find((file) => file.path === path);
@@ -1084,8 +1145,9 @@ export function createPreviewService(
             return true;
           }
         }
-        phase = 'build';
-        const built = await build(row, controller.signal);
+        const built = await build(row, controller.signal, (stage) => {
+          phase = stage;
+        });
         validateBuilt(built);
         if (row.sessionId) {
           phase = 'cache';

@@ -36,6 +36,8 @@ export function createPreviewInspection(input: {
   }) => Promise<{ imageRef: string; image: AgentImage }>;
 }) {
   let dirty = false;
+  let changeCount = 0;
+  let failedInspectionEntry: string | undefined;
   const layoutProblems = new Map<string, string>();
   let wholePagePending = false;
   let selectedEntry: string | undefined;
@@ -83,32 +85,90 @@ export function createPreviewInspection(input: {
     }
   }
 
+  function failureMessage(row: {
+    error: { code: string; message?: string; file?: string; module?: string } | null;
+    recoveryAvailable?: boolean;
+  }) {
+    if (row.recoveryAvailable)
+      return '可在当前入口、原样源码上复验一次，直接用 inspect_preview 可同时获取成功后的截图。请勿改注释换哈希或切换入口试探。';
+    if (row.error?.code === 'BUILD_FAILED' && !row.error.file && !row.error.module)
+      return '缺少源码错误定位。停止重复构建，如实报告诊断；请勿试改注释、样式或入口。';
+    return row.error?.message ?? '请补齐缺失依赖后检查当前页面。';
+  }
+
   /** 等待真实队列构建，保留取消和租约检查，不调用宿主编译或对象上传。 */
   async function ready(entryPath?: string) {
+    const generation = changeCount;
     await input.assertLease();
     input.signal.throwIfAborted();
     if (entryPath) selectedEntry = entryPath;
-    const state = await input.service.createSession(input.userId, input.sessionId, selectedEntry);
+    const state = await input.service.createSession(
+      input.userId,
+      input.sessionId,
+      selectedEntry,
+      'recover',
+    );
+    if (generation === changeCount && scheduled) {
+      clearTimeout(scheduled);
+      scheduled = undefined;
+    }
     const current = state.current;
     if (!current) return { ok: false as const, status: 'waiting_entry', entries: state.entries };
     const end = Date.now() + 125_000;
+    const waited = current.status === 'queued' || current.status === 'building';
+    const buildSource = state.localRebuild
+      ? 'local_rebuild'
+      : waited
+        ? 'waited_for_build'
+        : current.status === 'ready'
+          ? 'cache_hit'
+          : 'existing_result';
     let row = current;
     while (row.status === 'queued' || row.status === 'building') {
       if (Date.now() >= end)
-        return { ok: false as const, status: 'building', previewId: row.previewId };
+        return {
+          ok: false as const,
+          status: 'building',
+          previewId: row.previewId,
+          entryPath: row.entryPath,
+          buildSource,
+        };
       input.signal.throwIfAborted();
       await input.assertLease();
       await delay(1000, undefined, { signal: input.signal });
       row = await input.service.get(input.userId, current.previewId);
     }
-    return row.status === 'ready'
-      ? { ok: true as const, preview: row }
-      : { ok: false as const, status: 'failed', diagnostic: row.error, previewId: row.previewId };
+    if (row.status === 'ready') {
+      if (failedInspectionEntry === row.entryPath) {
+        dirty = true;
+        wholePagePending = input.requireWholePage === true;
+        failedInspectionEntry = undefined;
+      }
+      return {
+        ok: true as const,
+        preview: row,
+        buildSource,
+      };
+    }
+    return {
+      ok: false as const,
+      status: row.status,
+      buildSource,
+      previewId: row.previewId,
+      entryPath: row.entryPath,
+      fileRevision: row.validatedFileRevision,
+      diagnostic: row.error,
+      ...('retryAt' in row ? { retryAt: row.retryAt } : {}),
+      ...('waitingForFile' in row ? { waitingForFile: row.waitingForFile } : {}),
+      message:
+        'retryAt' in row && !row.recoveryAvailable ? row.error?.message : failureMessage(row),
+    };
   }
 
   return {
     /** 文件提交后合并唤醒；客户端关闭也不影响当前 Run 的后台预览。 */
     changed() {
+      changeCount++;
       dirty = true;
       layoutProblems.clear();
       wholePagePending = input.requireWholePage === true;
@@ -156,8 +216,8 @@ export function createPreviewInspection(input: {
           entryPath: current.entryPath,
           fileRevision: current.validatedFileRevision,
           diagnostic: current.error,
-          message:
-            '现有自动预览尚未编译成功，请按真实诊断定点处理。源码检查通过不代表编译通过；环境故障如实说明，不为环境故障反复改源码。',
+          buildSource: 'existing_result',
+          message: failureMessage(current),
         });
       },
       /** 自动收尾仅检查本轮实际修改过的文件；普通聊天不重复截图。 */
@@ -193,14 +253,21 @@ export function createPreviewInspection(input: {
               }
             : {}),
         });
-        dirty = false;
-        if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
         if (!inspection.actions?.length) delete inspection.actions;
         if (!inspection.layoutChecks?.length) delete inspection.layoutChecks;
+        const generation = changeCount;
         const result = await ready(entryPath);
-        if (!result.ok) return JSON.stringify(result);
+        if (generation === changeCount) {
+          dirty = false;
+          if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
+        }
+        if (!result.ok) {
+          if ('entryPath' in result) failedInspectionEntry = result.entryPath;
+          return JSON.stringify(result);
+        }
         const preview = result.preview;
-        if (preview.fileRevision === null) throw new Error('会话预览缺少源码修订');
+        const fileRevision = preview.validatedFileRevision ?? preview.fileRevision;
+        if (fileRevision === null) throw new Error('会话预览缺少源码修订');
         const fontFaces = fontFacesSchema.parse(
           input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
         );
@@ -224,7 +291,10 @@ export function createPreviewInspection(input: {
           const cached = checked.get(captureKey);
           if (cached) {
             const value = JSON.parse(cached);
-            if (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef)) {
+            if (
+              (changeCount === 0 || value.fileRevision === fileRevision) &&
+              (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef))
+            ) {
               recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
               return cached;
             }
@@ -238,7 +308,11 @@ export function createPreviewInspection(input: {
           ? createHash('sha256')
               .update(JSON.stringify([inspectionKey, randomUUID()]))
               .digest('hex')
-          : inspectionKey;
+          : fileRevision === preview.fileRevision
+            ? inspectionKey
+            : createHash('sha256')
+                .update(JSON.stringify([inspectionKey, fileRevision]))
+                .digest('hex');
         try {
           const capture = await (input.capture ?? runPreviewCapture)({
             files: files.files,
@@ -255,7 +329,7 @@ export function createPreviewInspection(input: {
             .digest('hex');
           const saved = await input.saveCapture?.({
             previewId: preview.previewId,
-            fileRevision: preview.fileRevision,
+            fileRevision,
             entryPath: preview.entryPath,
             capture,
             inspectionKey: publicationKey,
@@ -268,7 +342,7 @@ export function createPreviewInspection(input: {
           const output = JSON.stringify({
             ok: true,
             previewId: preview.previewId,
-            fileRevision: preview.fileRevision,
+            fileRevision,
             entryPath: preview.entryPath,
             imageRef,
             width: capture.width,

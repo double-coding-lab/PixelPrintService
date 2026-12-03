@@ -7,6 +7,7 @@ const messages = {
   SYNTAX_ERROR: '源码存在语法或编译错误，请检查标记位置。',
   STYLE_UNDEFINED_VARIABLE: '样式引用了未定义变量，请检查标记位置的变量声明及作用域。',
   RESOURCE_LIMIT: '预览构建超出执行环境资源限制，请检查页面规模或构建内存。',
+  CACHE_WRITE_FAILED: '预览已编译，保存构建产物失败，请检查预览缓存。',
   BUILD_FAILED: '预览构建失败，请检查入口、依赖或当前编译环境。',
   BUILD_INTERRUPTED: '预览构建已中断，可能因服务重启或执行停止。点击刷新重新构建。',
   BUILD_TIMEOUT: '预览构建超时。可点击刷新重试，持续超时请检查构建耗时或运行环境。',
@@ -38,12 +39,15 @@ export function previewDiagnostic(value: unknown) {
 }
 
 /** 旧记录也按已保存的中断/超时原因投影，保留真实编译诊断。 */
-export function previewFailureDiagnostic(error: { reason?: unknown; diagnostic?: unknown } | null) {
+export function previewFailureDiagnostic(
+  error: { phase?: unknown; reason?: unknown; diagnostic?: unknown } | null,
+) {
   const reason = error?.reason;
   if (['BUILD_INTERRUPTED', 'PREVIEW_BUILD_CANCELLED'].includes(String(reason)))
     return previewDiagnostic({ code: 'BUILD_INTERRUPTED' })!;
   if (['BUILD_TIMEOUT', 'PREVIEW_BUILD_TIMEOUT'].includes(String(reason)))
     return previewDiagnostic({ code: 'BUILD_TIMEOUT' })!;
+  if (error?.phase === 'cache') return previewDiagnostic({ code: 'CACHE_WRITE_FAILED' })!;
   return previewDiagnostic(error?.diagnostic) ?? previewDiagnostic({ code: 'BUILD_FAILED' })!;
 }
 
