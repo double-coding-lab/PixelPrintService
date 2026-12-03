@@ -1,0 +1,21 @@
+src/functions/d2c/run/agent/reasoning.ts
+  s_e16f52fd1de115::t_3d1cdc42299e0e 7,360-368,370,374-384,426-429,431-442,448-452,474,493-501
+  s_e16f52fd1de115::t_ab606295cf7fc5 252-253,292-296,298-299,348,350,353-356,358-359,371-373,385,387,399-415,417-425,443-447,453,461-462,464,540-541,544
+  s_e16f52fd1de115::t_130b94b7cc5c8a 1,254-268,270-272,274-286,288-289,291,297,300-310,312-347,349,352,388-390,392-394,396,398,416,454-460
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "f651e0af20ae4b871f29ba14f44c1141befa0e66",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
