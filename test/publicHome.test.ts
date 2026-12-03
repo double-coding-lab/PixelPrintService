@@ -66,6 +66,7 @@ async function makeApp(t: TestContext, includeLanding = true) {
   if (includeLanding) writeFileSync(path.join(root, 'landing.html'), landing);
   const app = Fastify();
   t.after(async () => {
+    app.server.closeAllConnections();
     await app.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -305,9 +306,21 @@ test(
       assert.equal(await pluginGuide.getAttribute('target'), '_blank');
       assert.match(await cliGuide.getAttribute('href'), /docs\//);
       assert.match(await pluginGuide.getAttribute('href'), /docs\//);
+      const pluginImages = page.locator('.plugin-gallery img');
+      assert.equal(await pluginImages.count(), 2);
+      for (let index = 0; index < 2; index++) {
+        await pluginImages.nth(index).scrollIntoViewIfNeeded();
+        await page.waitForFunction((i: number) => {
+          const img = document.querySelectorAll<HTMLImageElement>('.plugin-gallery img')[i];
+          return img.complete && img.naturalWidth === 420;
+        }, index);
+      }
       mkdirSync('.runtime/homepage-client-entry', { recursive: true });
       await page.locator('#access').screenshot({
         path: `.runtime/homepage-client-entry/access-${width}.png`,
+      });
+      await page.locator('.plugin-showcase').screenshot({
+        path: `.runtime/homepage-client-entry/plugins-${width}.png`,
       });
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
