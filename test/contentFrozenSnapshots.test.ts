@@ -727,6 +727,7 @@ function detachedWorkEditor(f: ReturnType<typeof workFixture>) {
     async write(key, files) {
       outputs.set(key, files);
     },
+    readBundle: async () => assert.fail('edit preview does not request capture inputs'),
     readAll: async (key) => outputs.get(key) ?? [],
     async read(key, path) {
       const file = outputs.get(key)?.find((file) => file.path === path);

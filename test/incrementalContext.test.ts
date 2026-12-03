@@ -379,3 +379,28 @@ test('真实runAgent的首次大历史输入先归档再过guard预算，当前�
   assert.ok(results.every((m) => JSON.parse(m.text).type === 'historical_source_reference'));
   assert.ok(captured.some((m) => m.id === input.id));
 });
+
+test('旧固定Markdown按版本完整归档并保留章节入口，当前资料和失败不省略', async () => {
+  const { archive, view } = fixture();
+  const path = '/resources/templates/skills/pp-d2c/SKILL.md';
+  const body = '# 页面约束\n保留所有原图和间距。\n'.repeat(800);
+  const args = { path, resource: true };
+  const old = read('old-skill', body, args, { path });
+  const current = read('current-skill', body, args, { path });
+  const unknown = read('unknown-skill', body, args, { path, warnings: ['unresolved'] });
+  const messages = [...old, ...unknown, input, ...current];
+  const result = await view(messages, input.id);
+  const reference = JSON.parse(result[1].text);
+  assert.equal(reference.type, 'historical_resource_reference');
+  assert.equal(reference.resource, true);
+  assert.equal(reference.path, path);
+  assert.ok(reference.sections.includes('页面约束'));
+  assert.equal(reference.resourceSha256, createHash('sha256').update(body).digest('hex'));
+  const restored = await recover(archive, result[1].text);
+  assert.deepEqual(restored, { request: old[0].toDict(), result: old[1].toDict() });
+  assert.equal(result[3], unknown[1]);
+  assert.equal(result[4], input);
+  assert.equal(result[6], current[1]);
+  assert.ok(estimateTokens(result[1].text) < estimateTokens(old[1].text) / 10);
+  assert.equal(old[1].text.includes('historical_resource_reference'), false);
+});

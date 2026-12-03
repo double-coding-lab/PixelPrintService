@@ -24,6 +24,7 @@ function service(status = 'ready') {
     }),
     get: async () => row,
     captureInputs: async () => ({
+      records: [{ path: 'index.html', size: 4, sha256: 'test-page-hash', mimeType: 'text/html' }],
       files: [{ path: 'index.html', content: Buffer.from('page'), mimeType: 'text/html' }],
       target: 'h5',
       entryPath: row.entryPath,

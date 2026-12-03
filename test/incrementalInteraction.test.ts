@@ -55,6 +55,11 @@ async function scenario(
     | 'progress'
     | 'edit-baseline'
     | 'edit-conflict'
+    | 'simple-edit'
+    | 'repair-progress'
+    | 'alternating-reads'
+    | 'entry-read'
+    | 'assertion-progress'
     | 'deletions',
 ) {
   let calls = 0,
@@ -62,7 +67,11 @@ async function scenario(
     mutations = 0;
   let sourceText = 'ready';
   let editAttempts = 0;
-  const editScenario = kind === 'edit-baseline' || kind === 'edit-conflict';
+  const editScenario = ['edit-baseline', 'edit-conflict', 'simple-edit'].includes(kind);
+  const requestText =
+    kind === 'visual' || (editScenario && kind !== 'simple-edit')
+      ? '点击名字，保持原有样式不变'
+      : '点击名字';
   const sha = () => createHash('sha256').update(sourceText).digest('hex');
   const model = new FakeToolCallingModel();
   model.bindTools = () => model;
@@ -70,6 +79,20 @@ async function scenario(
     calls++;
     const tool = (name: string, args: Record<string, unknown>) =>
       new AIMessage({ content: '', tool_calls: [{ id: `tool-${calls}`, name, args }] });
+    if (kind === 'entry-read' && [3, 5, 7].includes(calls)) {
+      const message = tool('read_file', { path: 'page.tsx', offset: calls - 3, length: 1 });
+      return { generations: [{ text: '', message }] };
+    }
+    if (kind === 'alternating-reads') {
+      const alternate = actions.map((action) =>
+        action.type === 'click' ? { ...action, selector: '#other' } : action,
+      );
+      const message =
+        calls % 2 === 0
+          ? tool('read_file', { path: `notes-${calls}.md` })
+          : tool('inspect_preview', { actions: inspections % 2 ? alternate : actions });
+      return { generations: [{ text: '', message }] };
+    }
     const message =
       kind === 'reads' || (kind === 'reads-then-verify' && calls <= 9)
         ? tool('read_file', { path: 'page.tsx', length: 2000, offset: 0 })
@@ -89,56 +112,68 @@ async function scenario(
               })
             : tool('inspect_preview', { actions });
     const next =
-      editScenario && calls === 1
-        ? tool('read_file', { path: 'page.tsx' })
-        : editScenario && calls === 2
-          ? new AIMessage({
-              content: '',
-              tool_calls: [
-                {
-                  id: 'saved-edit-plan',
-                  name: 'edit_file',
-                  args: { path: 'page.tsx', oldText: 'ready', newText: 'changed' },
-                },
-                {
-                  id: 'saved-action-plan',
-                  name: 'inspect_preview',
-                  args: { entryPath: 'page.tsx', actions },
-                },
-              ],
-            })
-          : kind === 'edit-baseline'
-            ? new AIMessage('视觉一致：布局和间距保持一致。')
-            : kind === 'deletions' && calls <= 12
-              ? tool('delete_file', { path: `unused-${calls}.tsx` })
-              : kind === 'progress' && calls <= 12
-                ? tool('write_file', { path: 'page.tsx', content: `revision-${calls}` })
-                : kind === 'visual'
-                  ? [1, 2, 5].includes(calls)
-                    ? tool('write_file', { path: 'page.tsx', content: 'changed' })
-                    : [3, 6].includes(calls)
-                      ? tool('inspect_preview', { actions })
-                      : new AIMessage(
-                          calls === 4
-                            ? '发现视觉变化：标签间距变大。'
-                            : '视觉一致：标签恢复了原有间距。',
-                        )
-                  : message;
+      kind === 'repair-progress'
+        ? calls % 2
+          ? tool('write_file', { path: 'page.tsx', content: `repair-${calls}` })
+          : tool('inspect_preview', { actions })
+        : editScenario && calls === 1
+          ? tool('read_file', { path: 'page.tsx' })
+          : editScenario && calls === 2
+            ? new AIMessage({
+                content: '',
+                tool_calls: [
+                  {
+                    id: 'saved-edit-plan',
+                    name: 'edit_file',
+                    args: { path: 'page.tsx', oldText: 'ready', newText: 'changed' },
+                  },
+                  {
+                    id: 'saved-action-plan',
+                    name: 'inspect_preview',
+                    args: { entryPath: 'page.tsx', actions },
+                  },
+                ],
+              })
+            : kind === 'edit-baseline'
+              ? new AIMessage('视觉一致：布局和间距保持一致。')
+              : kind === 'deletions' && calls <= 12
+                ? tool('delete_file', { path: `unused-${calls}.tsx` })
+                : kind === 'progress' && calls <= 12
+                  ? tool('write_file', { path: 'page.tsx', content: `revision-${calls}` })
+                  : kind === 'visual'
+                    ? [1, 2, 5].includes(calls)
+                      ? tool('write_file', { path: 'page.tsx', content: 'changed' })
+                      : [3, 6].includes(calls)
+                        ? tool('inspect_preview', { actions })
+                        : new AIMessage(
+                            calls === 4
+                              ? '发现视觉变化：标签间距变大。'
+                              : '视觉一致：标签恢复了原有间距。',
+                          )
+                    : message;
     next.id = `model-reasoning-${calls}`;
     next.additional_kwargs.reasoning_content = `private thinking ${calls}`;
     return { generations: [{ text: next.text, message: next }] };
   };
   const tools: GenerationTools = {
     list: async () => ['page.tsx'],
-    read: async () =>
-      editScenario
+    read: async (_path, _resource, offset = 0) =>
+      kind === 'entry-read'
         ? JSON.stringify({
-            content: sourceText,
+            path: 'page.tsx',
+            content: sourceText.slice(offset, offset + 1),
             sha256: sha(),
             totalCharacters: sourceText.length,
-            offset: 0,
+            offset,
           })
-        : '{}',
+        : editScenario || kind === 'alternating-reads'
+          ? JSON.stringify({
+              content: sourceText,
+              sha256: sha(),
+              totalCharacters: sourceText.length,
+              offset: 0,
+            })
+          : '{}',
     edit: async (_path, _old, next, expected) => {
       editAttempts++;
       if (expected !== sha())
@@ -172,6 +207,9 @@ async function scenario(
         if (kind === 'mutated') assert.equal(mutations, 1, '检查必须在写入完成之后');
         inspections++;
         if (kind === 'edit-conflict' && inspections === 1) sourceText = 'concurrent-change';
+        const passed =
+          !['fail', 'edit-conflict', 'alternating-reads', 'entry-read'].includes(kind) &&
+          (!['repair-progress', 'assertion-progress'].includes(kind) || inspections >= 4);
         return JSON.stringify({
           ok: true,
           fileRevision: kind === 'visual' || editScenario ? mutations : inspections,
@@ -182,12 +220,12 @@ async function scenario(
           errors: kind === 'nested' ? [{ code: 'NESTED_SCROLL_CONTAINER_CLIPPED' }] : [],
           missingAssets: [],
           interaction: {
-            passed: kind !== 'fail' && kind !== 'edit-conflict',
-            steps: options?.actions?.map((action) => ({
+            passed,
+            steps: options?.actions?.map((action, index) => ({
               type: action.type,
               observed:
                 action.type === 'expect' && action.state === 'text' ? action.text : undefined,
-              passed: kind !== 'fail' && kind !== 'edit-conflict',
+              passed: passed || (kind === 'assertion-progress' && inspections === 3 && index === 0),
             })),
           },
         });
@@ -203,7 +241,7 @@ async function scenario(
   const finalIds: string[] = [];
   const input: Parameters<typeof runAgent>[0] = {
     model,
-    messages: [new HumanMessage({ id: 'request', content: '点击名字' })],
+    messages: [new HumanMessage({ id: 'request', content: requestText })],
     instructions: '仅修改已有页面的交互',
     onMessage: async (message) => {
       if (AIMessage.isInstance(message) && message.id?.startsWith('model-reasoning-'))
@@ -213,7 +251,7 @@ async function scenario(
         );
       if (message.id && message.text.startsWith('本次交互')) finalIds.push(message.id);
     },
-    reasoningUserText: '点击名字',
+    reasoningUserText: requestText,
     reasoningAdmissionId: 'request',
     reasoningContext: { hasSourceFiles: true, hasDesign: true },
     tools,
@@ -520,4 +558,99 @@ test('恢复时核对完整历史，已发出的编辑不会因继续消息遮�
       }
     }
   }
+});
+
+test('简单交互即使支持图片也不强制补改前截图或额外视觉模型轮次', async () => {
+  const f = await scenario('simple-edit');
+  assert.equal(f.calls, 2);
+  assert.equal(f.inspections, 1);
+  assert.equal(f.mutations, 1);
+  assert.equal(f.sourceText, 'changed');
+  assert.match(f.result.output, /通过当前源码修订/);
+});
+
+test('真实修复进展允许超过三次检查，重复相同失败仍有界结束', async () => {
+  const f = await scenario('repair-progress');
+  assert.equal(f.mutations, 4);
+  assert.equal(f.inspections, 4);
+  assert.equal(f.calls, 8);
+  assert.match(f.result.output, /通过当前源码修订/);
+});
+
+test('弹窗开关、表单值和选中状态用同一对象的真实变化验收', () => {
+  for (const [before, after, observations] of [
+    [{ state: 'hidden' }, { state: 'visible' }, [false, true]],
+    [{ state: 'visible' }, { state: 'hidden' }, [true, false]],
+    [{ state: 'value', value: 'a' }, { state: 'value', value: 'b' }, ['a', 'b']],
+    [{ state: 'checked', value: false }, { state: 'checked', value: true }, [false, true]],
+  ] as const) {
+    const plan = [
+      { type: 'expect', selector: '#target', ...before },
+      { type: 'click', selector: '#button' },
+      { type: 'expect', selector: '#target', ...after },
+    ];
+    const steps = [{ observed: observations[0] }, {}, { observed: observations[1] }];
+    assert.equal(satisfiesInteractionPlan('点击按钮', plan), true);
+    assert.equal(interactionStateEvidence('点击按钮', plan, steps), true);
+    assert.equal(interactionStateEvidence('点击按钮', plan, [steps[0], {}, steps[0]]), false);
+    assert.equal(
+      interactionStateEvidence(
+        '点击按钮',
+        [{ ...plan[0], selector: '#other' }, ...plan.slice(1)],
+        steps,
+      ),
+      false,
+    );
+  }
+});
+
+test('交替动作计划和读取不同的无关文件仍在三次失败后交回', async () => {
+  const f = await scenario('alternating-reads');
+  assert.equal(f.inspections, 3);
+  assert.equal(f.calls, 5);
+  assert.match(f.result.output, /尚未通过/);
+});
+
+test('失败后取得更多真实断言证据可以继续复验', async () => {
+  const f = await scenario('assertion-progress');
+  assert.equal(f.inspections, 4);
+  assert.equal(f.mutations, 0);
+  assert.match(f.result.output, /通过当前源码修订/);
+});
+
+test('旧检查点恢复后沿用已消耗的失败次数', async () => {
+  const middleware = createIncrementalVerificationMiddleware({
+    userText: '点击名字',
+    hasSourceFiles: true,
+    finish: async () => {},
+  });
+  const before = middleware.beforeModel;
+  assert.ok(before && typeof before === 'object' && 'hook' in before);
+  for (const budget of [
+    { inspections: 2 },
+    { inspections: 5, repeatedFailures: 2, failureKey: 'old' },
+  ]) {
+    const result = (await before.hook(
+      {
+        _pixelprintIncrementalVerification: { text: '点击名字', enabled: true, ...budget },
+        messages: [
+          new AIMessage({
+            content: '',
+            tool_calls: [{ id: 'next', name: 'inspect_preview', args: { actions } }],
+          }),
+          new ToolMessage({ tool_call_id: 'next', content: JSON.stringify({ ok: false }) }),
+        ],
+      } as never,
+      {} as never,
+    )) as any;
+    assert.equal(result.jumpTo, 'end');
+    assert.match(result.messages[0].text, /尚未通过/);
+  }
+});
+
+test('失败后读取实际入口的新版本允许复验，换页读取同一版本不再刷新', async () => {
+  const f = await scenario('entry-read');
+  assert.equal(f.inspections, 5);
+  assert.equal(f.calls, 8);
+  assert.match(f.result.output, /尚未通过/);
 });
