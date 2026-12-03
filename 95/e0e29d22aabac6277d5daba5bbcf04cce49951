@@ -1,0 +1,32 @@
+test/incrementalContext.test.ts
+  s_e16f52fd1de115::t_9885c43d0387a7 256
+  s_e16f52fd1de115::t_123fa0e845d3eb 217-218,229-230,242-244,248,254
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 219-228,231-241
+test/incrementalInteraction.test.ts
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 70-73,133-135
+  s_e16f52fd1de115::t_7883c6e288271b 64,184-187,483-491
+test/editArgumentFeedback.test.ts
+  s_e16f52fd1de115::t_9885c43d0387a7 10,55,101-106,168,180-183
+test/generationEditing.test.ts
+  s_e16f52fd1de115::t_9885c43d0387a7 21,60-66,71-77,82,87-95,108,110-114,193-194,226-229,236-239
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 78-81,83-86,96-107,173-176,195-197
+  s_e16f52fd1de115::t_123fa0e845d3eb 67-70,109
+test/firstEditSource.test.ts
+  s_e16f52fd1de115::t_c82669dd89ca2d 1-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "95e0e29d22aabac6277d5daba5bbcf04cce49951",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
