@@ -1,0 +1,26 @@
+web/src/workspace/TeamSettings.tsx
+  s_e16f52fd1de115::t_58b0fd7e642d44 383-414,578-628
+  s_e16f52fd1de115::t_cea62618a194d2 290-291,368-382
+src/functions/d2c/team.ts
+  s_e16f52fd1de115::t_58b0fd7e642d44 97-113
+  s_e16f52fd1de115::t_8a34d5e7046a77 94-96,114
+src/functions/d2c/team/service.ts
+  s_e16f52fd1de115::t_58b0fd7e642d44 155-159
+  s_e16f52fd1de115::t_9a02fabea3e4b8 1,40,44,137-154,160-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "0ea36873b8162cf8e0daee64d5277c73c371e2bd",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
