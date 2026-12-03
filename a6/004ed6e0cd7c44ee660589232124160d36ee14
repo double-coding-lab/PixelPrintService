@@ -1,0 +1,20 @@
+test/publicHome.test.ts
+  s_e16f52fd1de115::t_ac1c07737924de 14
+  s_e16f52fd1de115::t_6656eb0b1e06af 3-11,278-279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "a6004ed6e0cd7c44ee660589232124160d36ee14",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
