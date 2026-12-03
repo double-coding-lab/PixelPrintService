@@ -141,8 +141,11 @@ export function flatLiteralUpdate(
     )
       continue;
     try {
-      if (literal(old.initializer) !== literal(copy.initializer)) continue;
-      literal(replacement);
+      const original = literal(old.initializer),
+        desired = literal(replacement),
+        current = literal(copy.initializer);
+      if (current === desired) return page.text;
+      if (current !== original) continue;
     } catch {
       continue;
     }

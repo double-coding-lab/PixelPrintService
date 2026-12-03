@@ -42,7 +42,12 @@ function uniqueDeclaration(tree: Root, selector: string, prop: string) {
 
 /** Replay only value-token edits in unique top-level selectors. Verify the entire source delta
  * before returning a page so one unsafe declaration rejects the whole batch. */
-export function flatStyleValues(before: string, after: string, page: string) {
+export function flatStyleValues(
+  before: string,
+  after: string,
+  page: string,
+  purpose: 'sync' | 'hint' = 'sync',
+) {
   const oldTree = parse(before),
     nextTree = parse(after),
     pageTree = parse(page);
@@ -51,6 +56,7 @@ export function flatStyleValues(before: string, after: string, page: string) {
   if (oldDecls.length !== nextDecls.length) return;
   const blockEdits: Edit[] = [],
     pageEdits: Edit[] = [];
+  let pageState: 'old' | 'new' | undefined;
   for (const [i, old] of oldDecls.entries()) {
     const next = nextDecls[i];
     if (old.value === next.value) continue;
@@ -67,13 +73,29 @@ export function flatStyleValues(before: string, after: string, page: string) {
     const a = tokens(before, old),
       b = tokens(after, next),
       c = tokens(page, copy);
-    if (!a || !b || !c || a.length !== b.length || a.length !== c.length) return;
+    if (!a?.length || !b?.length || !c?.length) return;
+    const same = (list: Edit[]) =>
+      list.length === c.length && list.every((token, j) => token.text === c[j].text);
+    const state = same(a) ? 'old' : same(b) ? 'new' : undefined;
+    if (!state || (pageState && state !== pageState)) return;
+    pageState = state;
+    if (a.length !== b.length) {
+      // The entry already contains the entire new value. Prove the block delta without
+      // rebuilding the differently formatted value (or its comments) in the entry.
+      if (state !== 'new') return;
+      blockEdits.push({
+        start: a[0].start,
+        end: a[a.length - 1].end,
+        text: after.slice(b[0].start, b[b.length - 1].end),
+      });
+      continue;
+    }
     for (const [j, token] of a.entries()) {
-      if (c[j].text !== token.text) return;
       if (b[j].text === token.text) continue;
       blockEdits.push({ ...token, text: b[j].text });
-      pageEdits.push({ ...c[j], text: b[j].text });
+      if (state === 'old') pageEdits.push({ ...c[j], text: b[j].text });
     }
   }
-  if (blockEdits.length && apply(before, blockEdits) === after) return apply(page, pageEdits);
+  if (blockEdits.length && (purpose === 'hint' || apply(before, blockEdits) === after))
+    return apply(page, pageEdits);
 }

@@ -1,4 +1,4 @@
-import { planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
+import { flatEditTarget, planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
 import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
 import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
@@ -1029,21 +1029,39 @@ export async function createGenerationTools(input: {
           { path: relative },
         );
       const filename = await resolveWorkspacePath(restored.workspace, relative);
-      const pair =
-        input.target === 'h5' && (executionConfig.merge?.mode ?? 'flat') === 'flat'
-          ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
+      const flat = input.target === 'h5' && (executionConfig.merge?.mode ?? 'flat') === 'flat';
+      const pair = flat
+        ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
+        : undefined;
+      const pageChanged = pair && pair.page.previous !== pair.page.content;
+      // Optional hints must not veto a direct user edit, including partially assembled pages.
+      const target =
+        flat &&
+        !pair &&
+        !relative.split('/').includes('blocks') &&
+        /\.(?:[jt]sx|scss|css|less)$/.test(relative)
+          ? await flatEditTarget(
+              restored.workspace,
+              relative,
+              content,
+              new Set([...flatAssembly.initialPaths, ...synced.keys()]),
+            ).catch(() => undefined)
           : undefined;
       if (pair) {
-        pair.page.content = injectFontFaces(
-          pair.page.path,
-          pair.page.content,
-          input.fontFaces ?? defaultFontFaces,
-        );
+        if (pageChanged)
+          pair.page.content = injectFontFaces(
+            pair.page.path,
+            pair.page.content,
+            input.fontFaces ?? defaultFontFaces,
+          );
         if (!input.saveFlatPair) throw new Error('平铺同步缺少原子保存接口');
         await input.saveFlatPair(pair.block, pair.page);
         flatAssembly.syncedPaths.add(relative);
       } else await input.save(relative, content, internal);
-      for (const file of [{ path: relative, content }, ...(pair ? [pair.page] : [])]) {
+      for (const file of [
+        { path: relative, content },
+        ...(pair && pageChanged ? [pair.page] : []),
+      ]) {
         const destination =
           file.path === relative
             ? filename
@@ -1054,9 +1072,22 @@ export async function createGenerationTools(input: {
         if (/\.[cm]?[jt]sx?$/.test(file.path) && !internal) changedSources.add(file.path);
       }
       if (!document) mutation++;
-      return pair
-        ? `已保存：${relative}，已同步平铺入口：${pair.page.path}`
-        : `已保存：${relative}`;
+      if (pair || target) {
+        if (target) flatAssembly.syncedPaths.add(target);
+        const message = pair
+          ? pageChanged
+            ? `已同步平铺入口：${pair.page.path}`
+            : `平铺入口 ${pair.page.path} 已是目标值，仅更新区块。`
+          : `本次局部修改涉及平铺区块 ${target}，请读取该文件并定点对齐。`;
+        return JSON.stringify({
+          ok: true,
+          path: relative,
+          flatBlock: pair ? relative : target,
+          flatPage: pair ? pair.page.path : relative,
+          message,
+        });
+      }
+      return `已保存：${relative}`;
     },
     /** 精确替换与完整写入共用保存、修订及验收失效逻辑；整个过程由同一短队列保护。 */
     edit(relative, oldText, newText, expectedSha256) {
@@ -1111,7 +1142,7 @@ export async function createGenerationTools(input: {
         ok: true,
         path: relative,
         sha256: createHash('sha256').update(saved).digest('hex'),
-        message: message.includes('已同步平铺入口') ? message : '片段已替换并保存',
+        ...(message.startsWith('{') ? JSON.parse(message) : { message: '片段已替换并保存' }),
       });
     },
     /** 受保护图片先返回纠错；源码先提交删除再移除临时副本，存储异常仍终止。 */

@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { parse } from 'postcss-scss';
 import { resolveWorkspacePath } from '../utils/paths';
 import { injectFontFaces } from './fontFaces';
-import { toolIssue } from './toolFeedback';
+import { ToolIssue, toolIssue } from './toolFeedback';
 
 export type FlatSourceUpdate = { path: string; previous: string; content: string };
 
@@ -77,7 +77,6 @@ export async function planFlatUpdate(
   const trees = blockSources.map((text) => sourceTree(text, false));
   const roots = trees.flatMap(returnedJsx);
   const aliases = hierarchy.split('/').filter((_, i) => i % 2 === 1);
-  const marker = aliases.map((name) => 'sub-' + name).join(' > ');
   for (const entry of candidates) {
     const page = await read(entry);
     const tree = sourceTree(page, false);
@@ -98,42 +97,7 @@ export async function planFlatUpdate(
       (!isJsx && imported.includes(relative))
     )
       continue;
-    let mismatchedLabel = false;
-    const candidatesInPage: Element[] = [];
-    function visit(node: ts.Node) {
-      if (element(node)) {
-        const siblings: readonly ts.JsxChild[] =
-          node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
-            ? node.parent.children
-            : [];
-        const index = siblings.indexOf(node);
-        let i = index - 1;
-        while (i >= 0 && ts.isJsxText(siblings[i]) && !siblings[i].getText().trim()) i--;
-        const label =
-          i >= 0 && ts.isJsxExpression(siblings[i])
-            ? /^\{\/\*\s*---\s*block:\s*(.*?)\s*---\s*\*\/\}$/s
-                .exec(siblings[i].getText())?.[1]
-                ?.replace(/(?:\s+·\s+[^>]+|\s*[（(][^>()（）]*[）)])$/u, '')
-                .replace(/\s*>\s*/g, ' > ')
-            : undefined;
-        const alias = aliases[aliases.length - 1];
-        if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === '__SUBSLOT__') return;
-        const identified = roots.some((root) => {
-          const rootId = attribute(root, 'data-node-id');
-          const rootClass = attribute(root, 'className');
-          return rootId
-            ? attribute(node, 'data-node-id') === rootId
-            : rootClass
-                ?.split(/\s+/)
-                .some((name) => name === alias || name.startsWith(alias + '-')) &&
-                attribute(node, 'className') === rootClass;
-        });
-        if (identified && label && label !== marker) mismatchedLabel = true;
-        if (identified || label === marker) candidatesInPage.push(node);
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(tree);
+    const { mismatchedLabel, candidatesInPage } = blockNodes(tree, roots, aliases);
     // A path in the restored snapshot can still contain only a page shell. Require
     // an anchor for historical files and an actual copied subtree for new files.
     const previouslySynced = assembly?.syncedPaths.has(relative);
@@ -146,7 +110,13 @@ export async function planFlatUpdate(
     if (
       !candidatesInPage.length ||
       (!historical &&
-        !candidatesInPage.some((node) => roots.some((root) => equivalentJsx(node, root))))
+        !candidatesInPage.some((node) => roots.some((root) => equivalentJsx(node, root))) &&
+        !(
+          isJsx &&
+          candidatesInPage.some((node) =>
+            returnedJsx(sourceTree(content, false)).some((root) => equivalentJsx(node, root)),
+          )
+        ))
     )
       continue;
     if (candidates.length !== 1) return conflict('存在多个候选页面入口');
@@ -201,14 +171,17 @@ export async function planFlatUpdate(
       // Do not introduce block-local bindings or unresolved child slots into the page scope.
       if (!safeExpressions(original, replacement) || /<__SUBSLOT__\b/.test(after))
         return conflict('新 JSX 依赖区块上下文或未展开的子区块');
-      if (!equivalentJsx(destination, original) && !equivalentJsx(destination, replacement))
+      const alreadyApplied = equivalentJsx(destination, replacement);
+      if (!alreadyApplied && !equivalentJsx(destination, original))
         return conflict('页面中的区块已有独立修改');
       return {
         block: { path: relative, previous, content },
         page: {
           path: entry,
           previous: page,
-          content: page.slice(0, destination.getStart()) + after + page.slice(destination.end),
+          content: alreadyApplied
+            ? page
+            : page.slice(0, destination.getStart()) + after + page.slice(destination.end),
         },
       };
     }
@@ -230,11 +203,37 @@ export async function planFlatUpdate(
     const oldCss = injectFontFaces(relative, previous, []).trim();
     const newCss = injectFontFaces(relative, content, []).trim();
     const spans = styleSpans(stylesheet, oldCss);
-    if (spans && spans.length !== 1) {
+    if (spans && (spans.length !== 1 || stylesheet.includes(newCss))) {
       let updated: string | undefined;
       try {
-        updated = flatStyleValues(oldCss, newCss, stylesheet);
-      } catch {
+        // A new section may contain its entire old section (for example an appended rule).
+        // Check ownership before replaying the old span, which would duplicate the addition.
+        const complete = newCss && stylesheet.includes(newCss) && styleSpans(stylesheet, newCss);
+        if (complete && complete.length === 1) {
+          const selectors = (text: string) =>
+            parse(text)
+              .nodes.filter((n) => n.type !== 'comment')
+              .map((n) => (n.type === 'rule' ? n.selector : null));
+          const oldNames = selectors(oldCss),
+            newNames = selectors(newCss);
+          const [start, end] = complete[0];
+          const containsOld = spans.length === 1 && start <= spans[0][0] && end >= spans[0][1];
+          if (
+            oldNames.length &&
+            !oldNames.includes(null) &&
+            !newNames.includes(null) &&
+            new Set(oldNames).size === oldNames.length &&
+            new Set(newNames).size === newNames.length &&
+            (containsOld || JSON.stringify(oldNames) === JSON.stringify(newNames)) &&
+            !/@(?:import|use|forward)\b|url\s*\(/i.test(newCss)
+          )
+            updated = stylesheet;
+          else if (spans.length === 1) return conflict('无法证明新旧样式段归属一致');
+        }
+        if (updated === undefined && spans.length !== 1)
+          updated = flatStyleValues(oldCss, newCss, stylesheet);
+      } catch (error) {
+        if (error instanceof ToolIssue) throw error;
         return conflict('无法解析平铺样式声明');
       }
       if (updated !== undefined)
@@ -249,8 +248,20 @@ export async function planFlatUpdate(
     if (/@(?:import|use|forward)\b|url\(\s*(?!['"]?(?:https?:|data:|\/|#))[^\s]/i.test(newCss))
       return conflict('区块样式含相对依赖，需要核对页面中的解析位置');
     try {
-      parse(newCss);
-    } catch {
+      const newRules = parse(newCss).nodes.filter((node) => node.type === 'rule');
+      const oldSelectors = new Set(
+        parse(oldCss).nodes.flatMap((node) => (node.type === 'rule' ? [node.selector] : [])),
+      );
+      const added = new Set(
+        newRules.map((rule) => rule.selector).filter((name) => !oldSelectors.has(name)),
+      );
+      if (
+        added.size &&
+        parse(stylesheet).nodes.some((node) => node.type === 'rule' && added.has(node.selector))
+      )
+        return conflict('新增选择器在入口中已有独立样式');
+    } catch (error) {
+      if (error instanceof ToolIssue) throw error;
       return conflict('新样式无法解析');
     }
     const [start, end] = spans[0];
@@ -266,6 +277,46 @@ export async function planFlatUpdate(
 }
 
 type Element = ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment;
+function blockNodes(tree: ts.SourceFile, roots: Element[], aliases: string[]) {
+  const marker = aliases.map((name) => 'sub-' + name).join(' > ');
+  let mismatchedLabel = false;
+  const candidatesInPage: Element[] = [];
+  function visit(node: ts.Node) {
+    if (element(node)) {
+      const siblings: readonly ts.JsxChild[] =
+        node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+          ? node.parent.children
+          : [];
+      const index = siblings.indexOf(node);
+      let i = index - 1;
+      while (i >= 0 && ts.isJsxText(siblings[i]) && !siblings[i].getText().trim()) i--;
+      const label =
+        i >= 0 && ts.isJsxExpression(siblings[i])
+          ? /^\{\/\*\s*---\s*block:\s*(.*?)\s*---\s*\*\/\}$/s
+              .exec(siblings[i].getText())?.[1]
+              ?.replace(/(?:\s+·\s+[^>]+|\s*[（(][^>()（）]*[）)])$/u, '')
+              .replace(/\s*>\s*/g, ' > ')
+          : undefined;
+      const alias = aliases[aliases.length - 1];
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === '__SUBSLOT__') return;
+      const identified = roots.some((root) => {
+        const rootId = attribute(root, 'data-node-id');
+        const rootClass = attribute(root, 'className');
+        return rootId
+          ? attribute(node, 'data-node-id') === rootId
+          : rootClass
+              ?.split(/\s+/)
+              .some((name) => name === alias || name.startsWith(alias + '-')) &&
+              attribute(node, 'className') === rootClass;
+      });
+      if (identified && label && label !== marker) mismatchedLabel = true;
+      if (identified || label === marker) candidatesInPage.push(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return { mismatchedLabel, candidatesInPage };
+}
 function element(node: ts.Node): node is Element {
   return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
 }
@@ -411,4 +462,105 @@ function styleSpans(page: string, oldCss: string) {
   } catch {
     return [];
   }
+}
+
+/** Locate the owner for a direct page edit. This is advisory and never writes back into a block. */
+export async function flatEditTarget(
+  workspace: string,
+  edited: string,
+  content: string,
+  known: ReadonlySet<string>,
+) {
+  if (
+    edited.split('/').includes('blocks') ||
+    !/\.(?:[jt]sx|scss|css|less)$/.test(edited) ||
+    !known.has(edited)
+  )
+    return;
+  const dir = path.posix.dirname(edited);
+  const scripts = [...known].filter(
+    (name) => path.posix.dirname(name) === dir && /\.[jt]sx$/.test(name),
+  );
+  const conventional = scripts.filter((name) =>
+    /^(index|App|Page)\.[jt]sx$/i.test(path.posix.basename(name)),
+  );
+  const entries = conventional.length ? conventional : scripts;
+  if (entries.length !== 1) return;
+  const entry = entries[0],
+    jsx = /\.[jt]sx$/.test(edited);
+  if (jsx && entry !== edited) return;
+  const blocks = [...known].filter(
+    (name) =>
+      /(?:^|\/)blocks\/[^/]+\/index\.[jt]sx$/.test(name) &&
+      [dir, path.posix.dirname(dir)].includes(
+        name.split('/').slice(0, name.split('/').indexOf('blocks')).join('/') || '.',
+      ),
+  );
+  if (!blocks.length) return;
+  const read = async (name: string) =>
+    fs.readFile(await resolveWorkspacePath(workspace, name), 'utf8');
+  const previous = await read(edited);
+  if (previous === content) return;
+  const tree = sourceTree(jsx ? previous : await read(entry));
+  const next = jsx ? sourceTree(content) : undefined;
+  const imports = tree.statements.flatMap((node) =>
+    ts.isImportDeclaration(node) &&
+    ts.isStringLiteral(node.moduleSpecifier) &&
+    node.moduleSpecifier.text.startsWith('.')
+      ? [path.posix.join(dir, node.moduleSpecifier.text)]
+      : [],
+  );
+  if (!jsx && !imports.includes(edited)) return;
+  const hits = new Set<string>();
+  for (const file of blocks) {
+    const directory = path.posix.dirname(file);
+    if (
+      imports.some(
+        (name) =>
+          directory === name.replace(/\/index(?:\.[jt]sx?)?$/, '') ||
+          directory.startsWith(name + '/'),
+      )
+    )
+      continue;
+    const blockTree = sourceTree(await read(file), false);
+    const roots = returnedJsx(blockTree);
+    if (roots.length !== 1) continue;
+    const parts = file.split('/');
+    const aliases = parts.slice(parts.indexOf('blocks')).filter((_, i) => i % 2 === 1);
+    const { mismatchedLabel, candidatesInPage } = blockNodes(tree, roots, aliases);
+    if (mismatchedLabel || candidatesInPage.length !== 1) continue;
+    const target = candidatesInPage[0];
+    if (next) {
+      const changed = blockNodes(next, roots, aliases);
+      if (
+        !changed.mismatchedLabel &&
+        changed.candidatesInPage.length === 1 &&
+        !equivalentJsx(target, changed.candidatesInPage[0])
+      )
+        hits.add(file);
+      else if (
+        flatLiteralUpdate(
+          tree,
+          next,
+          blockTree,
+          target,
+          roots[0],
+          (a, b) => a.getText() !== b.getText(),
+        ) !== undefined
+      )
+        hits.add(file);
+    } else {
+      const suffix = edited.endsWith('.module' + path.posix.extname(edited))
+        ? '.module' + path.posix.extname(edited)
+        : path.posix.extname(edited);
+      const style = directory + '/index' + suffix;
+      if (
+        known.has(style) &&
+        !imports.includes(style) &&
+        flatStyleValues(previous, content, await read(style), 'hint') !== undefined
+      )
+        hits.add(style);
+    }
+  }
+  if (hits.size === 1) return [...hits][0];
 }

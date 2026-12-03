@@ -176,17 +176,75 @@ test('flat block writes and child edits commit the real page preview snapshot at
     ],
     hash(currentStyle),
   );
-  const expectedPage = pageText.replace('Old', 'New').replace(compactItems, reorderedItems);
-  const expectedStyle = pageCss
+  let expectedPage = pageText.replace('Old', 'New').replace(compactItems, reorderedItems);
+  let expectedStyle = pageCss
     .replace('120px', '180px')
     .replace('50%', '45%')
     .replace('30%', '35%')
     .replace('4px 0 8px 0', '5px 0 7px 0');
+  await t.test(
+    'direct entry receipts locate the block; proven new copies only advance the block revision',
+    async () => {
+      const currentBlock = component.replace('Old', 'New').replace(prettyItems, reorderedItems);
+      const nextItems = "[{ name: 'B' }, { name: 'C' }]";
+      const pageItems = '[/* keep annotation */{name:"B"},{name:"C"}]';
+      const pageEdit = JSON.parse(
+        await tools.edit!(page, reorderedItems, pageItems, hash(expectedPage)),
+      );
+      assert.equal(pageEdit.flatBlock, block);
+      expectedPage = expectedPage.replace(reorderedItems, pageItems);
+      const fileRevision = () => f.tables.D2cSession[0].fileRevision;
+      async function catchUp(source: string, entry: string, action: () => Promise<string>) {
+        const baseline = fileRevision();
+        const filename = path.join(workspace, entry);
+        await fs.utimes(filename, 1000, 1000);
+        const before = await fs.readFile(filename);
+        const result = JSON.parse(await action());
+        assert.equal(result.flatBlock, source);
+        assert.equal(result.flatPage, entry);
+        assert.match(result.message, /仅更新区块/);
+        assert.equal(fileRevision(), baseline + 1);
+        assert.deepEqual(await fs.readFile(filename), before);
+        assert.equal((await fs.stat(filename)).mtimeMs, 1000000);
+      }
+      const revision = fileRevision();
+      await assert.rejects(
+        child.write(block, currentBlock.replace(reorderedItems, "[{name:'third'}]")),
+        conflict,
+      );
+      assert.equal(fileRevision(), revision);
+      await catchUp(block, page, () =>
+        child.write(block, currentBlock.replace(reorderedItems, nextItems)),
+      );
+      const newPage = expectedPage.replace('New', 'Done');
+      assert.equal(JSON.parse(await tools.write(page, newPage)).flatBlock, block);
+      expectedPage = newPage;
+      await catchUp(block, page, () =>
+        child.edit!(block, 'New', 'Done', hash(currentBlock.replace(reorderedItems, nextItems))),
+      );
+      const newerStyle = expectedStyle.replace('45%', '43%').replace('5px 0 7px', '6px 0 7px');
+      assert.equal(JSON.parse(await tools.write(style(page), newerStyle)).flatBlock, style(block));
+      expectedStyle = newerStyle;
+      const currentBlockStyle = currentStyle
+        .replace(slice, newSlice)
+        .replace('4px 0 8px', '5px 0 7px');
+      await catchUp(style(block), style(page), () =>
+        child.editMany!(
+          style(block),
+          [
+            { oldText: '45%', newText: '43%' },
+            { oldText: '5px 0 7px', newText: '6px 0 7px' },
+          ],
+          hash(currentBlockStyle),
+        ),
+      );
+    },
+  );
   const snapshot = await f.mysql.transaction((tx) =>
     sessionPreviewInput(f.mysql, 'employee-a', f.id, undefined, tx, limits, true),
   );
   assert.equal(snapshot.entryPath, page);
-  assert.equal(snapshot.session.fileRevision, baseline + 8);
+  assert.equal(snapshot.session.fileRevision, baseline + 14);
   const saved = new Map(snapshot.snapshot.map((file) => [file.path, file.content]));
   assert.equal(saved.get(page), expectedPage);
   assert.equal(saved.get(style(page)), expectedStyle);
@@ -233,7 +291,7 @@ test('flat block writes and child edits commit the real page preview snapshot at
         files,
         signal: new AbortController().signal,
         inspection: {
-          actions: [{ type: 'expect', selector: '.prize', state: 'text', text: 'NewCA' }],
+          actions: [{ type: 'expect', selector: '.prize', state: 'text', text: 'DoneBC' }],
           layoutChecks: [{ selector: '.prize', width: 180 }],
         },
       });
@@ -394,4 +452,64 @@ test('SCSS value edits preserve page comments and reject a divergent or ambiguou
     await assert.rejects(planFlatUpdate(root, style(block), both), conflict);
     assert.equal(await fs.readFile(path.join(root, style(page)), 'utf8'), text);
   }
+});
+
+test('entry-first style edits reject mixed declarations and partially applied token lists', async (t) => {
+  const { root, write } = await disk(t);
+  await write(block, listSource);
+  await write(page, listPage);
+  await write(style(block), blockSheet);
+  const both = blockSheet.replace(slice, newSlice).replace('4px 0 8px', '5px 0 7px');
+  for (const sheet of [
+    decoratedSheet.replace('50%', '45%'),
+    decoratedSheet.replace('50%', '45%').replace('30%', '35%'),
+    decoratedSheet.replace('30%', '37%'),
+    decoratedSheet + '\n.prize{color:red}',
+  ]) {
+    await write(style(page), sheet);
+    await assert.rejects(planFlatUpdate(root, style(block), both), conflict);
+  }
+});
+test('a proven new CSS section or longer value is never inserted a second time', async (t) => {
+  const { root, write } = await disk(t);
+  await write(block, component);
+  await write(page, pageText);
+  await write(style(block), css);
+  for (const [desired, applied] of [
+    [css + '\n.detail { color: red; }', css + '\n.detail { color: red; }'],
+    [css.replace('120px', 'max-content'), '.prize { width: /* local */ max-content; }'],
+    [css.replace('width: 120px', 'width: 24px'), '.prize { width:24px; }'],
+  ]) {
+    await write(style(page), applied);
+    assert.equal((await planFlatUpdate(root, style(block), desired))?.page.content, applied);
+  }
+  await write(style(page), '.detail { color: blue; }\n' + css);
+  await assert.rejects(
+    planFlatUpdate(root, style(block), css + '\n.detail { color: red; }'),
+    conflict,
+  );
+  const old = '.prize { padding: 2px; }';
+  await write(style(block), old);
+  const applied = '.prize { padding:3px /* keep */ 4px; }';
+  await write(style(page), applied);
+  assert.equal(
+    (await planFlatUpdate(root, style(block), old.replace('2px', '3px 4px')))?.page.content,
+    applied,
+  );
+});
+
+test('entry-first JSX preserves independent indentation in a proven new subtree', async (t) => {
+  const { root, write } = await disk(t);
+  const fragment = '<section data-node-id="1">\n  <b>Old</b>\n</section>';
+  const source = 'export default () => ' + fragment;
+  await write(block, source);
+  const checked = pageText.replace(
+    jsx,
+    fragment.replace('Old', 'New').replace('  <b>', '      <b>'),
+  );
+  await write(page, checked);
+  const result = await planFlatUpdate(root, block, source.replace('Old', 'New'));
+  assert.equal(result?.page.content, checked);
+  await write(page, checked.replace('New', 'Third'));
+  await assert.rejects(planFlatUpdate(root, block, source.replace('Old', 'New')), conflict);
 });
