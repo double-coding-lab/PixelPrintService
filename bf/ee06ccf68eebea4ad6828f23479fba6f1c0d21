@@ -1,0 +1,23 @@
+src/functions/d2c/run/agent/summary.ts
+  s_e16f52fd1de115::t_60a5ddddff8b62 320-334,336-338,367
+  s_e16f52fd1de115::t_5af1effdc19092 4-11,25-81,345-349,369-370,378-382,385-398,400-402
+test/summaryReuse.test.ts
+  s_e16f52fd1de115::t_a8b595c4373b5d 440-558,623-624
+  s_e16f52fd1de115::t_60a5ddddff8b62 590-608
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "bfee06ccf68eebea4ad6828f23479fba6f1c0d21",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
