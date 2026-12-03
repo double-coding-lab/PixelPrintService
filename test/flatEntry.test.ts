@@ -59,8 +59,8 @@ async function disk(t: test.TestContext) {
 }
 
 test('flat block writes and child edits commit the real page preview snapshot atomically', async (t) => {
-  const component = listSource,
-    pageText = listPage,
+  const component = '// Three entries\n' + listSource,
+    pageText = '// Page inventory\n' + listPage,
     css = blockSheet,
     pageCss = decoratedSheet;
   const { root } = await disk(t);
@@ -166,7 +166,14 @@ test('flat block writes and child edits commit the real page preview snapshot at
     [1, 2].map(() => child.edit!(style(block), '120px', '180px', hash(css))),
   );
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
-  await child.edit!(block, prettyItems, reorderedItems, hash(component.replace('Old', 'New')));
+  await child.editMany!(
+    block,
+    [
+      { oldText: '// Three entries', newText: '// Two entries\n// In display order' },
+      { oldText: prettyItems, newText: reorderedItems },
+    ],
+    hash(component.replace('Old', 'New')),
+  );
   const currentStyle = css.replace('120px', '180px');
   await child.editMany!(
     style(block),
@@ -185,7 +192,10 @@ test('flat block writes and child edits commit the real page preview snapshot at
   await t.test(
     'direct entry receipts locate the block; proven new copies only advance the block revision',
     async () => {
-      const currentBlock = component.replace('Old', 'New').replace(prettyItems, reorderedItems);
+      const currentBlock = component
+        .replace('Old', 'New')
+        .replace('// Three entries', '// Two entries\n// In display order')
+        .replace(prettyItems, reorderedItems);
       const nextItems = "[{ name: 'B' }, { name: 'C' }]";
       const pageItems = '[/* keep annotation */{name:"B"},{name:"C"}]';
       const pageEdit = JSON.parse(
@@ -432,6 +442,104 @@ test('module literal edits require unique private bindings and equal original va
   }
 });
 
+test('array edits admit only plain notes in the same JSX child slots and keep page notes', async (t) => {
+  const { root, write } = await disk(t);
+  const source = '/* Three entries */\n' + listSource.replace('Old{', 'Old{/* three entries */}{');
+  const next = source
+    .replace('Three entries', 'Two entries')
+    .replace('three entries', 'two entries')
+    .replace(prettyItems, reorderedItems);
+  const entry = '// Page notes\n' + listPage.replace('Old{', 'Old{/* page list note */}{');
+  await write(block, source);
+  await write(page, entry);
+  assert.equal(
+    (await planFlatUpdate(root, block, next))?.page.content,
+    entry.replace(compactItems, reorderedItems),
+  );
+  for (const changed of [
+    next.replace('{/* two entries */}', ''),
+    next.replace('Old{/* two entries */}', '{/* two entries */}Old'),
+    next.replace('/* two entries */', '/* two */ /* entries */'),
+    next.replace('/* two entries */', '/* note */ notify()'),
+    next.replace('{/* two entries */}', '<span/>'),
+    next.replace('Old{', 'New{'),
+    next.replace('item.name', 'item.title'),
+    next.replace('className="prize"', 'className="other"'),
+    next + '\nnotify();',
+    next.replace('const ITEMS', 'export const ITEMS'),
+    next.replace(reorderedItems, '[load()]'),
+    next.replace(reorderedItems, '[/*#__PURE__*/ 1]'),
+  ])
+    await assert.rejects(planFlatUpdate(root, block, changed), conflict);
+  const outside = '\nconst other = <b>{/* external note */}</b>;';
+  await write(block, source + outside);
+  await assert.rejects(
+    planFlatUpdate(root, block, next + outside.replace('external', 'modified')),
+    conflict,
+  );
+  await write(block, source);
+  await assert.rejects(
+    planFlatUpdate(root, block, next.replace('two entries', '--- block: other ---')),
+    conflict,
+  );
+  for (const note of [
+    '@ts-ignore',
+    'sourceMappingURL=map',
+    'eslint-disable',
+    'pragma once',
+    '@__PURE__',
+  ]) {
+    await assert.rejects(planFlatUpdate(root, block, next.replace('two entries', note)), conflict);
+    await write(block, source.replace('three entries', note));
+    await assert.rejects(planFlatUpdate(root, block, next), conflict);
+    await write(block, source);
+    const directive = source.replace('Three entries', note);
+    await assert.rejects(planFlatUpdate(root, block, next.replace('Two entries', note)), conflict);
+    await write(block, directive);
+    await assert.rejects(planFlatUpdate(root, block, next), conflict);
+    await write(block, source);
+  }
+});
+
+test('rule and declaration notes accompany unique value edits; page annotations and independent values survive', async (t) => {
+  const { root, write } = await disk(t);
+  await write(block, listSource);
+  await write(page, listPage);
+  const original =
+    '// Upper edge\n// Lower edge\n.prize {\n  width: 20px; // width note\n  height: 30px; // height note\n}\n.aside { color: red; }';
+  const next = original
+    .replaceAll('edge', 'cap')
+    .replaceAll('note', 'updated')
+    .replace('20px', '24px')
+    .replace('30px', '32px');
+  const entry =
+    '/* page heading */\n.prize {height:30px; /* page height */ width:20px;}\n.aside{color:blue;}';
+  await write(style(block), original);
+  for (const sheet of [entry, original]) {
+    await write(style(page), sheet);
+    assert.equal(
+      (await planFlatUpdate(root, style(block), next))?.page.content,
+      sheet.replace('20px', '24px').replace('30px', '32px'),
+    );
+  }
+  await write(style(page), entry);
+  for (const changed of [
+    next.replace('width updated', 'stylelint-disable'),
+    next.replace('Upper cap', '@pragma'),
+    next.replace('color: red', 'color: var(--other)'),
+    next.replace('Lower cap', '#{evaluate()}'),
+  ])
+    await assert.rejects(planFlatUpdate(root, style(block), changed), conflict);
+  for (const sheet of [
+    entry.replace('20px', '25px'),
+    entry.replace('30px', '32px'),
+    entry + '\n.prize{width:20px}',
+    entry.replace('width:20px', 'width:3px;width:20px'),
+  ]) {
+    await write(style(page), sheet);
+    await assert.rejects(planFlatUpdate(root, style(block), next), conflict);
+  }
+});
 test('SCSS value edits preserve page comments and reject a divergent or ambiguous declaration as a batch', async (t) => {
   const { root, write } = await disk(t);
   await write(block, listSource);

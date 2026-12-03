@@ -114,6 +114,87 @@ function privateToRoot(
   return safe && reads > 0;
 }
 
+/** Only explanatory comments can be left behind when replaying a value change. */
+export function plainFlatComment(raw: string) {
+  return !/^(?:\/\/\/|\/\*[*!]|\/\/!)|[@#]|\b(?:source(?:Mapping)?URL|eslint|tslint|stylelint|csslint|autoprefixer|purgecss|rtlcss|postcss|sass-lint|scss-lint|prettier|pragma|istanbul|c8|v8|webpack\w*|rollup\w*|vite\w*|ts-ignore|biome|deno-lint|oxlint|jshint|jslint|globals?|exported|falls?\s*through|__PURE__|__NO_SIDE_EFFECTS__)\b/iu.test(
+    raw,
+  );
+}
+
+/** Compare every span between the array, its leading prose and ordinary comment-only JSX
+ * children of the selected return. Keeping the spans separate preserves each comment slot. */
+function arrayContext(decl: ts.VariableDeclaration, root?: ts.Node) {
+  const init = decl.initializer!,
+    list = decl.parent;
+  if (
+    !ts.isArrayLiteralExpression(init) ||
+    !ts.isVariableDeclarationList(list) ||
+    list.declarations.length !== 1 ||
+    !ts.isVariableStatement(list.parent)
+  )
+    return;
+  const statement = list.parent,
+    source = statement.getSourceFile().text;
+  let start = statement.getStart();
+  for (const range of (ts.getLeadingCommentRanges(source, statement.pos) ?? []).reverse()) {
+    if (!/^[ \t]*\r?\n[ \t]*$/.test(source.slice(range.end, start))) break;
+    if (!plainFlatComment(source.slice(range.pos, range.end))) return;
+    start = range.pos;
+  }
+  const gaps = [
+    { start, end: statement.getStart() },
+    { start: init.getStart(), end: init.end },
+  ];
+  function visit(node: ts.Node) {
+    if (
+      ts.isJsxExpression(node) &&
+      !node.expression &&
+      !node.dotDotDotToken &&
+      (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+    ) {
+      const inner = node.getText().slice(1, -1);
+      const note = inner.trim();
+      if (
+        note.startsWith('/*') &&
+        note.indexOf('*/', 2) === note.length - 2 &&
+        note.slice(2, -2).trim() &&
+        plainFlatComment(note) &&
+        !/^\/\*\s*---\s*block:/iu.test(note)
+      ) {
+        const start = node.getStart() + 1 + inner.indexOf(note);
+        gaps.push({ start, end: start + note.length });
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  if (root) visit(root);
+  const kept: string[] = [];
+  let offset = 0;
+  for (const gap of gaps.sort((a, b) => a.start - b.start)) {
+    kept.push(source.slice(offset, gap.start));
+    offset = gap.end;
+  }
+  kept.push(source.slice(offset));
+  return kept;
+}
+/** Strings in static data may contain directive-like text; examine only scanner comment tokens. */
+function hasComment(initializer: ts.Expression, directiveOnly = false) {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    initializer.getText(),
+  );
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan())
+    if (
+      (token === ts.SyntaxKind.SingleLineCommentTrivia ||
+        token === ts.SyntaxKind.MultiLineCommentTrivia) &&
+      (!directiveOnly || !plainFlatComment(scanner.getTokenText()))
+    )
+      return true;
+  return false;
+}
+
 /** Copy one initializer, after proving identical bindings, old values, and a confined edit. */
 export function flatLiteralUpdate(
   before: ts.SourceFile,
@@ -122,6 +203,7 @@ export function flatLiteralUpdate(
   blockRoot: ts.Node,
   pageRoot: ts.Node,
   wrapsChange: (a: ts.Node, b: ts.Node) => boolean,
+  nextBlockRoot?: ts.Node,
 ) {
   const oldConstants = moduleConstants(before);
   const nextConstants = moduleConstants(after);
@@ -134,8 +216,15 @@ export function flatLiteralUpdate(
       continue;
     const replacement = next[0].initializer,
       copy = copies[0];
+    const confined = wrapsChange(old.initializer, replacement);
+    if (!confined) {
+      const a = arrayContext(old, nextBlockRoot ? blockRoot : undefined),
+        b = arrayContext(next[0], nextBlockRoot);
+      if (!a || !b || a.length !== b.length || a.some((text, i) => text !== b[i])) continue;
+    }
     if (
-      !wrapsChange(old.initializer, replacement) ||
+      (old.initializer.getText() !== replacement.getText() &&
+        (hasComment(old.initializer, true) || hasComment(replacement, true))) ||
       !privateToRoot(before, old, blockRoot) ||
       !privateToRoot(page, copy, pageRoot)
     )
@@ -144,27 +233,15 @@ export function flatLiteralUpdate(
       const original = literal(old.initializer),
         desired = literal(replacement),
         current = literal(copy.initializer);
+      if (!confined && original === desired) continue;
       if (current === desired) return page.text;
       if (current !== original) continue;
     } catch {
       continue;
     }
     // Replacing an independently annotated initializer would discard its comments.
-    if (copy.initializer.getText() !== old.initializer.getText()) {
-      const scanner = ts.createScanner(
-        ts.ScriptTarget.Latest,
-        false,
-        ts.LanguageVariant.Standard,
-        copy.initializer.getText(),
-      );
-      let token;
-      while ((token = scanner.scan()) !== ts.SyntaxKind.EndOfFileToken)
-        if (
-          token === ts.SyntaxKind.SingleLineCommentTrivia ||
-          token === ts.SyntaxKind.MultiLineCommentTrivia
-        )
-          return;
-    }
+    if (copy.initializer.getText() !== old.initializer.getText() && hasComment(copy.initializer))
+      return;
     return (
       page.text.slice(0, copy.initializer.getStart()) +
       replacement.getText() +

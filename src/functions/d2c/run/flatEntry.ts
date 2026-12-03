@@ -1,4 +1,5 @@
-import { flatLiteralUpdate } from './flatLiteral';
+import type { Comment, Declaration, Rule } from 'postcss';
+import { flatLiteralUpdate, plainFlatComment } from './flatLiteral';
 import { flatStyleValues } from './flatStyleValues';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -142,6 +143,7 @@ export async function planFlatUpdate(
           root,
           target,
           wrapsChange,
+          next[0],
         );
         if (updatedPage === undefined)
           return conflict('改动超出 JSX，无法证明静态常量唯一、值一致且仅由目标子树引用');
@@ -203,6 +205,24 @@ export async function planFlatUpdate(
     const oldCss = injectFontFaces(relative, previous, []).trim();
     const newCss = injectFontFaces(relative, content, []).trim();
     const spans = styleSpans(stylesheet, oldCss);
+    if (spans && /\/\/|\/\*/.test(oldCss) && /\/\/|\/\*/.test(newCss)) {
+      let documented: string | undefined;
+      try {
+        const restored = styleWithOriginalNotes(oldCss, newCss);
+        if (restored !== undefined) {
+          documented = flatStyleValues(oldCss, restored, stylesheet);
+          if (documented === undefined) return conflict('附带说明的样式值无法唯一同步');
+        }
+      } catch (error) {
+        if (error instanceof ToolIssue) throw error;
+        return conflict('样式说明包含工具指令或无法解析');
+      }
+      if (documented !== undefined)
+        return {
+          block: { path: relative, previous, content },
+          page: { path: stylePath, previous: stylesheet, content: documented },
+        };
+    }
     if (spans && (spans.length !== 1 || stylesheet.includes(newCss))) {
       let updated: string | undefined;
       try {
@@ -435,6 +455,72 @@ function safeExpressions(oldRoot: Element, nextRoot: Element) {
   const existing = dependencies(oldRoot);
   return [...dependencies(nextRoot)].every((value) => existing.has(value));
 }
+/** A rule's immediately preceding comment lines and a declaration's same-line trailing
+ * comment have an unambiguous owner. Ignore changes to their prose only for changed values. */
+function styleNotes(rule: Rule, decl: Declaration) {
+  const notes: Comment[] = [];
+  let node = rule.prev();
+  let line = rule.source!.start!.line;
+  while (
+    node?.type === 'comment' &&
+    node.source!.end!.line + 1 === line &&
+    node.prev()?.source?.end?.line !== node.source!.start!.line
+  ) {
+    notes.unshift(node);
+    line = node.source!.start!.line;
+    node = node.prev();
+  }
+  const trailing = decl.next();
+  if (trailing?.type === 'comment' && trailing.source!.start!.line === decl.source!.end!.line)
+    notes.push(trailing);
+  return notes;
+}
+
+/** Restore paired source notes before the existing whole-delta and unique-page-value proof.
+ * Only the block keeps the new comments; page offsets always come from its own declarations. */
+function styleWithOriginalNotes(before: string, after: string) {
+  const oldTree = parse(before),
+    nextTree = parse(after);
+  const notes = new Map<Comment, string>();
+  // Looking up by position is only a pairing hint. flatStyleValues still has to
+  // prove selector/property uniqueness and reproduce the complete normalized delta.
+  for (const [r, oldRule] of oldTree.nodes.entries()) {
+    const rule = nextTree.nodes[r];
+    if (oldRule.type !== 'rule' || rule?.type !== 'rule' || oldRule.selector !== rule.selector)
+      continue;
+    for (const [d, old] of oldRule.nodes.entries()) {
+      const next = rule.nodes[d];
+      if (
+        old.type !== 'decl' ||
+        next?.type !== 'decl' ||
+        old.prop !== next.prop ||
+        old.value === next.value
+      )
+        continue;
+      const original = styleNotes(oldRule, old),
+        desired = styleNotes(rule, next);
+      if (original.length !== desired.length) continue;
+      for (const [i, note] of desired.entries()) {
+        const prior = original[i];
+        if (prior.parent?.type !== note.parent?.type) continue;
+        const a = before.slice(prior.source!.start!.offset, prior.source!.end!.offset);
+        const b = after.slice(note.source!.start!.offset, note.source!.end!.offset);
+        if (a === b) continue;
+        if (a.slice(0, 2) !== b.slice(0, 2) || !plainFlatComment(a) || !plainFlatComment(b))
+          throw new Error('style comment directive');
+        notes.set(note, a);
+      }
+    }
+  }
+  if (!notes.size) return;
+  for (const [note, original] of [...notes].sort(
+    ([a], [b]) => b.source!.start!.offset - a.source!.start!.offset,
+  ))
+    after =
+      after.slice(0, note.source!.start!.offset) + original + after.slice(note.source!.end!.offset);
+  return after;
+}
+
 /** Match whole top-level rules, never a substring inside a comment, selector or nested rule. */
 function styleSpans(page: string, oldCss: string) {
   if (!oldCss) return [];
