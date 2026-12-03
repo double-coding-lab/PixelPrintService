@@ -17,6 +17,7 @@ const paging = z.object({
   pageSize: z.coerce.number().int().min(1).max(50).default(12),
 });
 const timelineQuery = z.object({
+  view: z.enum(['full', 'summary']).default('full'),
   afterSeq: cursor.default(0),
   beforeSeq: cursor.optional(),
   limit: z.coerce.number().int().min(1).max(500).default(500),
@@ -125,11 +126,24 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
   });
   app.get('/plaza/sessions/:id/timeline', async (request) => {
     const { id } = parameters.omit({ editId: true }).parse(request.params);
-    const { afterSeq, beforeSeq, limit } = timelineQuery.parse(request.query);
+    const { afterSeq, beforeSeq, limit, view } = timelineQuery.parse(request.query);
+    const identity = (await request.getUser()).userId;
+    const service = await services.sharing();
+    const timeline =
+      view === 'summary'
+        ? await service.timeline(identity, id, afterSeq, limit, beforeSeq, undefined, view)
+        : await service.timeline(identity, id, afterSeq, limit, beforeSeq);
+    return responseData.success({ data: timeline });
+  });
+  /** 广场思考详情沿用发布授权，不能读取工具参数或私有 SDK。 */
+  app.get('/plaza/sessions/:id/timeline/:seq/detail', async (request) => {
+    const { id, seq } = z
+      .object({ id: identifier, seq: cursor.refine((value) => value > 0) })
+      .parse(request.params);
     return responseData.success({
       data: await (
         await services.sharing()
-      ).timeline((await request.getUser()).userId, id, afterSeq, limit, beforeSeq),
+      ).timelineDetail((await request.getUser()).userId, id, seq),
     });
   });
   app.get('/plaza/sessions/:id/subagents/:agentId/events', async (request) => {

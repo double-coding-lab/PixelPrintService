@@ -589,24 +589,31 @@ export default async function sessionRoutes(
    */
   app.get('/sessions/:id/timeline', async (request) => {
     const { id } = params.parse(request.params);
-    const { afterSeq, beforeSeq, limit } = z
+    const { afterSeq, beforeSeq, limit, view } = z
       .object({
         afterSeq: cursor.optional(),
         beforeSeq: cursor.optional(),
+        view: z.enum(['full', 'summary']).default('full'),
         limit: z.coerce.number().int().min(1).max(500).default(100),
       })
       .refine((value) => value.afterSeq === undefined || value.beforeSeq === undefined, {
         message: '不能同时指定向前和向后游标',
       })
       .parse(request.query);
+    const identity = (await request.getUser()).userId;
+    const page =
+      view === 'summary'
+        ? await service.timeline(identity, id, afterSeq ?? 0, limit, beforeSeq, undefined, view)
+        : await service.timeline(identity, id, afterSeq ?? 0, limit, beforeSeq);
+    return responseData.success({ data: page });
+  });
+  /** 主思考详情只读入口，拒绝其他事件及非法序号。 */
+  app.get('/sessions/:id/timeline/:seq/detail', async (request) => {
+    const { id, seq } = params
+      .extend({ seq: cursor.refine((value) => value > 0) })
+      .parse(request.params);
     return responseData.success({
-      data: await service.timeline(
-        (await request.getUser()).userId,
-        id,
-        afterSeq ?? 0,
-        limit,
-        beforeSeq,
-      ),
+      data: await service.timelineDetail((await request.getUser()).userId, id, seq),
     });
   });
   /** 只读子会话分页；每次先验证会话归属，过滤当前 Agent，不返回 SDK 私有历史。 */
@@ -636,7 +643,9 @@ export default async function sessionRoutes(
    */
   app.get('/sessions/:id/events', async (request, reply) => {
     const { id } = params.parse(request.params);
-    const query = z.object({ afterSeq: cursor.optional() }).parse(request.query);
+    const query = z
+      .object({ afterSeq: cursor.optional(), view: z.enum(['full', 'summary']).default('full') })
+      .parse(request.query);
     const afterSeq =
       request.headers['last-event-id'] === undefined
         ? (query.afterSeq ?? 0)
@@ -646,12 +655,27 @@ export default async function sessionRoutes(
     const wakeup = createTimelineWakeup(notifications, id, controller.signal);
     subscriptions.add(controller);
     try {
-      const first = await service.timeline(userId, id, afterSeq, 100);
+      const reader =
+        query.view === 'summary'
+          ? {
+              timeline: (identity: string, sessionId: string, after: number, limit: number) =>
+                service.timeline(
+                  identity,
+                  sessionId,
+                  after,
+                  limit,
+                  undefined,
+                  undefined,
+                  query.view,
+                ),
+            }
+          : service;
+      const first = await reader.timeline(userId, id, afterSeq, 100);
       if (controller.signal.aborted)
         return reply.code(503).send(responseData.error({ message: '服务正在关闭' }));
       await followTimeline(
         reply,
-        service,
+        reader,
         userId,
         id,
         first,

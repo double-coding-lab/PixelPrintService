@@ -1,6 +1,20 @@
 import type { FastifyReply } from 'fastify';
-import type { SessionService } from './service';
 import type { TimelineWakeup } from './notifications';
+
+/** SSE 读取器绑定原会话权限、请求视图及真实数据库游标。 */
+export type TimelineStreamPage = {
+  entries: Array<{ seq: number; kind: string | null }>;
+  nextSeq: number;
+  hasMore: boolean;
+};
+type TimelineReader = {
+  timeline(
+    identity: string,
+    id: string,
+    afterSeq: number,
+    limit: number,
+  ): Promise<TimelineStreamPage>;
+};
 
 export type TimelineTiming = { fallbackMs: number; heartbeatMs: number; lifetimeMs: number };
 
@@ -34,10 +48,10 @@ async function write(reply: FastifyReply, chunk: string, signal: AbortSignal) {
  */
 export async function followTimeline(
   reply: FastifyReply,
-  service: SessionService,
+  service: TimelineReader,
   userId: string,
   sessionId: string,
-  first: Awaited<ReturnType<SessionService['timeline']>>,
+  first: TimelineStreamPage,
   controller: AbortController,
   wakeup: TimelineWakeup,
   timing: TimelineTiming = { fallbackMs: 15000, heartbeatMs: 15000, lifetimeMs: 60000 },
@@ -82,6 +96,8 @@ export async function followTimeline(
         cursor = entry.seq;
       }
       if (signal.aborted) break;
+      /** 按数据库扫描游标推进，兼容过滤后的空页。 */
+      cursor = Math.max(cursor!, page.nextSeq);
       if (!page.hasMore) {
         /** 等待最近的兜底读库、心跳或连接截止时间；通知到达可提前结束等待。 */
         const delay =

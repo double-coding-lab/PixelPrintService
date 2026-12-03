@@ -4,7 +4,7 @@ import { runtimeCoverIds } from './runtimeCover';
 import { forkPublishedSession, type ForkInput, type ForkOptions } from './fork';
 import { contentModel, resolveTextContent } from '../content/runtime';
 import { findOrderedRows } from '../utils/orderedRead';
-import { publicOverviewPayload } from './overview';
+import { publicOverviewPayload, timelineSummaryPayload, type TimelineView } from './overview';
 import { createHash, randomUUID } from 'node:crypto';
 import { Op, literal, type Sequelize } from 'sequelize';
 import type { D2cWorkspace } from '../../../models/D2cWorkspace';
@@ -22,7 +22,7 @@ import {
   SessionError,
 } from '../session/access';
 import { normalizeUserId, sameUser } from '../team/access';
-import { displayPayload } from '../session/service';
+import { displayPayload, timelineDisplayPayload } from '../session/service';
 import { attachmentMaxBytes, inspectAttachmentImage } from '../session/attachments';
 import { assertArtifactPath } from '../utils/paths';
 import { publishedSession, requireSharingIdentity } from './access';
@@ -137,7 +137,12 @@ const publicKinds = new Set([
 ]);
 
 /** 白名单投影先于 URL 转换；排队消息未发送内容永不出现在广场。 */
-function publicEvent(row: D2cTimeline, sessionId: string, shareId: string) {
+function publicEvent(
+  row: D2cTimeline,
+  sessionId: string,
+  shareId: string,
+  view: TimelineView = 'full',
+) {
   if (!row.kind || !publicKinds.has(row.kind)) return null;
   if (
     row.kind === 'stage' &&
@@ -145,7 +150,7 @@ function publicEvent(row: D2cTimeline, sessionId: string, shareId: string) {
       row.displayPayload?.stage === 'message_queue')
   )
     return null;
-  const data = displayPayload(row.kind, row.displayPayload);
+  const data = timelineDisplayPayload(row.kind, row.displayPayload, row.seq!, view);
   if (row.kind === 'file_changed' && !artifact({ kind: 'source', path: data.path as string }))
     return null;
   return {
@@ -509,6 +514,31 @@ export function createSharingService(
       await publishedSession(mysql, eid, shareId);
       return { usage, sessionElapsedMs, observedAt };
     },
+    /** 广场详情只公开主思考，返回前再次核验发布、会话及工作区存活状态。 */
+    async timelineDetail(eid: string, shareId: string, seq: number) {
+      const { session } = await publishedSession(mysql, eid, shareId);
+      requireRevision(seq);
+      if (seq === 0) throw new SessionError(422, 'INVALID_PAGE', '时间线序号无效');
+      const row = await timeline.findOne({
+        where: { sessionId: session.sessionId, seq, kind: 'reasoning_delta' },
+        attributes: [
+          'entryId',
+          'runId',
+          'seq',
+          'kind',
+          'messageId',
+          'toolCallId',
+          'displayPayload',
+          'completed',
+          'createdAt',
+        ],
+      });
+      if (!row || row.seq !== seq || row.kind !== 'reasoning_delta')
+        throw new SessionError(404, 'TIMELINE_DETAIL_NOT_FOUND', '思考详情不存在');
+      const entry = publicEvent(row, session.sessionId!, shareId);
+      await publishedSession(mysql, eid, shareId);
+      return { entry };
+    },
     /** 双向游标以扫描行推进，过滤草稿的整页仍能继续，子 Agent 同样经过 displayPayload。 */
     async timeline(
       eid: string,
@@ -517,6 +547,7 @@ export function createSharingService(
       limit = 500,
       beforeSeq?: number,
       agentId?: string,
+      view: TimelineView = 'full',
     ) {
       const { session } = await publishedSession(mysql, eid, shareId);
       requireRevision(afterSeq);
@@ -555,11 +586,16 @@ export function createSharingService(
           'kind',
           'messageId',
           'toolCallId',
-          ...(agentId
-            ? ['displayPayload']
-            : [
-                [publicOverviewPayload(), 'displayPayload'] as [ReturnType<typeof literal>, string],
-              ]),
+          ...(view === 'summary'
+            ? [[timelineSummaryPayload(), 'displayPayload'] as [ReturnType<typeof literal>, string]]
+            : agentId
+              ? ['displayPayload']
+              : [
+                  [publicOverviewPayload(), 'displayPayload'] as [
+                    ReturnType<typeof literal>,
+                    string,
+                  ],
+                ]),
           'completed',
           'createdAt',
         ],
@@ -574,7 +610,7 @@ export function createSharingService(
           (beforeSeq !== undefined && beforeSeq > 0 && row.seq! >= beforeSeq)
         )
           throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线序号无效');
-        const event = publicEvent(row, session.sessionId!, shareId);
+        const event = publicEvent(row, session.sessionId!, shareId, view);
         return event ? [event] : [];
       });
       if (beforeSeq !== undefined) entries.reverse();

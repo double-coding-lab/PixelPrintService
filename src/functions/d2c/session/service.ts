@@ -1,3 +1,4 @@
+import { timelineSummaryPayload, type TimelineView } from '../sharing/overview';
 import { listActiveSessions, listAllSessions } from './active';
 import { findOrderedPage, findOrderedRows, findOrderedOne } from '../utils/orderedRead';
 import { modelActivitySchema } from '../run/agent/modelActivity';
@@ -179,6 +180,27 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线内容格式无效');
   return parsed.data;
+}
+
+/** 列表白名单独立于持久化完整协议；detailSeq 始终取真实行序号。 */
+export function timelineDisplayPayload(
+  kind: string | null,
+  value: unknown,
+  seq: number,
+  view: TimelineView = 'full',
+): Record<string, unknown> {
+  if (view === 'summary' && kind === 'reasoning_delta') {
+    const parsed = reasoningDeltaSchema.omit({ text: true }).safeParse(value);
+    if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线内容格式无效');
+    return { ...parsed.data, detailSeq: seq };
+  }
+  if (view === 'summary' && kind === 'stage') {
+    const parsed = subagentEventSchema
+      .pick({ stage: true, agentId: true, role: true, status: true })
+      .safeParse(value);
+    if (parsed.success) return parsed.data;
+  }
+  return displayPayload(kind, value);
 }
 
 /** 名称不可含控制字符，不复制配置、上下文或用户凭据到元数据。 */
@@ -534,6 +556,43 @@ export function createSessionService(mysql: Sequelize) {
         },
       );
     },
+    /** 仅返回已授权主思考的公开正文；前后复查权限，不读取私有 SDK 字段。 */
+    async timelineDetail(userId: string, id: string, seq: number) {
+      await ownedSession(mysql, userId, id, undefined, 'read');
+      requireRevision(seq);
+      if (seq === 0) throw new SessionError(422, 'INVALID_PAGE', '时间线序号无效');
+      const row = await timeline.findOne({
+        where: { sessionId: id, seq, kind: 'reasoning_delta' },
+        attributes: [
+          'entryId',
+          'sessionId',
+          'runId',
+          'seq',
+          'kind',
+          'messageId',
+          'toolCallId',
+          'displayPayload',
+          'completed',
+          'createdAt',
+        ],
+      });
+      if (!row || row.sessionId !== id || row.seq !== seq || row.kind !== 'reasoning_delta')
+        throw new SessionError(404, 'TIMELINE_DETAIL_NOT_FOUND', '思考详情不存在');
+      const entry = {
+        entryId: row.entryId,
+        sessionId: row.sessionId,
+        runId: row.runId,
+        seq: row.seq,
+        kind: row.kind,
+        messageId: row.messageId,
+        toolCallId: row.toolCallId,
+        data: displayPayload(row.kind, row.displayPayload),
+        completed: row.completed,
+        at: row.createdAt,
+      };
+      await ownedSession(mysql, userId, id, undefined, 'read');
+      return { entry };
+    },
     /**
      * 按 seq 补读公开事件；默认向后供 SSE 使用，beforeSeq=0 读取最新页，大于零向前翻页。
      * 多取一条判断是否还有下一页；每次校验归属，私有 sdkItem 永不序列化给前端。
@@ -546,6 +605,7 @@ export function createSessionService(mysql: Sequelize) {
       limit = 100,
       beforeSeq?: number,
       agentId?: string,
+      view: TimelineView = 'full',
     ) {
       await ownedSession(mysql, userId, id);
       requireRevision(afterSeq);
@@ -579,7 +639,14 @@ export function createSessionService(mysql: Sequelize) {
           'kind',
           'messageId',
           'toolCallId',
-          'displayPayload',
+          ...(view === 'summary'
+            ? [
+                [timelineSummaryPayload(), 'displayPayload'] as [
+                  ReturnType<typeof timelineSummaryPayload>,
+                  string,
+                ],
+              ]
+            : ['displayPayload']),
           'completed',
           'createdAt',
         ],
@@ -602,7 +669,7 @@ export function createSessionService(mysql: Sequelize) {
           kind: row.kind,
           messageId: row.messageId,
           toolCallId: row.toolCallId,
-          data: displayPayload(row.kind, row.displayPayload),
+          data: timelineDisplayPayload(row.kind, row.displayPayload, row.seq!, view),
           completed: row.completed,
           at: row.createdAt,
         };
