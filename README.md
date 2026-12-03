@@ -16,13 +16,16 @@
 
 操作步骤见[使用指南](docs/使用指南.md)，生成与验收机制见[D2C 流程](docs/D2C生成与验收流程.md)。
 
-## 命令行使用
+## CLI 与 Figma 插件
 
-提供可独立安装的[社区版 CLI](https://github.com/double-coding-lab/PixelPrintCLI)，支持浏览器登录授权、个人模型与 Figma 凭据配置、H5/RN生成、续聊、进度查看和源码下载。CLI与网页使用同一账号及个人凭据，任务仍在服务端执行。 默认生成复用个人「CLI 工作区」，该工作区不可删除，其中会话仍可删除；可显式指定其他工作区。
+| 入口       | 获取与使用                                                                                                         | 主要能力                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| 社区 CLI   | [独立仓库 PixelPrintCLI](https://github.com/double-coding-lab/PixelPrintCLI)，安装 `@double-coding/pixelprint-cli` | 终端登录、个人凭据配置、生成续聊、进度与源码下载     |
+| Figma 插件 | 本仓 [packages/figma-plugin](packages/figma-plugin/README.md)，独立构建并导入 Figma                                | 选择设计节点、登录、发起生成、查看进度和打开在线会话 |
 
-## Figma 插件
+两种入口均支持 H5 / React Native，使用本人平台账号、模型连接和 Figma 凭据；任务在服务器执行，关闭客户端不会停止生成。默认连接社区在线实例，也可连接自行部署的服务。
 
-[独立 Figma 插件包](packages/figma-plugin/README.md)位于 `packages/figma-plugin`，支持选择设计节点、浏览器登录、使用本人模型与 Figma 凭据生成代码、查看进度和打开会话。按包内说明构建并导入 Figma 开发插件。
+**操作截图、安装命令与示例见 [CLI 与 Figma 插件使用说明](docs/CLI与Figma插件.md)。** Figma 导入需填写账号所有者的真实插件 ID，构建通过不代表已发布商店。
 
 ## 自己部署
 

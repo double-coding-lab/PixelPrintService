@@ -10,6 +10,12 @@
 | 4        | [预览执行逻辑](预览执行逻辑.md)            | 缓存、构建、临时编辑副本、截图与复验   |
 | 5        | [系统能力清单](系统能力清单.md)            | 功能范围、权限和实现边界               |
 
+## CLI 与 Figma 插件
+
+- [图文使用说明](CLI与Figma插件.md)：Figma 插件选区、登录、本人凭据、生成与进度截图，以及社区 CLI 安装、续聊和源码下载。
+- [Figma 插件包](../packages/figma-plugin/README.md)：独立构建、开发插件导入和自部署平台配置。
+- [社区 CLI 仓库](https://github.com/double-coding-lab/PixelPrintCLI)：完整命令、参数和独立发布管理。
+
 ## 部署与维护
 
 - [部署与配置](deployment/部署与配置.md)：单机部署、外接 MySQL/Redis/S3 兼容存储、HTTPS、登录、代理和维护。
