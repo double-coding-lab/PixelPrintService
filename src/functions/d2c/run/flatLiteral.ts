@@ -60,14 +60,7 @@ function moduleConstants(tree: ts.SourceFile) {
   );
 }
 
-/** Every occurrence must be an actual value read inside the selected JSX.
- * Reject shadow bindings, exports, type/property names and reads in siblings or helpers.
- */
-function privateToRoot(
-  tree: ts.SourceFile,
-  declaration: ts.VariableDeclaration & { name: ts.Identifier },
-  root: ts.Node,
-) {
+function moduleChecker(tree: ts.SourceFile) {
   // Bind only this in-memory module. No dependency resolution, filesystem reads or execution.
   const options: ts.CompilerOptions = {
     noLib: true,
@@ -75,7 +68,7 @@ function privateToRoot(
     types: [],
     jsx: ts.JsxEmit.Preserve,
   };
-  const checker = ts
+  return ts
     .createProgram([tree.fileName], options, {
       getSourceFile: (name) => (name === tree.fileName ? tree : undefined),
       fileExists: (name) => name === tree.fileName,
@@ -88,6 +81,18 @@ function privateToRoot(
       getNewLine: () => '\n',
     })
     .getTypeChecker();
+}
+
+/** Every occurrence must be an actual value read inside the selected JSX.
+ * Reject shadow bindings, exports, type/property names and reads in siblings or helpers.
+ */
+function privateToRoot(
+  tree: ts.SourceFile,
+  declaration: ts.VariableDeclaration & { name: ts.Identifier },
+  root: ts.Node,
+  checker = moduleChecker(tree),
+  helper?: ts.ArrowFunction,
+) {
   const binding = checker.getSymbolAtLocation(declaration.name);
   if (!binding || binding.declarations?.length !== 1) return false;
   let reads = 0;
@@ -103,9 +108,14 @@ function privateToRoot(
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
       let ancestor: ts.Node = node;
-      while (ancestor !== root && ancestor.parent && !ts.isTypeNode(ancestor))
+      while (
+        ancestor !== root &&
+        ancestor !== helper &&
+        ancestor.parent &&
+        !ts.isTypeNode(ancestor)
+      )
         ancestor = ancestor.parent;
-      if (referenced !== binding || ancestor !== root) safe = false;
+      if (referenced !== binding || (ancestor !== root && ancestor !== helper)) safe = false;
       else reads++;
     }
     ts.forEachChild(node, visit);
@@ -178,12 +188,12 @@ function arrayContext(decl: ts.VariableDeclaration, root?: ts.Node) {
   return kept;
 }
 /** Strings in static data may contain directive-like text; examine only scanner comment tokens. */
-function hasComment(initializer: ts.Expression, directiveOnly = false) {
+function hasComment(initializer: ts.Node, directiveOnly = false) {
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     false,
     ts.LanguageVariant.Standard,
-    initializer.getText(),
+    ts.isSourceFile(initializer) ? initializer.text : initializer.getText(),
   );
   for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan())
     if (
@@ -247,5 +257,191 @@ export function flatLiteralUpdate(
       replacement.getText() +
       page.text.slice(copy.initializer.end)
     );
+  }
+}
+
+type ModuleConst = ReturnType<typeof moduleConstants>[number];
+
+/** Restrict catch-up to a standalone render module: a contiguous private const group,
+ * then a component returning just the selected JSX. Preserve everything outside those spans. */
+function renderModule(tree: ts.SourceFile, root: ts.Node) {
+  const declarations = moduleConstants(tree);
+  if (!declarations.length) return;
+  const first = declarations[0].parent.parent;
+  const index = tree.statements.indexOf(first as ts.Statement);
+  const group = tree.statements.slice(index, -1);
+  const fn = tree.statements.at(-1);
+  if (
+    group.length !== declarations.length ||
+    group.some((stmt, i) => stmt !== declarations[i].parent.parent) ||
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.parameters.length ||
+    fn.body?.statements.length !== 1
+  )
+    return;
+  const ret = fn.body.statements[0];
+  if (!ts.isReturnStatement(ret)) return;
+  let expr = ret.expression;
+  while (expr && ts.isParenthesizedExpression(expr)) expr = expr.expression;
+  if (expr !== root || hasComment(tree, true)) return;
+  return {
+    declarations,
+    frame: [
+      tree.text.slice(0, first.getStart()),
+      tree.text.slice(group.at(-1)!.end, root.getStart()),
+      tree.text.slice(root.end),
+    ],
+  };
+}
+
+const renderSyntax = new Set([
+  ts.SyntaxKind.SyntaxList,
+  ts.SyntaxKind.JsxElement,
+  ts.SyntaxKind.JsxOpeningElement,
+  ts.SyntaxKind.JsxClosingElement,
+  ts.SyntaxKind.JsxSelfClosingElement,
+  ts.SyntaxKind.JsxAttributes,
+  ts.SyntaxKind.JsxAttribute,
+  ts.SyntaxKind.JsxExpression,
+  ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.Parameter,
+  ts.SyntaxKind.CallExpression,
+  ts.SyntaxKind.ElementAccessExpression,
+  ts.SyntaxKind.PropertyAccessExpression,
+  ts.SyntaxKind.ParenthesizedExpression,
+  ts.SyntaxKind.BinaryExpression,
+  ts.SyntaxKind.ConditionalExpression,
+]);
+
+/** Compare parsed structure and token spelling. Ignore only plain JSX notes and JSX
+ * line indentation; keep inline spaces, strings, branch order and expression boundaries. */
+function renderShape(root: ts.Node, group: ModuleConst[], checker: ts.TypeChecker) {
+  const tokens: (number | string)[] = [];
+  function visit(n: ts.Node): void {
+    if (ts.isJsxExpression(n) && !n.expression) {
+      if (
+        /^\{\/\*[^]*?\*\/\}$/.test(n.getText()) &&
+        plainFlatComment(n.getText().slice(1, -1)) &&
+        !/---\s*block:/i.test(n.getText())
+      )
+        return;
+      throw new Error('unverified JSX note');
+    }
+    if (ts.isJsxText(n)) {
+      const text = n.getFullText().replace(/^[ \t]*\r?\n[ \t]*|[ \t]*\r?\n[ \t]*$/g, '');
+      if (text) tokens.push(n.kind, text);
+      return;
+    }
+    if (ts.isIdentifier(n)) {
+      const parent = n.parent;
+      const intrinsic =
+        (ts.isJsxOpeningElement(parent) ||
+          ts.isJsxClosingElement(parent) ||
+          ts.isJsxSelfClosingElement(parent)) &&
+        parent.tagName === n &&
+        /^[a-z][\w-]*$/.test(n.text);
+      if (
+        !intrinsic &&
+        !(ts.isPropertyAccessExpression(parent) && parent.name === n) &&
+        !(ts.isJsxAttribute(parent) && parent.name === n)
+      ) {
+        const symbol = checker.getSymbolAtLocation(n);
+        const decl = symbol?.declarations?.length === 1 && symbol.declarations[0];
+        if (
+          !(symbol && checker.isUndefinedSymbol(symbol)) &&
+          !(
+            decl &&
+            (group.some((d) => d === decl) ||
+              (ts.isParameter(decl) && decl.pos >= root.pos && decl.end <= root.end))
+          )
+        )
+          throw new Error('external binding');
+      }
+    }
+    if (
+      (n.kind > ts.SyntaxKind.LastToken && !renderSyntax.has(n.kind)) ||
+      [ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.SuperKeyword, ts.SyntaxKind.ImportKeyword].includes(
+        n.kind,
+      )
+    )
+      throw new Error('unsupported render expression');
+    const kids = n.getChildren();
+    tokens.push(n.kind);
+    if (kids.length) {
+      for (const child of kids) visit(child);
+      tokens.push(-1);
+    } else {
+      if (!/^\s*$/.test(n.getFullText().slice(0, n.getStart() - n.pos)))
+        throw new Error('unverified token trivia');
+      tokens.push(n.getText());
+    }
+  }
+  visit(root);
+  return JSON.stringify(tokens);
+}
+
+function renderProof(tree: ts.SourceFile, group: ModuleConst[], root: ts.Node) {
+  const helpers = group.map((d) => d.initializer).filter(ts.isArrowFunction);
+  if (helpers.length > 1) throw new Error('unverified helper dependencies');
+  const checker = moduleChecker(tree);
+  const values = group.map((d) => {
+    const init = d.initializer;
+    if (!privateToRoot(tree, d, root, checker, helpers[0] === init ? undefined : helpers[0]))
+      throw new Error('shared module binding');
+    return [
+      d.name.text,
+      d.type?.getText(),
+      ts.isArrowFunction(init)
+        ? ['helper', renderShape(init, group, checker)]
+        : ['data', literal(init)],
+    ];
+  });
+  return JSON.stringify([values, renderShape(root, group, checker)]);
+}
+
+/** Prove an already-applied mixed edit; this branch can only return the original page.
+ * One optional expression-bodied helper may read the group's literal data. All value
+ * reads must resolve to the same group's declarations or to parameters inside the render. */
+export function flatModuleAlreadyApplied(
+  before: ts.SourceFile,
+  after: ts.SourceFile,
+  page: ts.SourceFile,
+  oldRoot: ts.Node,
+  newRoot: ts.Node,
+  target: ts.Node,
+) {
+  const original = oldRoot.getText();
+  if (original === newRoot.getText() || /<__SUBSLOT__\b|---\s*block:/i.test(original)) return false;
+  const old = renderModule(before, oldRoot),
+    next = renderModule(after, newRoot);
+  if (!old || !next || JSON.stringify(old.frame) !== JSON.stringify(next.frame)) return false;
+  const names = next.declarations.map((d) => d.name.text);
+  if (
+    new Set(names).size !== names.length ||
+    old.declarations.some((d) => !names.includes(d.name.text))
+  )
+    return false;
+  const copies = moduleConstants(page).filter((d) => names.includes(d.name.text));
+  if (
+    copies.length !== names.length ||
+    copies.some((d, i) => d.name.text !== names[i]) ||
+    hasComment(page, true)
+  )
+    return false;
+  try {
+    // The old component may not discard executable initializers, exports or unrelated data.
+    const prior = moduleChecker(before);
+    let dataChanged = false;
+    for (const d of old.declarations) {
+      const oldValue = literal(d.initializer);
+      const newValue = literal(next.declarations[names.indexOf(d.name.text)].initializer);
+      if (oldValue !== newValue) dataChanged = true;
+      if (!privateToRoot(before, d, oldRoot, prior)) return false;
+    }
+    if (!dataChanged) return false;
+    return renderProof(after, next.declarations, newRoot) === renderProof(page, copies, target);
+  } catch {
+    return false;
   }
 }

@@ -1,5 +1,5 @@
 import type { Comment, Declaration, Rule } from 'postcss';
-import { flatLiteralUpdate, plainFlatComment } from './flatLiteral';
+import { flatModuleAlreadyApplied, flatLiteralUpdate, plainFlatComment } from './flatLiteral';
 import { flatStyleValues } from './flatStyleValues';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -98,7 +98,7 @@ export async function planFlatUpdate(
       (!isJsx && imported.includes(relative))
     )
       continue;
-    const { mismatchedLabel, candidatesInPage } = blockNodes(tree, roots, aliases);
+    const { mismatchedLabel, candidatesInPage, marked } = blockNodes(tree, roots, aliases);
     // A path in the restored snapshot can still contain only a page shell. Require
     // an anchor for historical files and an actual copied subtree for new files.
     const previouslySynced = assembly?.syncedPaths.has(relative);
@@ -145,11 +145,21 @@ export async function planFlatUpdate(
           wrapsChange,
           next[0],
         );
-        if (updatedPage === undefined)
+        const rootId = attribute(root, 'data-node-id');
+        if (
+          updatedPage === undefined &&
+          !(
+            marked &&
+            rootId &&
+            rootId === attribute(next[0], 'data-node-id') &&
+            rootId === attribute(target, 'data-node-id') &&
+            flatModuleAlreadyApplied(trees[0], updatedTree, tree, root, next[0], target)
+          )
+        )
           return conflict('改动超出 JSX，无法证明静态常量唯一、值一致且仅由目标子树引用');
         return {
           block: { path: relative, previous, content },
-          page: { path: entry, previous: page, content: updatedPage },
+          page: { path: entry, previous: page, content: updatedPage ?? page },
         };
       }
       let original = root;
@@ -314,6 +324,7 @@ type Element = ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment;
 function blockNodes(tree: ts.SourceFile, roots: Element[], aliases: string[]) {
   const marker = aliases.map((name) => 'sub-' + name).join(' > ');
   let mismatchedLabel = false;
+  let marked = false;
   const candidatesInPage: Element[] = [];
   function visit(node: ts.Node) {
     if (element(node)) {
@@ -343,13 +354,14 @@ function blockNodes(tree: ts.SourceFile, roots: Element[], aliases: string[]) {
               .some((name) => name === alias || name.startsWith(alias + '-')) &&
               attribute(node, 'className') === rootClass;
       });
+      if (label === marker) marked = true;
       if (identified && label && label !== marker) mismatchedLabel = true;
       if (identified || label === marker) candidatesInPage.push(node);
     }
     ts.forEachChild(node, visit);
   }
   visit(tree);
-  return { mismatchedLabel, candidatesInPage };
+  return { mismatchedLabel, candidatesInPage, marked };
 }
 function element(node: ts.Node): node is Element {
   return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
