@@ -15,6 +15,7 @@ import {
   visualInspectionStateSchema,
 } from './visualInspection';
 import { createFileVersions } from './fileVersions';
+import { followupExecutionPrompt, needsFollowupVisualBaseline } from './followupScope';
 import { editArgumentDetail, editFileSchema } from '../editFile';
 import { toolArgumentDetail } from './argumentFeedback';
 import { readFailureDetails } from '../../../../shared/failureDetails';
@@ -371,7 +372,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       {
         name: 'list_files',
         description:
-          '默认列出会话文件；resource=true、path=固定资源目录时列出当前工作区固定包的真实文件路径。先查rules目录，再按真实名称读全部规则；目录不能用read_file读取。',
+          '默认列出会话文件；resource=true、path=固定资源目录时列出当前工作区固定包的真实文件路径。首次生成按Skill要求读取规则；已有页面修改复用已读资料，缺少信息时按真实路径及outline补读相关章节。目录不能用read_file读取。',
         schema: z.object({
           resource: z.boolean().nullable().optional(),
           path: z.string().nullable().optional(),
@@ -1854,11 +1855,12 @@ export async function runAgent(input: AgentRunInput): Promise<{
   ): Promise<ModelRequest<TState>> {
     preparation = createModelPreparation();
     await guard();
-    if (incrementalVerification(request.state)) {
+    const followup = incrementalVerification(request.state);
+    if (followup) {
       request = {
         ...request,
         systemMessage: request.systemMessage.concat(
-          '\n只改交互时，先用inspect_preview对当前运行预览保存受影响区域的改前截图；改后在同一入口、视口、聚焦区域和初始状态对比截图。保持原有间距、尺寸、颜色和布局，不为通过动作测试改掉样式，不重拉Figma做视觉基线。动作证据与视觉结论分开，缺少可比图时明确视觉未复核。\n本轮是已有页面的交互增量修改：先读相关源码，保留既有布局、素材和未涉及功能。历史工具参数里的省略说明或historical_source_reference是模型上下文视图，不是写入磁盘的占位内容，不能据此判断源码损坏或整文件恢复；按最新读写回执定位需要的源码，优先局部编辑。复用已读Skill与报告，不默认派扫描子任务、重切图片或整页merge；只核对受影响结构。一次完成相关修改后用inspect_preview(actions,focusSelector)先expect记录选中项/scrollLeft基线，再执行当前修订的真实点击、滑动并断言同一状态确实变化；可见性本身不算交互证据。点击居中追加centered断言；拖动途中切换用同一swipe的during在松手前断言选中项变化。循环从首/末项跨边界并核对回环，覆盖双向重复。不要改默认选中值来模拟点击；不反复解读旧修订截图。验证通过立即交付；最多一轮验收加两轮修复复验，仍未通过明确报告剩余问题及已保存进度。',
+          `\n${followupExecutionPrompt}\n按需要选择验证：简单交互可直接修改后执行真实动作断言；用户明确要求保持外观时保存受影响区域的改前截图，改后同入口、视口、聚焦区域和初始状态对比。不要为获取基线重拉设计稿。历史参数省略和historical_source_reference/historical_resource_reference均是可回读视图，不能据此判断源码损坏。弹窗显隐用hidden/visible，表单用value/checked，页签或滚动用text/attribute/scrollLeft，断言同一对象的真实变化；body一直可见不能作为证据。点击居中和拖动途中切换仅在用户要求时验证，循环覆盖双向回环。工具成功或截图存在不表示视觉通过，缺少对比时明确说明。对相同输入重复失败及时交付未通过项，有实际进展时继续处理必要依赖，不按总工具次数机械终止。`,
         ),
       };
     }
@@ -2217,6 +2219,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         });
       } else if (
         input.resolveImage &&
+        needsFollowupVisualBaseline(interaction.text) &&
         !interaction.baselineAttempted &&
         !interaction.sourceChanged &&
         calls.some(isInteractionSourceWrite)

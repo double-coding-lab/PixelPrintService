@@ -11,12 +11,16 @@ import type { HistoryArchive } from './archive';
 import { confirmedWrite } from './context';
 import { readToolFeedback } from '../toolFeedback';
 import { estimateTokens } from './tokens';
+import { markdownOutline } from './markdownOutline';
 
-/** 只接受源码的正常文本分页；规则、设计资料、多媒体及未识别的响应仍原样保留。 */
-function sourcePage(text: string, path: string) {
+/** 只接受正常文本分页；未知协议和多媒体仍原样保留。 */
+function sourcePage(
+  text: string,
+  path: string,
+): { content: string; offset: number; sha256?: string } | undefined {
   try {
     const page = JSON.parse(text);
-    return (
+    if (
       page &&
       typeof page === 'object' &&
       !Array.isArray(page) &&
@@ -32,15 +36,17 @@ function sourcePage(text: string, path: string) {
       (page.nextOffset === null
         ? page.totalCharacters === page.offset + page.content.length
         : page.nextOffset === page.offset + page.content.length) &&
-      (page.sha256 === undefined || /^[a-f0-9]{64}$/.test(page.sha256))
-    );
+      (page.sha256 === undefined ||
+        (typeof page.sha256 === 'string' && /^[a-f0-9]{64}$/.test(page.sha256)))
+    )
+      return page;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
 /**
- * 新用户输入之前的大源码成功载荷按版本完整归档，当前轮读取仍直接可见。
+ * 新用户输入之前的大源码和固定Markdown成功载荷按版本完整归档，当前轮读取仍直接可见。
  * 仅生成模型视图，不修改消息或检查点；缓存只免除已完成归档的重复写入。
  */
 export function createHistoricalSourceView(archive: HistoryArchive, budget: number) {
@@ -75,16 +81,22 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
       const replacements = new Map<string, string>();
       for (const call of request.tool_calls ?? []) {
         const path = call.args.path;
+        const resource =
+          call.name === 'read_file' &&
+          call.args.resource === true &&
+          typeof path === 'string' &&
+          /^\/resources\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.md$/u.test(path) &&
+          !path.split('/').some((part) => part === '.' || part === '..');
         if (
           !call.id ||
           callCounts.get(call.id) !== 1 ||
           resultCounts.get(call.id) !== 1 ||
           !['read_file', 'write_file', 'edit_file'].includes(call.name) ||
           typeof path !== 'string' ||
-          path.startsWith('/') ||
+          (!resource && path.startsWith('/')) ||
           path.split('/').some((part) => part === '..' || part === '.d2c-cache') ||
-          !/\.(?:[jt]sx?|s?css|sass)$/.test(path) ||
-          (call.args.resource !== undefined && call.args.resource !== false)
+          (!resource && !/\.(?:[jt]sx?|s?css|sass)$/.test(path)) ||
+          (!resource && call.args.resource !== undefined && call.args.resource !== false)
         )
           continue;
         let resultIndex = index + 1;
@@ -104,12 +116,8 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
           readToolFeedback(result.content)
         )
           continue;
-        if (
-          call.name === 'read_file'
-            ? !sourcePage(result.content, path)
-            : !confirmedWrite(result, call.name, path)
-        )
-          continue;
+        const page = call.name === 'read_file' ? sourcePage(result.content, path) : undefined;
+        if (call.name === 'read_file' ? !page : !confirmedWrite(result, call.name, path)) continue;
         const payload = call.name === 'read_file' ? result.content : JSON.stringify(call.args);
         const payloadTokens = estimateTokens(payload);
         if (payloadTokens <= Math.max(128, Math.min(2048, budget * 0.1))) continue;
@@ -118,14 +126,25 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
         const sha256 = createHash('sha256').update(original).digest('hex');
         const archivePath = `/history/source_${sha256}.json`;
         const reference = JSON.stringify({
-          type: 'historical_source_reference',
+          type: resource ? 'historical_resource_reference' : 'historical_source_reference',
           path,
           toolCallId: call.id,
           archivePath,
           characters: original.length,
           sha256,
-          message:
-            '这只是模型上下文视图省略，真实文件、原始工具参数与消息均未改写，未向文件写入此占位说明。此前成功的源码操作原文及回执已按历史版本完整归档。用read_file(resource=false)读取archivePath并按nextOffset接续；当前源码另读path。此引用不表示当前版本、规则或视觉检查通过，不应重放写入。',
+          ...(resource && page
+            ? {
+                resource: true,
+                resourceSha256: page.sha256,
+                offset: page.offset,
+                sections: markdownOutline(page.content, 0, 12).sections.map(
+                  (section) => section.heading,
+                ),
+              }
+            : {}),
+          message: resource
+            ? '此前已读固定资料的原文按版本完整归档，原有规则与约束继续适用。需要细节时用read_file(resource=false)读取archivePath并按nextOffset回查原请求和回执，或对资源path用resource=true、view=outline定位并补读本次相关章节；目录不是完整规则，也不表示规则已通过。当前要求、失败报告和本轮新读取保持原文。'
+            : '这只是模型上下文视图省略，真实文件、原始工具参数与消息均未改写，未向文件写入此占位说明。此前成功的源码操作原文及回执已按历史版本完整归档。用read_file(resource=false)读取archivePath并按nextOffset接续；当前源码另读path。此引用不表示当前版本、规则或视觉检查通过，不应重放写入。',
         });
         if (estimateTokens(reference) * (call.name === 'edit_file' ? 2 : 1) + 128 >= payloadTokens)
           continue;

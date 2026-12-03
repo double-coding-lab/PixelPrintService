@@ -5,21 +5,11 @@ import { z } from 'zod';
 import { confirmedWrite } from './context';
 import { previewInspectionOptionsSchema } from '../../preview/interaction';
 import { readToolFeedback } from '../toolFeedback';
+import { localInteractionChange } from './followupScope';
 
 /** 已有页面的交互调整采用定点动作验收；明确整页重做和普通讨论沿用各自入口。 */
 export function interactionChange(text: string, hasSourceFiles: boolean) {
-  return (
-    hasSourceFiles &&
-    !/^(?:请|帮我)?(?:解释|说明|为什么|如何|怎么|告诉我|请问|介绍)|只(?:讨论|分析)|(?:重新生成|重做|重构|重建).{0,8}(?:整页|页面|布局)|整页(?:验收|检查)|全量(?:验收|检查)/u.test(
-      text,
-    ) &&
-    (/点击|滑动|拖拽|拖动|滚动|轮播|循环|交互|弹窗|click|swipe|drag|scroll|carousel|interaction/iu.test(
-      text,
-    ) ||
-      /(?:展开|收起|切换).{0,12}(?:菜单|面板|列表|页签|标签|选项|按钮|tab)|(?:菜单|面板|列表|页签|标签|选项|按钮|tab).{0,12}(?:展开|收起|切换)/iu.test(
-        text,
-      ))
-  );
+  return localInteractionChange(text, hasSourceFiles);
 }
 
 const inspectionArgs = previewInspectionOptionsSchema.extend({
@@ -35,7 +25,7 @@ export function isInteractionSourceWrite(call: { name: string; args: Record<stri
 }
 
 export const interactionVerificationPrompt =
-  '平台交互验收：先用expect记录选中项或滚动位置的初始状态，再执行真实点击和滑动并断言状态变化。点击居中时用centered核对位置。用户要求拖动途中切换时，用同一swipe的during在松手前两处断言同一选中项的不同值。循环要求覆盖双向及重复回环。不再读取或修改源码，本次单独调用inspect_preview验收最新修订。';
+  '平台交互验收：按本次要求先用expect记录初始状态，再执行真实操作并断言同一对象发生预期变化。弹窗/面板打开关闭用hidden和visible，表单用value或checked，页签用text或attribute；不要用body可见或改默认值代替操作证据。点击居中用centered。拖动途中切换用同一swipe的during两处断言；循环覆盖双向及重复回环。本次单独调用inspect_preview验收最新修订。';
 
 const visualSnapshot = z.object({
   entryPath: z.string().max(512),
@@ -71,17 +61,43 @@ function confirmedSourceChange(
 }
 
 /** 成功读取的新资料或新源码版本表示进展；重复回执和参数错误不刷新进展。 */
-function progressKey(call: { name: string; args: Record<string, unknown> }, result: ToolMessage) {
-  if (result.status === 'error' || readToolFeedback(result.content)) return;
-  if (call.name === 'read_file')
-    return createHash('sha256')
-      .update(JSON.stringify([call.name, call.args.path, call.args.resource, result.text]))
-      .digest('hex');
-  if (!confirmedSourceChange(call, result)) return;
-  if (call.name === 'delete_file')
-    return createHash('sha256')
-      .update(JSON.stringify([call.args.path, 'deleted']))
-      .digest('hex');
+function progressKeys(
+  call: { name: string; args: Record<string, unknown> },
+  result: ToolMessage,
+  state: Verification,
+): string[] {
+  if (
+    result.status === 'error' ||
+    (result.name && result.name !== call.name) ||
+    readToolFeedback(result.content)
+  )
+    return [];
+  const key = (...parts: unknown[]) =>
+    createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  const { path, resource } = call.args;
+  if (call.name === 'read_file') {
+    // 首次验收前分页探索仍算进展；失败后只认实际入口的版本，同版本的不同页共用键。
+    if (state.inspections && (!state.inspectedEntry || state.inspectedEntry !== path || resource))
+      return [];
+    const keys = state.inspections ? [] : [key(call.name, path, resource, result.text)];
+    try {
+      const file = JSON.parse(result.text);
+      if (
+        !resource &&
+        typeof file?.content === 'string' &&
+        file.content.length &&
+        (file.path === undefined || file.path === path) &&
+        typeof file.sha256 === 'string' &&
+        /^[a-f0-9]{64}$/.test(file.sha256)
+      )
+        keys.push(key(path, file.sha256));
+    } catch {
+      // 初次探索也可能读取非 JSON 资料。
+    }
+    return keys;
+  }
+  if (!confirmedSourceChange(call, result)) return [];
+  if (call.name === 'delete_file') return [key(path, 'deleted')];
   let version: unknown;
   try {
     version = JSON.parse(result.text).sha256;
@@ -89,21 +105,22 @@ function progressKey(call: { name: string; args: Record<string, unknown> }, resu
     // 整文件保存的可信回执没有摘要时，原始写入内容提供版本身份。
   }
   if (typeof version !== 'string') {
-    if (call.name !== 'write_file' || typeof call.args.content !== 'string') return;
+    if (call.name !== 'write_file' || typeof call.args.content !== 'string') return [];
     version = createHash('sha256').update(call.args.content).digest('hex');
   }
-  return createHash('sha256')
-    .update(JSON.stringify([call.args.path, version]))
-    .digest('hex');
+  return [key(path, version)];
 }
 
-const schema = z.object({
+const checkpointSchema = z.object({
   admissionId: z.string().optional(),
   guidance: z.array(z.string()).default([]),
   text: z.string(),
   enabled: z.boolean(),
   seen: z.array(z.string()).default([]),
   inspections: z.number().int().nonnegative().default(0),
+  repeatedFailures: z.number().int().nonnegative().optional(),
+  inspectedEntry: z.string().max(512).optional(),
+  bestMatchedAssertions: z.number().int().nonnegative().default(0),
   reminders: z.number().int().nonnegative().default(0),
   sinceInspection: z.number().int().nonnegative().default(0),
   progress: z.array(z.string()).default([]),
@@ -122,10 +139,28 @@ const schema = z.object({
   stopped: z.boolean().default(false),
   problems: z.array(z.string().max(200)).max(6).default([]),
 });
+// 早期检查点只记录验收总数；已有连续失败计数的版本优先沿用该计数。
+const schema = checkpointSchema.transform((state) => ({
+  ...state,
+  repeatedFailures: state.repeatedFailures ?? (state.passed ? 0 : state.inspections),
+}));
 export const incrementalVerificationStateSchema = z.object({
   _pixelprintIncrementalVerification: schema.optional(),
 });
 type Verification = z.infer<typeof schema>;
+
+/** 只统计失败前同一步真实观测通过的不同断言；动作上限使这一进度有界。 */
+function matchedAssertions(actions: Record<string, unknown>[], steps: unknown) {
+  if (!Array.isArray(steps)) return 0;
+  const matched = new Set<string>();
+  for (const [index, action] of actions.entries()) {
+    const step = steps[index];
+    if (step?.type !== action.type || step.passed !== true) break;
+    if (action.type === 'expect' && ['boolean', 'number', 'string'].includes(typeof step.observed))
+      matched.add(JSON.stringify([action.selector, action.state, action.attribute, step.observed]));
+  }
+  return matched.size;
+}
 
 function requiresSelectionDuringDrag(text: string) {
   return /(?:滑动|滚动|拖动|拖拽).{0,12}(?:途中|过程中|过程|经过).{0,24}(?:选中|选择|切换)|(?:边滑|边拖).{0,16}(?:选中|选择|切换)/su.test(
@@ -216,12 +251,25 @@ export function interactionStateEvidence(text: string, actions: unknown, steps: 
     }
     if (
       action?.type !== 'expect' ||
-      !['text', 'attribute', 'scrollLeft', 'centered'].includes(action.state)
+      ![
+        'text',
+        'attribute',
+        'scrollLeft',
+        'centered',
+        'visible',
+        'hidden',
+        'value',
+        'checked',
+      ].includes(action.state)
     )
       continue;
     const observed = steps[index]?.observed;
     if (!['string', 'number', 'boolean'].includes(typeof observed)) continue;
-    const key = JSON.stringify([action.selector, action.state, action.attribute ?? '']);
+    const key = JSON.stringify([
+      action.selector,
+      ['visible', 'hidden'].includes(action.state) ? 'visibility' : action.state,
+      action.attribute ?? '',
+    ]);
     const history = histories.get(key) ?? [];
     if (moving && history.length && history.at(-1) !== observed) {
       changed = true;
@@ -249,8 +297,8 @@ const passed =
   '本次交互修改已完成，并通过当前源码修订的浏览器动作与断言检查。本次验收范围为修改的交互。';
 
 /**
- * 原生检查点保存交互验收预算：一轮检查加最多两轮修复复验。
- * 通过即交付；失败或无进展有界返回明确未通过结论，不制造基础设施中断。
+ * 原生检查点累计无进展的验收失败；新的源码版本或更多已证实的断言允许复验。
+ * 通过即交付，不制造基础设施中断或以总检查次数截断有效修复。
  */
 export function createIncrementalVerificationMiddleware(input: {
   admissionId?: string;
@@ -435,9 +483,13 @@ export function createIncrementalVerificationMiddleware(input: {
             if (!call) continue;
             current.seen = [...current.seen, result.tool_call_id].slice(-128);
             current.sinceInspection++;
-            const progress = progressKey(call, result);
-            if (progress && !current.progress.includes(progress)) {
-              current.progress = [...current.progress, progress].slice(-256);
+            const progress = progressKeys(call, result, current).filter(
+              (key) => !current.progress.includes(key),
+            );
+            if (progress.length) {
+              current.progress = [...current.progress, ...progress].slice(-256);
+              current.repeatedFailures = 0;
+              if (call.name !== 'read_file') current.bestMatchedAssertions = 0;
               current.sinceInspection = 0;
               current.verificationOnly = false;
               current.reminders = 0;
@@ -478,8 +530,17 @@ export function createIncrementalVerificationMiddleware(input: {
             current.verificationOnly = false;
             current.inspections++;
             current.sinceInspection = 0;
+            current.inspectedEntry = undefined;
+            let matched = 0;
             try {
               const report = JSON.parse(result.text);
+              if (
+                result.status !== 'error' &&
+                typeof report.entryPath === 'string' &&
+                report.entryPath.length <= 512
+              )
+                current.inspectedEntry = report.entryPath;
+              const validPlan = satisfiesInteractionPlan(current.text, call.args.actions);
               current.passed =
                 result.status !== 'error' &&
                 report.ok === true &&
@@ -498,8 +559,10 @@ export function createIncrementalVerificationMiddleware(input: {
                     ].includes(error.code ?? ''),
                 ) &&
                 !report.missingAssets?.length &&
-                satisfiesInteractionPlan(current.text, call.args.actions) &&
+                validPlan &&
                 interactionStateEvidence(current.text, call.args.actions, report.interaction.steps);
+              if (result.status !== 'error' && report.ok === true && validPlan)
+                matched = matchedAssertions(call.args.actions, report.interaction?.steps);
               if (current.passed && Number.isSafeInteger(report.fileRevision))
                 current.actionRevision = report.fileRevision;
               current.problems = current.passed
@@ -509,7 +572,7 @@ export function createIncrementalVerificationMiddleware(input: {
                       ? '浏览器预览或动作执行不可用，请核对预览诊断。'
                       : report.interaction?.passed !== true
                         ? '实际浏览器动作或预期状态断言未通过，请核对工具返回的失败步骤。'
-                        : !satisfiesInteractionPlan(current.text, call.args.actions) ||
+                        : !validPlan ||
                             !interactionStateEvidence(
                               current.text,
                               call.args.actions,
@@ -522,6 +585,10 @@ export function createIncrementalVerificationMiddleware(input: {
               current.passed = false;
               current.problems = ['无法读取可信的浏览器动作验收结果。'];
             }
+            if (current.passed || matched > current.bestMatchedAssertions)
+              current.repeatedFailures = 0;
+            if (!current.passed) current.repeatedFailures++;
+            current.bestMatchedAssertions = Math.max(current.bestMatchedAssertions, matched);
           }
         }
         // 同批并行修改和截图不能证明最后保存的源码已通过，要求对新修订单独复验。
@@ -556,7 +623,7 @@ export function createIncrementalVerificationMiddleware(input: {
           }
           return terminal(current);
         }
-        if (current.inspections >= 3) return terminal(current);
+        if (current.repeatedFailures >= 3) return terminal(current);
         if (current.sinceInspection >= 8) {
           if (current.verificationOnly && !current.pendingInspection)
             return terminal({
