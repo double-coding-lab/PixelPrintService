@@ -1689,3 +1689,106 @@ h2 {
     font-size: 11px;
   }
 }
+
+/* Long plugin panels preview at a consistent height and link to the full original. */
+.plugin-showcase {
+  margin-top: 52px;
+}
+.plugin-showcase-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.plugin-showcase-heading h3 {
+  font-size: 23px;
+  letter-spacing: -0.5px;
+}
+.plugin-showcase-heading p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.plugin-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.plugin-shot {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.plugin-shot-link {
+  position: relative;
+  display: block;
+  height: 440px;
+  overflow: hidden;
+  padding: 24px 24px 0;
+  background: #edf1f8;
+}
+.plugin-shot-link::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 55px;
+  content: '';
+  background: linear-gradient(transparent, #edf1f8);
+  pointer-events: none;
+}
+.plugin-shot img {
+  width: min(100%, 340px);
+  height: auto;
+  margin: 0 auto;
+  border: 1px solid #dfe5f0;
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 12px 36px #23345214;
+}
+.plugin-shot figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px;
+  background: #fff;
+}
+.plugin-shot strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.plugin-shot small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.plugin-shot figcaption a {
+  flex: none;
+  color: var(--blue);
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .plugin-showcase {
+    margin-top: 36px;
+  }
+  .plugin-showcase-heading {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .plugin-showcase-heading h3 {
+    font-size: 21px;
+  }
+  .plugin-gallery {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .plugin-shot-link {
+    height: 360px;
+    padding: 18px 18px 0;
+  }
+  .plugin-shot figcaption {
+    padding: 18px;
+  }
+}
