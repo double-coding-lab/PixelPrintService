@@ -1,7 +1,7 @@
 import type { ImageVariants } from '../images/variants';
 import type { StorageFileObject } from '@/hooks/tools/storage';
 import { runtimeCoverIds } from './runtimeCover';
-import { forkPublishedSession, type ForkInput, type ForkOptions } from './fork';
+import { forkPublishedSession, forkSession, type ForkInput, type ForkOptions } from './fork';
 import { contentModel, resolveTextContent } from '../content/runtime';
 import { findOrderedRows } from '../utils/orderedRead';
 import { publicOverviewPayload, timelineSummaryPayload, type TimelineView } from './overview';
@@ -237,6 +237,9 @@ export function createSharingService(
   return {
     fork(userId: string, shareId: string, input: ForkInput, creatorName?: string) {
       return forkPublishedSession(mysql, userId, shareId, input, options, creatorName);
+    },
+    forkSession(userId: string, sessionId: string, input: ForkInput, creatorName?: string) {
+      return forkSession(mysql, userId, { sessionId }, input, options, creatorName);
     },
     /** 状态沿用私有访问权限，历史个人会话与发布写入使用同一授权规则。 */
     async status(eid: string, sessionId: string) {

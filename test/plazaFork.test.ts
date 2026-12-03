@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { Op, Sequelize } from 'sequelize';
-import { forkPublishedSession, type ForkInput } from '../src/functions/d2c/sharing/fork';
+import {
+  forkSession,
+  forkPublishedSession,
+  type ForkInput,
+} from '../src/functions/d2c/sharing/fork';
 import { createSharingService } from '../src/functions/d2c/sharing/service';
 import { SessionError } from '../src/functions/d2c/session/access';
 import { sameUser } from '../src/functions/d2c/team/access';
@@ -114,7 +118,9 @@ function fixture() {
     });
   }
   function select(table: string, options: Row): Row[] {
-    const rows = tables[table].filter((row) => !row.deletedAt && match(row, options.where));
+    const rows = tables[table].filter(
+      (row) => (options.paranoid === false || !row.deletedAt) && match(row, options.where),
+    );
     for (const [key, direction] of [...(options.order ?? [])].reverse())
       rows.sort(
         (a, b) =>
@@ -282,6 +288,11 @@ function fixture() {
         { ...input, ...patch },
         { personalModelCredential },
       ),
+    direct: (patch: Partial<ForkInput> = {}) =>
+      createSharingService(mysql, {
+        binary: () => assert.fail('fork must not download binary objects'),
+        personalModelCredential,
+      }).forkSession('viewer', 'source-session', { ...input, ...patch }),
     beforeTransaction: (fn: () => void) => {
       beforeTransaction = fn;
     },
@@ -821,4 +832,163 @@ test('external text is rebound to the new scope and private file/attachment read
     rejects(404, 'WORKSPACE_NOT_FOUND'),
   );
   assert.equal(downloads, 1);
+});
+
+/** The source is an unpublished team session, accessed through normal workspace membership. */
+function accessibleFixture() {
+  const f = fixture();
+  f.tables.D2cSessionShare.length = 0;
+  f.tables.D2cWorkspace[0].teamId = 'team';
+  f.tables.D2cCredential.push({
+    credentialId: 'own-model',
+    ownerUserId: 'viewer',
+    kind: 'model',
+    status: 'active',
+  });
+  return f;
+}
+
+test('accessible session forks its committed files, completed messages and scoped attachments without publication', async () => {
+  const f = accessibleFixture();
+  const file = f.file('src/App.tsx', 'stable source');
+  f.file('draft.md', 'private state', 'internal');
+  f.attachment();
+  f.message(2, `/api/d2c/sessions/source-session/files/${file.fileId}`);
+  f.message(3, 'unfinished', { completed: false });
+  f.message(4, 'tool details', { kind: 'tool' });
+  const [first, retry] = await Promise.all([f.direct(), f.direct()]);
+  assert.deepEqual(retry, first);
+  assert.equal(f.tables.D2cSession.length, 2);
+  const copy = f.tables.D2cSession[1];
+  assert.equal(copy.figmaUrl, f.tables.D2cSession[0].figmaUrl);
+  assert.equal(copy.credentialId, f.input.credentialId);
+  assert.equal(copy.createdUserId, 'viewer');
+  assert.equal(copy.activeRunId, null);
+  assert.equal(copy.contextSummary, null);
+  assert.deepEqual(copy.validationState, { status: 'not_checked' });
+  assert.equal(copy.modelCredentialId, 'own-model');
+  const files = f.tables.D2cFile.filter((row) => row.sessionId === first.sessionId);
+  assert.deepEqual(
+    files.map((row) => [row.path, row.content]),
+    [['src/App.tsx', 'stable source']],
+  );
+  assert.notEqual(files[0].fileId, file.fileId);
+  const messages = f.tables.D2cTimeline.filter((row) => row.sessionId === first.sessionId);
+  assert.equal(messages.length, 3);
+  assert.deepEqual(messages[0].sdkItem.forkSource, {
+    sessionId: 'source-session',
+    fileRevision: 7,
+    throughSeq: 9,
+  });
+  assert.equal(
+    messages[2].displayPayload.text,
+    `/api/d2c/sessions/${first.sessionId}/files/${files[0].fileId}`,
+  );
+  const image = f.tables.D2cMessageAttachment.find((row) => row.sessionId === first.sessionId)!;
+  assert.equal(image.userId, 'viewer');
+  assert.equal(
+    messages[1].displayPayload.attachments[0].url,
+    `/api/d2c/sessions/${first.sessionId}/attachments/${image.attachmentId}`,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(messages),
+    /PRIVATE_SDK_HISTORY|unfinished|tool details|source-run|author-figma|author-model/,
+  );
+  assert.ok(!f.queries.some((q) => q.table === 'D2cSessionShare'));
+  assert.ok(
+    f.queries.some(
+      (q) =>
+        q.table === 'D2cSession' &&
+        q.options.where.sessionId === 'source-session' &&
+        q.options.lock,
+    ),
+  );
+  f.tables.D2cTeamMember.length = 0;
+  await assert.rejects(f.direct(), rejects(404, 'WORKSPACE_NOT_FOUND'));
+});
+
+test('session fork rechecks membership, credentials and both snapshot cursors before committing', async (t) => {
+  for (const axis of ['membership', 'credential', 'fileRevision', 'timelineSeq', 'model']) {
+    await t.test(axis, async () => {
+      const f = accessibleFixture();
+      f.file();
+      f.message(1, 'first');
+      f.beforeTransaction(() => {
+        if (axis === 'membership') f.tables.D2cTeamMember.length = 0;
+        else if (axis === 'credential') f.tables.D2cCredential[0].status = 'revoked';
+        else if (axis === 'model') f.tables.D2cCredential[1].status = 'revoked';
+        else {
+          f.tables.D2cSession[0][axis]++;
+          if (axis === 'fileRevision') {
+            const content = 'revised file';
+            Object.assign(f.tables.D2cFile[0], {
+              content,
+              size: Buffer.byteLength(content),
+              sha256: sha(content),
+            });
+          }
+        }
+      });
+      await assert.rejects(
+        f.direct(),
+        axis === 'membership'
+          ? rejects(404, 'WORKSPACE_NOT_FOUND')
+          : axis === 'credential'
+            ? rejects(422, 'CREDENTIAL_UNAVAILABLE')
+            : axis === 'model'
+              ? rejects(422, 'MODEL_CREDENTIAL_UNAVAILABLE')
+              : rejects(409, 'SOURCE_CHANGED'),
+      );
+      assert.equal(f.tables.D2cSession.length, 1);
+      if (axis === 'fileRevision' || axis === 'timelineSeq') {
+        f.beforeTransaction(() => {});
+        f.message(10, 'latest');
+        f.tables.D2cSession[0].timelineSeq = 10;
+        const next = await f.direct();
+        if (axis === 'fileRevision') {
+          const file = f.tables.D2cFile.find((row) => row.sessionId === next.sessionId);
+          assert.equal(file?.content, 'revised file');
+        }
+        const history = f.tables.D2cTimeline.filter((row) => row.sessionId === next.sessionId);
+        assert.equal(history.at(-1)?.displayPayload.text, 'latest');
+        assert.equal(
+          history[0].sdkItem.forkSource.fileRevision,
+          f.tables.D2cSession[0].fileRevision,
+        );
+      }
+    });
+  }
+});
+
+test('sharing a private source grants no session fork permission; interrupted copy rolls back and retries', async () => {
+  const f = fixture();
+  await assert.rejects(f.direct(), rejects(404, 'WORKSPACE_NOT_FOUND'));
+  f.tables.D2cWorkspace[0].createdUserId = 'viewer';
+  f.tables.D2cCredential.push({
+    credentialId: 'own-model',
+    ownerUserId: 'viewer',
+    kind: 'model',
+    status: 'active',
+  });
+  f.file();
+  f.attachment();
+  f.failWrite('D2cTimeline');
+  await assert.rejects(f.direct(), /injected/);
+  assert.equal(f.tables.D2cSession.length, 1);
+  assert.equal(f.tables.D2cFile.length, 1);
+  assert.equal(f.tables.D2cMessageAttachment.length, 1);
+  f.failWrite();
+  const direct = await f.direct();
+  const plaza = await f.fork();
+  assert.notEqual(direct.sessionId, plaza.sessionId);
+  assert.equal((await f.direct()).sessionId, direct.sessionId);
+});
+
+test('a retry after branch deletion cannot recreate it or return an unusable session', async () => {
+  const f = accessibleFixture();
+  const first = await f.direct();
+  f.tables.D2cSession.find((row) => row.sessionId === first.sessionId)!.deletedAt = new Date();
+  await assert.rejects(f.direct(), rejects(409, 'FORK_DELETED'));
+  const next = await f.direct({ clientRequestId: randomUUID() });
+  assert.notEqual(next.sessionId, first.sessionId);
 });

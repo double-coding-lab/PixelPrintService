@@ -1,6 +1,7 @@
 import { scriptFailureFacts } from '../../../src/shared/failureDetails';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
+import ForkSession from './ForkSession';
 import SessionSharing from './SessionSharing';
 import { findPagedEntry, revealPagedOverview } from './pagedContent';
 import React, {
@@ -133,12 +134,16 @@ export default function SessionPanel({
   workspaceId,
   onDirty,
   onBusy,
+  blocked,
+  onOpenSession,
   onNameChange,
 }: {
   sessionId: string;
   workspaceId: string;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
+  blocked?: boolean;
+  onOpenSession?: (workspaceId: string, sessionId: string) => void;
   onNameChange?: (sessionId: string, name: string) => void;
 }) {
   const confirm = useConfirm();
@@ -357,9 +362,10 @@ export default function SessionPanel({
       }
     } else if (list && followLatest.current) list.scrollTop = list.scrollHeight;
   }, [entries, loadedSessionId]);
+  const hasDraft = !!prompt || answerDirty || images.length > 0;
   useEffect(() => {
-    onDirty(!!prompt || answerDirty || images.length > 0);
-  }, [prompt, answerDirty, images.length, onDirty]);
+    onDirty(hasDraft);
+  }, [hasDraft, onDirty]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -703,6 +709,19 @@ export default function SessionPanel({
           </span>
         </div>
         <div className="session-heading-actions">
+          {session && onOpenSession && (
+            <span title={hasDraft ? '请先发送或清除未提交的内容，再创建分支' : undefined}>
+              <ForkSession
+                source={{ kind: 'session', id: sessionId }}
+                sourceName={session.name}
+                preferredWorkspaceId={workspaceId}
+                requireModelCredential
+                disabled={blocked || hasDraft || editingName}
+                onBusy={onBusy}
+                onOpenSession={onOpenSession}
+              />
+            </span>
+          )}
           <SessionSharing key={sessionId} sessionId={sessionId} />
           <Button
             type="text"

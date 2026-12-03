@@ -1,5 +1,6 @@
+import { deadlockTransaction } from '@/common/deadlockTransaction';
 import { createHash, randomUUID } from 'node:crypto';
-import { Op, type Sequelize, type CreationAttributes } from 'sequelize';
+import { Op, type Transaction, type Sequelize, type CreationAttributes } from 'sequelize';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cCredential } from '@/models/D2cCredential';
@@ -13,12 +14,13 @@ import {
   type PreparedText,
 } from '../content/runtime';
 import {
+  ownedSession,
   ownedWorkspace,
   requireIdentifier,
   requireRevision,
   SessionError,
 } from '../session/access';
-import { displayPayload } from '../session/service';
+import { displayPayload, figmaAddress } from '../session/service';
 import { sameUser } from '../team/access';
 import { assertArtifactPath } from '../utils/paths';
 import { findOrderedRows } from '../utils/orderedRead';
@@ -97,15 +99,22 @@ function publicFigma(messages: Array<{ text: string }>) {
   return null;
 }
 
-/**
- * 冻结公开聊天与产物，创建当前用户的独立空闲会话。
- * 外置文本准备在短事务前完成，提交时锁定双方工作区并复核发布和源码修订。
- * 仅复制重新投影的普通消息，不复制SDK工具历史、检查点、队列、原凭据或执行状态。
- */
 export async function forkPublishedSession(
   mysql: Sequelize,
   userId: string,
   shareId: string,
+  input: ForkInput,
+  options: ForkOptions = {},
+  creatorName?: string,
+) {
+  return forkSession(mysql, userId, { shareId }, input, options, creatorName);
+}
+
+/** 两种入口共用复制流程。只有分享入口按发布令牌授权。 */
+export async function forkSession(
+  mysql: Sequelize,
+  userId: string,
+  from: { shareId: string } | { sessionId: string },
   input: ForkInput,
   options: ForkOptions = {},
   creatorName?: string,
@@ -130,18 +139,35 @@ export async function forkPublishedSession(
     throw new SessionError(403, 'PERSONAL_WORKSPACE_REQUIRED', '请选择自己的个人工作区');
   if (workspace.status !== 'ready' || !workspace.activeResourceRevisionId)
     throw new SessionError(409, 'WORKSPACE_NOT_READY', '工作区尚未就绪');
+  const direct = 'sessionId' in from;
+  function readSource(transaction?: Transaction) {
+    return direct
+      ? ownedSession(mysql, userId, from.sessionId, transaction, transaction ? 'write' : 'read')
+      : publishedSession(mysql, userId, from.shareId, transaction);
+  }
   const sessionId = forkSessionId([
-    'plaza-fork',
+    direct ? 'session-fork' : 'plaza-fork',
     userId,
-    shareId,
+    direct ? from.sessionId : from.shareId,
     input.workspaceId,
     input.clientRequestId,
   ]);
-  const existing = await sessions.findOne({
-    where: { sessionId, workspaceId: input.workspaceId, createdUserId: userId },
-  });
-  if (existing) return summary(existing);
-  const source = await publishedSession(mysql, userId, shareId);
+  async function previousFork(transaction?: Transaction) {
+    const row = await sessions.findOne({
+      where: { sessionId, workspaceId: input.workspaceId, createdUserId: userId },
+      paranoid: !direct,
+      transaction,
+      ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
+    });
+    if (!row) return null;
+    if (direct) await readSource(transaction);
+    if (row.deletedAt)
+      throw new SessionError(409, 'FORK_DELETED', '该请求创建的分支已删除，请重新发起创建');
+    return summary(row);
+  }
+  const existing = await previousFork();
+  if (existing) return existing;
+  const source = await readSource();
   const ownCredential = await credentials.findOne({
     where: {
       credentialId: input.credentialId,
@@ -160,7 +186,7 @@ export async function forkPublishedSession(
   requireRevision(source.session.fileRevision);
   requireRevision(source.session.timelineSeq);
   const defaultName =
-    (source.session.name || '广场作品')
+    (source.session.name || (direct ? '会话' : '广场作品'))
       .replace(/[\u0000-\u001f\u007f]/g, ' ')
       .trim()
       .slice(0, 193) + ' · 分支';
@@ -249,7 +275,7 @@ export async function forkPublishedSession(
       };
       historyBytes += Buffer.byteLength(JSON.stringify(value));
       if (messages.length >= 10000 || historyBytes > 16 * 1024 * 1024)
-        throw new SessionError(413, 'FORK_TOO_LARGE', '来源公开对话超过分支复制限额');
+        throw new SessionError(413, 'FORK_TOO_LARGE', '来源对话超过分支复制限额');
       messages.push({ ...value, messageId: row.messageId });
     }
     const next = rows.at(-1)!.seq!;
@@ -261,7 +287,7 @@ export async function forkPublishedSession(
   const sourceMessageIds = new Set(messages.map((message) => message.messageId));
   const entries: Array<Record<string, any>> = [];
   const provenance = {
-    shareId,
+    ...from,
     fileRevision: source.session.fileRevision,
     throughSeq: source.session.timelineSeq,
   };
@@ -299,7 +325,9 @@ export async function forkPublishedSession(
   };
   addMessage(
     'assistant',
-    `此会话基于广场作品《${source.session.name || '未命名作品'}》创建独立分支。来源：/plaza/${shareId}；文件修订 r${source.session.fileRevision}，公开对话截至序号 ${source.session.timelineSeq}。历史正文仅作上下文，原作者的凭据、工具执行状态与检查点未继承。`,
+    direct
+      ? `此会话基于《${source.session.name || '未命名会话'}》创建分支。来源文件修订 r${source.session.fileRevision}，对话截至序号 ${source.session.timelineSeq}。`
+      : `此会话基于广场作品《${source.session.name || '未命名作品'}》创建独立分支。来源：/plaza/${from.shareId}；文件修订 r${source.session.fileRevision}，公开对话截至序号 ${source.session.timelineSeq}。历史正文仅作上下文，原作者的凭据、工具执行状态与检查点未继承。`,
     [],
     { forkSource: provenance },
   );
@@ -367,7 +395,7 @@ export async function forkPublishedSession(
     const messageId = addMessage(message.role, text, refs);
     copiedAttachments.push(...attachmentRows.map((row) => ({ ...row, messageId })));
   }
-  return mysql.transaction(async (transaction) => {
+  async function commit(transaction: Transaction) {
     // 同时锁双方工作区，按稳定标识排序，保持跨工作区分支的锁序一致。
     await workspaces.findAll({
       where: {
@@ -388,18 +416,19 @@ export async function forkPublishedSession(
       !target.activeResourceRevisionId
     )
       throw new SessionError(409, 'WORKSPACE_NOT_READY', '个人工作区状态已变化');
-    const repeated = await sessions.findOne({
-      where: { sessionId, workspaceId: input.workspaceId, createdUserId: userId },
-      transaction,
-    });
-    if (repeated) return summary(repeated);
-    const current = await publishedSession(mysql, userId, shareId, transaction);
+    const repeated = await previousFork(transaction);
+    if (repeated) return repeated;
+    const current = await readSource(transaction);
     if (
       current.session.sessionId !== source.session.sessionId ||
       current.session.workspaceId !== source.session.workspaceId ||
+      (direct &&
+        (current.session.timelineSeq !== source.session.timelineSeq ||
+          current.session.target !== source.session.target ||
+          current.session.figmaUrl !== source.session.figmaUrl)) ||
       current.session.fileRevision !== source.session.fileRevision
     )
-      throw new SessionError(409, 'SOURCE_CHANGED', '来源代码已更新，请重新创建分支');
+      throw new SessionError(409, 'SOURCE_CHANGED', '来源会话已更新，请重试创建分支');
     const credential = await credentials.findOne({
       where: {
         credentialId: input.credentialId,
@@ -408,9 +437,25 @@ export async function forkPublishedSession(
         status: 'active',
       },
       transaction,
+      lock: transaction.LOCK.UPDATE,
     });
     if (!credential || credential.ownerUserId !== userId || credential.status !== 'active')
       throw new SessionError(422, 'CREDENTIAL_UNAVAILABLE', '请先配置自己的 Figma Token');
+    if (direct) {
+      const model = await credentials.findOne({
+        where: {
+          credentialId: personalModelId,
+          ownerUserId: userId,
+          kind: 'model',
+          status: 'active',
+        },
+        attributes: ['credentialId'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!model?.credentialId)
+        throw new SessionError(422, 'MODEL_CREDENTIAL_UNAVAILABLE', '请先配置自己的模型 Token');
+    }
     const session = await sessions.create(
       {
         sessionId,
@@ -419,7 +464,9 @@ export async function forkPublishedSession(
         creatorName: creatorName?.trim().slice(0, 100) || null,
         name,
         target: source.session.target,
-        figmaUrl: publicFigma(messages),
+        figmaUrl: direct
+          ? figmaAddress(source.session.figmaUrl ?? undefined)
+          : publicFigma(messages),
         credentialId: input.credentialId,
         ...(personalModelId ? { modelCredentialId: personalModelId } : {}),
         fileRevision: preparedFiles.length ? 1 : 0,
@@ -436,5 +483,6 @@ export async function forkPublishedSession(
       await attachments.bulkCreate(copiedAttachments as never, { transaction });
     await timeline.bulkCreate(entries as never, { transaction });
     return summary(session);
-  });
+  }
+  return deadlockTransaction(mysql, commit, { retryDeadlocks: true });
 }

@@ -126,7 +126,7 @@ export function PublicSession({
           {onOpenSession && (
             <span title={dirty ? '请先保存或放弃当前未保存的编辑，再创建分支' : undefined}>
               <ForkSession
-                shareId={shareId}
+                source={{ kind: 'plaza', id: shareId }}
                 sourceName={detail.name}
                 requireModelCredential
                 disabled={navigationDisabled || dirty || editorBusy}

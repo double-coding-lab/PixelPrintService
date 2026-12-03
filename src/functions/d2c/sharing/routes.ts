@@ -8,6 +8,14 @@ import type { createSharingService } from './service';
 import type { createSavedWorkService } from '../savedWork/service';
 
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+const forkBody = z
+  .object({
+    workspaceId: identifier,
+    credentialId: identifier,
+    clientRequestId: z.string().uuid(),
+    name: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
 const parameters = z.object({ id: identifier, editId: identifier });
 const revision = z.number().int().min(1).max(4294967294);
 const entryPath = z.string().min(1).max(1024).optional();
@@ -103,17 +111,19 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
       data: await (await services.sharing()).get((await request.getUser()).userId, id),
     });
   });
+  app.post('/sessions/:id/fork', async (request) => {
+    const { id } = parameters.omit({ editId: true }).parse(request.params);
+    const input = forkBody.parse(request.body);
+    const user = await request.getUser();
+    return responseData.success({
+      data: await (
+        await services.sharing()
+      ).forkSession(user.userId, id, input, user.name || undefined),
+    });
+  });
   app.post('/plaza/sessions/:id/forks', async (request) => {
     const { id } = parameters.omit({ editId: true }).parse(request.params);
-    const input = z
-      .object({
-        workspaceId: identifier,
-        credentialId: identifier,
-        clientRequestId: z.string().uuid(),
-        name: z.string().trim().min(1).max(200).optional(),
-      })
-      .strict()
-      .parse(request.body);
+    const input = forkBody.parse(request.body);
     return responseData.success({
       data: await (await services.sharing()).fork((await request.getUser()).userId, id, input),
     });

@@ -5,8 +5,9 @@ import { data, errorMessage, id, page } from './api';
 import type { Credential, Session, Workspace } from './types';
 
 type ForkSessionProps = {
-  shareId: string;
+  source: { kind: 'plaza' | 'session'; id: string };
   sourceName: string;
+  preferredWorkspaceId?: string;
   disabled?: boolean;
   requireModelCredential?: boolean;
   onBusy?: (value: boolean) => void;
@@ -28,8 +29,9 @@ export default function ForkSession(props: ForkSessionProps) {
 
 /** 仅选择本人就绪个人工作区，复制后沿工作台现有导航进入空闲会话。 */
 function ForkDialog({
-  shareId,
+  source,
   sourceName,
+  preferredWorkspaceId,
   disabled,
   requireModelCredential = false,
   onBusy,
@@ -39,7 +41,7 @@ function ForkDialog({
   const [clientRequestId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState(() => `${sourceName.slice(0, 197)} 分支`);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [workspaceId, setWorkspaceId] = useState('');
+  const [workspaceId, setWorkspaceId] = useState(preferredWorkspaceId ?? '');
   const [credential, setCredential] = useState<Credential | null>(null);
   const [modelCredential, setModelCredential] = useState<Credential | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,7 +112,7 @@ function ForkDialog({
     return () => controller.abort();
   }, [reload, requireModelCredential]);
 
-  /** 提交前重取本人的凭据 ID，服务端仍须核对工作区、凭据归属和源公开状态。 */
+  /** 提交前重取本人的凭据 ID，服务端核对来源访问权限、目标工作区和凭据归属。 */
   async function submit() {
     if (
       pendingRef.current ||
@@ -146,7 +148,11 @@ function ForkDialog({
           throw new Error('请先在页面顶部的「模型凭据」中保存本人的模型 Token，再重新检查');
         }
       }
-      created = await data<typeof created>(`/plaza/sessions/${id(shareId)}/forks`, {
+      const path =
+        source.kind === 'session'
+          ? `/sessions/${id(source.id)}/fork`
+          : `/plaza/sessions/${id(source.id)}/forks`;
+      created = await data<typeof created>(path, {
         method: 'POST',
         body: JSON.stringify({
           workspaceId,
@@ -256,8 +262,10 @@ function ForkDialog({
           重新检查工作区和凭据
         </Button>
         <p className="muted">
-          将复制公开聊天和当前代码，在你的工作区独立继续，使用你自己的 Figma 凭据
-          {requireModelCredential ? '和模型 Token' : ''}。源作品保持不变。
+          {source.kind === 'session'
+            ? '将复制当前会话最新保存的对话和代码到你的工作区。分支使用你自己的 Figma 凭据'
+            : '将复制公开聊天和当前代码，在你的工作区独立继续，使用你自己的 Figma 凭据'}
+          {requireModelCredential ? '和模型 Token' : ''}。
         </p>
       </div>
     </Modal>

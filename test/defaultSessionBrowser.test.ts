@@ -22,7 +22,7 @@ type Route = {
   }): Promise<void>;
 };
 
-/** 默认会话入口复用真实工作台与路由，仅隔离会话正文和业务接口。 */
+/** 默认会话入口复用真实工作台与路由，仅隔离产物面板和业务接口。 */
 test(
   '进入工作区默认会话、深链保留、返回历史、空态与过期响应隔离',
   {
@@ -46,19 +46,14 @@ test(
         {
           name: 'isolated-editor',
           setup(builder) {
-            builder.onResolve({ filter: /^\.\/CodeEditor$/ }, () => ({
-              path: 'editor',
-              namespace: 'stub',
-            }));
-            builder.onResolve({ filter: /^\.\/SessionPanel$/ }, () => ({
-              path: 'session',
-              namespace: 'stub',
-            }));
-            builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
-              contents:
-                args.path === 'session'
-                  ? 'import React,{useState} from "react";export default function Session(p){const [v,set]=useState("");return <input aria-label="测试会话草稿" value={v} onChange={e=>{set(e.target.value);p.onDirty(!!e.target.value)}}/>}'
-                  : 'export default function Editor(){return null}',
+            builder.onResolve(
+              {
+                filter: /^\.\/(CodeEditor|FilesPanel|SessionCaptainPanel|ExecutionProgress)$/,
+              },
+              (args) => ({ path: args.path, namespace: 'stub' }),
+            );
+            builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+              contents: 'export default function Stub(){return null}',
               loader: 'tsx',
               resolveDir: root,
             }));
@@ -100,6 +95,12 @@ test(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.setDefaultTimeout(8000);
+    await page.addInitScript(() => {
+      (window as any).EventSource = class {
+        addEventListener() {}
+        close() {}
+      };
+    });
     const workspace = (workspaceId: string) => ({
       workspaceId,
       name: workspaceId,
@@ -110,6 +111,7 @@ test(
       createdEid: 'owner',
       createdUserId: 'owner',
     });
+    const branches = new Map<string, { sessionId: string; name: string; target: string }>();
     const sessions = (workspaceId: string) =>
       workspaceId === 'empty'
         ? []
@@ -119,6 +121,11 @@ test(
           ];
     let retryFailure = true;
     let writes = 0;
+    const forkRequests: Record<string, unknown>[] = [];
+    const unexpectedWrites: string[] = [];
+    let currentWorkspaceReady = true;
+    let modelConfigured = false;
+
     await page.route('**/auth/me', (route: Route) =>
       route.fulfill({
         json: {
@@ -133,11 +140,54 @@ test(
       const req = route.request();
       const path = new URL(req.url()).pathname.slice('/api/d2c'.length);
       if (req.method() !== 'GET' && /^\/workspaces\/[^/]+\/sessions$/.test(path)) writes++;
+      const send = (data: unknown) => route.fulfill({ json: { success: true, data } });
+      if (req.method() === 'POST' && path === '/sessions/one-old/fork') {
+        forkRequests.push(req.postDataJSON());
+        if (forkRequests.length === 1) {
+          return route.fulfill({
+            status: 409,
+            json: { success: false, resultMessage: '会话进度已更新，请重试' },
+          });
+        }
+        const body = req.postDataJSON();
+        const workspaceId = String(body.workspaceId);
+        const sessionId = workspaceId + '-branch';
+        branches.set(workspaceId, { sessionId, name: String(body.name), target: 'h5' });
+        return send({ workspaceId, sessionId });
+      }
+      if (req.method() !== 'GET' && path !== '/users/resolve') unexpectedWrites.push(path);
+      if (/^\/sessions\/[^/]+$/.test(path) && path !== '/sessions/active') {
+        const sessionId = path.split('/')[2];
+        return send({
+          sessionId,
+          workspaceId: sessionId.split('-')[0],
+          name: sessionId,
+          target: 'h5',
+          timelineSeq: 8,
+          fileRevision: 4,
+          figmaUrl: 'https://www.figma.com/design/fixture',
+        });
+      }
+      if (path.endsWith('/sharing'))
+        return send({ public: false, shareId: null, canManage: false });
+      if (path.endsWith('/timeline')) return send({ entries: [], nextSeq: 8, hasMore: false });
+      if (path.endsWith('/message-queue')) return send({ items: [] });
+      if (path === '/credentials/model/status')
+        return send({
+          configured: modelConfigured,
+          credentialId: modelConfigured ? 'own-model' : null,
+        });
+      if (path === '/credentials/figma/status')
+        return send({ configured: true, credentialId: 'own-design' });
       if (path === '/workspaces')
         return route.fulfill({
           json: {
             success: true,
-            rows: ['one', 'two', 'empty'].map(workspace),
+            rows: [
+              workspace('two'),
+              { ...workspace('one'), status: currentWorkspaceReady ? 'ready' : 'preparing' },
+              workspace('empty'),
+            ],
             total: 3,
           },
         });
@@ -153,6 +203,8 @@ test(
             });
           if (match[1] === 'slow') await new Promise((resolve) => setTimeout(resolve, 250));
           const rows = sessions(match[1]);
+          const branch = branches.get(match[1]);
+          if (branch) rows.unshift(branch);
           return route.fulfill({ json: { success: true, rows, total: rows.length } });
         }
         return route.fulfill({ json: { success: true, data: workspace(match[1]) } });
@@ -169,7 +221,8 @@ test(
     await page.locator('.workspace-home-row').first().waitFor();
     // Explicit session links preserve the requested session instead of selecting the first row.
     await page.goto(base + '/workbench/one/sessions/one-old');
-    await page.getByLabel('测试会话草稿').waitFor();
+    const draft = page.getByRole('textbox', { name: '给 Agent 的消息', exact: true });
+    await draft.waitFor();
     assert.equal(new URL(page.url()).pathname, '/workbench/one/sessions/one-old');
     await page.goto(base + '/workbench/empty');
     await page.getByRole('dialog', { name: '新建会话' }).waitFor();
@@ -190,5 +243,72 @@ test(
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(new URL(page.url()).pathname, '/workbench/two/sessions/two-new');
     assert.equal(writes, 0);
+    await page.goto(base + '/workbench/one/sessions/one-old');
+    await t.test('未发布会话从最新进度创建分支，失败可重试，成功进入目标工作区', async () => {
+      const fork = page.getByRole('button', { name: '创建分支并继续', exact: true });
+      await draft.fill('未发送的消息');
+      assert.equal(await fork.isDisabled(), true);
+      await draft.fill('');
+      await fork.click();
+      const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
+      await dialog.getByText(/当前会话最新保存的对话和代码/).waitFor();
+      const create = dialog.getByRole('button', { name: /创建分支$/ });
+      await dialog.getByText('需要本人的模型 Token', { exact: true }).waitFor();
+      assert.equal(await create.isDisabled(), true);
+      modelConfigured = true;
+      await dialog.getByRole('button', { name: '重新检查工作区和凭据' }).click();
+      const destination = dialog.getByLabel('个人工作区');
+      await destination.locator('option[value="one"]').waitFor({ state: 'attached' });
+      assert.equal(await destination.inputValue(), 'one');
+      await destination.selectOption('two');
+      await dialog.getByRole('button', { name: '重新检查工作区和凭据' }).click();
+      await page.waitForFunction(
+        () => !document.querySelector<HTMLSelectElement>('#fork-workspace')?.disabled,
+      );
+      assert.equal(await destination.inputValue(), 'two');
+      assert.equal(await dialog.getByLabel('分支名称').inputValue(), 'one-old 分支');
+      await create.click();
+      await dialog.getByText('会话进度已更新，请重试').waitFor();
+      assert.equal(new URL(page.url()).pathname, '/workbench/one/sessions/one-old');
+      await create.click();
+      await page.waitForURL(base + '/workbench/two/sessions/two-branch');
+      await draft.waitFor();
+      assert.equal(forkRequests.length, 2);
+      assert.deepEqual(forkRequests[1], forkRequests[0]);
+      assert.match(String(forkRequests[0].clientRequestId), /^[0-9a-f-]{36}$/i);
+      assert.deepEqual(forkRequests[0], {
+        clientRequestId: forkRequests[0].clientRequestId,
+        credentialId: 'own-design',
+        name: 'one-old 分支',
+        workspaceId: 'two',
+      });
+      assert.deepEqual(unexpectedWrites, []);
+      await page.goBack();
+      await page.waitForURL(base + '/workbench/one/sessions/one-old');
+    });
+    await t.test('在原工作区创建分支后，会话列表刷新并选中新分支', async () => {
+      await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
+      const destination = dialog.getByLabel('个人工作区');
+      await destination.locator('option[value="one"]').waitFor({ state: 'attached' });
+      assert.equal(await destination.inputValue(), 'one');
+      await dialog.getByLabel('分支名称').fill('同区分支');
+      await dialog.getByRole('button', { name: /创建分支$/ }).click();
+      await page.waitForURL(base + '/workbench/one/sessions/one-branch');
+      await page.getByRole('button', { name: /同区分支/, current: 'page' }).waitFor();
+      assert.notEqual(forkRequests[2].clientRequestId, forkRequests[0].clientRequestId);
+      assert.deepEqual(unexpectedWrites, []);
+    });
+    await t.test('当前工作区未就绪时预选首个可用个人工作区', async () => {
+      currentWorkspaceReady = false;
+      await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
+      const destination = dialog.getByLabel('个人工作区');
+      await destination.locator('option[value="two"]').waitFor({ state: 'attached' });
+      assert.equal(await destination.locator('option[value="one"]').count(), 0);
+      assert.equal(await destination.inputValue(), 'two');
+      await dialog.getByRole('button', { name: /取\s*消/ }).click();
+      assert.equal(forkRequests.length, 3);
+    });
   },
 );

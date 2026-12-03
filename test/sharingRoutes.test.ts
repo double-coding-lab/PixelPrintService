@@ -253,6 +253,11 @@ async function forkRouteFixture(userId = 'viewer') {
     prefix: '/api/d2c',
     sharing: async () =>
       ({
+        async forkSession(...args: unknown[]) {
+          calls.push(['session', ...args]);
+          if (failure) throw failure;
+          return { workspaceId: 'own-workspace', sessionId: 'from-session' };
+        },
         async fork(...args: unknown[]) {
           calls.push(args);
           if (failure) throw failure;
@@ -408,4 +413,33 @@ test('封面HTTP响应允许私有条件缓存，原图保留no-store，304不�
     401,
   );
   assert.deepEqual(anon.calls, []);
+});
+
+test('session fork route requires login, same-origin writes and a strict body; source is the session ID', async (t) => {
+  const f = await forkRouteFixture();
+  const anon = await forkRouteFixture('');
+  t.after(() => Promise.all([f.app.close(), anon.app.close()]).then(() => {}));
+  const req = { ...forkRequest, url: '/api/d2c/sessions/source-session/fork' };
+  assert.equal((await anon.app.inject({ ...req, headers })).statusCode, 401);
+  assert.equal((await f.app.inject(req)).statusCode, 403);
+  assert.equal(
+    (
+      await f.app.inject({
+        ...req,
+        headers,
+        payload: { ...req.payload, modelCredentialId: 'author-model' },
+      })
+    ).statusCode,
+    422,
+  );
+  assert.equal(f.calls.length, 0);
+  const response = await f.app.inject({ ...req, headers });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().data.sessionId, 'from-session');
+  assert.equal(response.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(f.calls[0].slice(0, 4), ['session', 'viewer', 'source-session', req.payload]);
+  f.fail(new SessionError(409, 'SOURCE_CHANGED', '来源会话已更新'));
+  const conflict = await f.app.inject({ ...req, headers });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal(conflict.json().data.reason, 'SOURCE_CHANGED');
 });

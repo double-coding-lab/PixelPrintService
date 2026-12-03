@@ -217,7 +217,7 @@ function sessionName(value: string) {
 }
 
 /** Figma 地址只保存官方 HTTPS 链接；禁止 URL 内嵌账号或凭据字段。 */
-function figmaAddress(value?: string) {
+export function figmaAddress(value?: string) {
   if (value === undefined) return null;
   try {
     const url = new URL(value);
@@ -343,9 +343,11 @@ export async function appendFileEvent(
     revision: number;
     fileRevision: number;
   },
+  origin?: { runId: string; messageId: string },
 ) {
   return appendSessionEvent(mysql, session, transaction, {
     kind: 'file_changed',
+    ...origin,
     displayPayload: { ...data },
   });
 }

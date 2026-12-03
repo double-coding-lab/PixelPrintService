@@ -21,6 +21,7 @@ export default function WorkspacePanel({
   workspaceId,
   sessionId,
   onSelect,
+  onOpenSession,
   onBack,
   onDirty,
   onBusy,
@@ -30,6 +31,7 @@ export default function WorkspacePanel({
   workspaceId: string;
   sessionId: string;
   onSelect: (sessionId: string, replace?: boolean) => void;
+  onOpenSession: (workspaceId: string, sessionId: string) => void;
   onBack?: () => void;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
@@ -519,6 +521,11 @@ export default function WorkspacePanel({
             workspaceId={workspaceId}
             onDirty={onDirty}
             onBusy={onBusy}
+            blocked={blocked}
+            onOpenSession={(destinationId, forkId) => {
+              if (destinationId === workspaceId) list.first();
+              onOpenSession(destinationId, forkId);
+            }}
             onNameChange={(id, name) => list.updateRow((row) => row.sessionId === id, { name })}
           />
         ) : (

@@ -53,7 +53,7 @@ test(
             return <><header className="app-header"><CredentialSettings/>
               {!figmaOnly&&<ModelCredentialSettings/>}
               <button disabled={busy} onClick={()=>navigation.current.navigate({view:'works'})}>作品库导航</button></header>
-              {route.view==='plaza'?(figmaOnly?<ForkSession shareId="share" sourceName="公开作品" disabled={busy} onBusy={changeBusy} onOpenSession={open}/>:<CommunityPanel kind="plaza" resourceId={route.resourceId} navigationDisabled={busy}
+              {route.view==='plaza'?(figmaOnly?<ForkSession source={{kind:'plaza',id:'share'}} sourceName="公开作品" disabled={busy} onBusy={changeBusy} onOpenSession={open}/>:<CommunityPanel kind="plaza" resourceId={route.resourceId} navigationDisabled={busy}
                 onSelect={resourceId=>navigation.current.navigate({view:'plaza',resourceId})}
                 onDirty={setDirty} onBusy={changeBusy} onOpenSession={open}/>):<p>已进入新会话</p>}</>;
           }
@@ -324,8 +324,12 @@ test(
     assert.equal(await create.isDisabled(), true);
     assert.equal(await dialog.locator('input[type="password"]').count(), 0);
     await close();
-    const modelSettings = page.locator('.credential').filter({ hasText: '连接模型' });
-    await modelSettings.locator('summary').click();
+    const modelSettings = page
+      .locator('form')
+      .filter({ has: page.getByRole('heading', { name: '连接模型' }) });
+    await page.getByRole('button', { name: '模型凭据', exact: true }).click();
+    await modelSettings.getByLabel('模型 Base URL').fill('https://example.test/v1');
+    await modelSettings.getByLabel('模型名称').fill('fixture-model');
     await modelSettings
       .getByLabel('模型 Token', { exact: true })
       .fill('offline-model-fixture-token');
@@ -334,7 +338,7 @@ test(
       () => document.querySelector<HTMLInputElement>('#model-token')?.value === '',
     );
     assert.equal(modelSaves, 1);
-    await modelSettings.locator('summary').click();
+    await page.getByRole('button', { name: '模型凭据', exact: true }).click();
 
     await open.click();
     await ready();
@@ -384,8 +388,10 @@ test(
     assert.equal(await dialog.locator('input[type="password"]').count(), 0);
     assert.equal(await create.isDisabled(), true);
     await close();
-    const figmaSettings = page.locator('.credential').filter({ hasText: '连接 Figma' });
-    await figmaSettings.locator('summary').click();
+    const figmaSettings = page
+      .locator('form')
+      .filter({ has: page.getByRole('heading', { name: '连接 Figma' }) });
+    await page.getByRole('button', { name: 'Figma 凭据', exact: true }).click();
     const token = page.getByLabel('Figma Token', { exact: true });
     await token.fill('offline-fixture-token');
     await figmaSettings.getByRole('button', { name: '保存凭据', exact: true }).click();
@@ -397,7 +403,7 @@ test(
       await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
       '{}',
     );
-    await figmaSettings.locator('summary').click();
+    await page.getByRole('button', { name: 'Figma 凭据', exact: true }).click();
 
     await open.click();
     await ready();
