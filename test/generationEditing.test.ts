@@ -18,7 +18,7 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const feedback = (code: string) => (error: unknown) =>
   error instanceof ToolIssue && error.feedback.code === code;
 
-test('局部替换沿用稳定保存、摘要冲突不写入，并发编辑只成功一次', async (t) => {
+async function editingFixture(t: Pick<import('node:test').TestContext, 'after'>) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'generation-edit-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const resources = path.join(root, 'resources');
@@ -57,6 +57,61 @@ test('局部替换沿用稳定保存、摘要冲突不写入，并发编辑只�
     assertLease: async () => {},
   });
   const file = 'pages/page/blocks/prize/index.scss';
+  return { file, runtime, workspace, saved };
+}
+
+test('同文件多处编辑按原始位置一次保存，失败整批回退，沿用子任务与路径权限', async (t) => {
+  const { file, runtime, workspace, saved } = await editingFixture(t);
+  const source = 'alpha beta beta gamma';
+  await runtime.tools.write(file, source);
+  const recorded: string[] = [];
+  const child = createSubagentTools(runtime.tools, 'ui', [file], undefined, async (path) => {
+    recorded.push(path);
+  });
+  const last = { oldText: 'gamma', newText: 'alpha' };
+  for (const oldText of ['absent', 'beta', 'amma', 'gamma']) {
+    await assert.rejects(
+      child.editMany!(file, [last, { oldText, newText: '' }], hash(source)),
+      feedback('EDIT_MATCH_INVALID'),
+    );
+  }
+  await assert.rejects(
+    child.editMany!(file, [last], hash('stale')),
+    feedback('EDIT_REVISION_CONFLICT'),
+  );
+  await assert.rejects(child.editMany!('pages/other.ts', [last], hash(source)));
+  await assert.rejects(
+    runtime.tools.editMany!('pp-d2c.config.json', [last], hash(source)),
+    feedback('FILE_WRITE_NOT_ALLOWED'),
+  );
+  assert.equal(createSubagentTools(runtime.tools, 'review').editMany, undefined);
+  assert.equal(await fs.readFile(path.join(workspace, file), 'utf8'), source);
+  assert.deepEqual(saved, [[file, source]]);
+  const edits = [last, { oldText: 'alpha', newText: '' }];
+  const outcomes = await Promise.allSettled([
+    child.editMany!(file, edits, hash(source)),
+    child.editMany!(file, edits, hash(source)),
+  ]);
+  const expected = ' beta beta alpha';
+  assert.equal(
+    outcomes[0].status === 'fulfilled' && JSON.parse(outcomes[0].value).sha256,
+    hash(expected),
+  );
+  assert.equal(
+    outcomes[1].status === 'rejected' && feedback('EDIT_REVISION_CONFLICT')(outcomes[1].reason),
+    true,
+  );
+  assert.deepEqual(saved, [
+    [file, source],
+    [file, expected],
+  ]);
+  assert.equal(await fs.readFile(path.join(workspace, file), 'utf8'), expected);
+  assert.deepEqual(recorded, [file]);
+  assert.deepEqual(child.pendingRuleChecks(), ['pages/page/blocks/prize']);
+});
+
+test('局部替换沿用稳定保存、摘要冲突不写入，并发编辑只成功一次', async (t) => {
+  const { file, runtime, workspace, saved } = await editingFixture(t);
   const original = '.title { color: red; }\n';
   await runtime.tools.write(file, original);
   assert.equal(JSON.parse(await runtime.tools.read(file, false, 0, 5)).sha256, hash(original));
@@ -115,6 +170,10 @@ test('局部替换沿用稳定保存、摘要冲突不写入，并发编辑只�
 
 test('SDK实际工具循环调用edit_file并返回短回执，不重写文件正文', async () => {
   const calls: unknown[] = [];
+  const edits = [
+    { oldText: 'blue', newText: 'green' },
+    { oldText: 'title', newText: 'heading' },
+  ];
   const output = [
     new AIMessage({
       content: '',
@@ -129,6 +188,12 @@ test('SDK实际工具循环调用edit_file并返回短回执，不重写文件�
             expectedSha256: hash('red'),
           },
         },
+      ],
+    }),
+    new AIMessage({
+      content: '',
+      tool_calls: [
+        { id: 'edit-2', name: 'edit_file', args: { path: 'pages/page/index.scss', edits } },
       ],
     }),
     new AIMessage('已调整'),
@@ -158,13 +223,20 @@ test('SDK实际工具循环调用edit_file并返回短回执，不重写文件�
       slices: async () => '',
       figma: async () => '',
       rules: async () => '',
+      editMany: async (...args) => {
+        calls.push(args);
+        return JSON.stringify({ ok: true, sha256: hash('green') });
+      },
       edit: async (...args) => {
         calls.push(args);
         return JSON.stringify({ ok: true, sha256: hash('blue') });
       },
     },
   });
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls, [
+    ['pages/page/index.scss', 'red', 'blue', hash('red')],
+    ['pages/page/index.scss', edits, hash('blue')],
+  ]);
 });
 
 test('输出约定遵守配置且沿用历史入口，不把blocks提到pages根', () => {

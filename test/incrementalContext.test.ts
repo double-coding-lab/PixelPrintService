@@ -214,19 +214,46 @@ test('已覆盖的成功写入/局部替换保留各自原始参数版本，未�
     tool_call_id: 'unknown',
     content: '{"outcome":"unknown"}',
   });
-  const messages = [write, saved, edit, edited, uncertain, unknownResult, input];
+  const batch = new AIMessage({
+    content: '',
+    tool_calls: [
+      {
+        id: 'batch',
+        name: 'edit_file',
+        args: {
+          path: 'pages/page/index.tsx',
+          edits: [{ oldText: source, newText: '' }],
+        },
+      },
+    ],
+  });
+  const batchReceipt = new ToolMessage({ tool_call_id: 'batch', content: '{"ok":true}' });
+  const messages = [
+    write,
+    saved,
+    edit,
+    edited,
+    uncertain,
+    unknownResult,
+    batch,
+    batchReceipt,
+    input,
+  ];
+  const recent = modelContextView([batch, batchReceipt], 256)[0] as AIMessage;
+  assert.ok(recent.tool_calls![0].args.edits[0].oldText.length < 100);
+  assert.equal(batch.tool_calls![0].args.edits[0].oldText, source);
   const archived = await view(messages, input.id);
   const result = modelContextView(archived, 1000000);
   for (const budget of [256, 1000000])
-    for (const index of [0, 2])
+    for (const index of [0, 2, 6])
       assert.equal(
         modelContextView(archived, budget)[index],
         archived[index],
         '低预算也不能再省略版本归档入口',
       );
-  for (const i of [0, 2]) {
+  for (const i of [0, 2, 6]) {
     const call = (result[i] as AIMessage).tool_calls![0];
-    const reference = call.args.content ?? call.args.oldText;
+    const reference = call.args.content ?? call.args.oldText ?? call.args.edits[0].oldText;
     const original = await recover(archive, reference);
     assert.deepEqual(original.request, messages[i].toDict());
     assert.ok(JSON.parse(reference).message.includes('未向文件写入此占位说明'));

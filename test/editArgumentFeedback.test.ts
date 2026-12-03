@@ -7,6 +7,7 @@ import {
   editArgumentDetail,
   editFileSchema,
   editFileText,
+  singleEditFileSchema,
 } from '../src/functions/d2c/run/editFile';
 import { toolArgumentDetail } from '../src/functions/d2c/run/agent/argumentFeedback';
 import { ToolIssue } from '../src/functions/d2c/run/toolFeedback';
@@ -51,7 +52,7 @@ test('必填字段和别名先于摘要诊断，可省略或null的摘要不产�
     if ('expectedSha256' in sha && typeof sha.expectedSha256 === 'string')
       assert.ok(detail.indexOf('oldText') < detail.indexOf('expectedSha256'));
     else assert.doesNotMatch(detail, /expectedSha256|read_file/);
-    assert.equal(toolArgumentDetail(editFileSchema, args), detail);
+    assert.equal(toolArgumentDetail(singleEditFileSchema, args), detail);
   }
   for (const expectedSha256 of [undefined, null]) {
     for (const newText of ['changed', '']) {
@@ -97,6 +98,12 @@ test('真实注册schema解析失败按必填字段反馈，别名和非法SHA�
   const { runAgent } = await import('../src/functions/d2c/run/agent/agent');
   const path = 'pages/page/index.tsx';
   const attempts = [
+    {
+      args: { path, oldText: 'PRIVATE_OLD', edits: [{ oldText: 'x', newText: '' }] },
+      fields: /edits.*混用/,
+    },
+    { args: { path, edits: [] }, fields: /edits/ },
+    { args: { path, edits: [{ oldText: 'x', newText: '', path: 'other' }] }, fields: /edits/ },
     {
       args: { path, old_text: 'PRIVATE_OLD', new_text: 'PRIVATE_NEW' },
       fields: /oldText.*old_text.*newText.*new_text/,
@@ -158,7 +165,7 @@ test('真实注册schema解析失败按必填字段反馈，别名和非法SHA�
     model,
     messages: [new HumanMessage('修改')],
     instructions: '修复',
-    maxTurns: 12,
+    maxTurns: attempts.length + 3,
     contextBudgetTokens: 256000,
     signal: new AbortController().signal,
     assertLease: async () => {},
@@ -170,6 +177,10 @@ test('真实注册schema解析失败按必填字段反馈，别名和非法SHA�
       figma: async () => '',
       rules: async () => '',
       slices: async () => '',
+      editMany: async () => {
+        writes++;
+        return '{"ok":true}';
+      },
       edit: async () => {
         writes++;
         return '{"ok":true}';

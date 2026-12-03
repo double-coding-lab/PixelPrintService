@@ -61,11 +61,16 @@ async function scenario(
     | 'entry-read'
     | 'assertion-progress'
     | 'deletions',
+  batch = false,
 ) {
   let calls = 0,
     inspections = 0,
     mutations = 0;
   let sourceText = 'ready';
+  const edits = [
+    { oldText: 'rea', newText: 'chang' },
+    { oldText: 'dy', newText: 'ed' },
+  ];
   let editAttempts = 0;
   const editScenario = ['edit-baseline', 'edit-conflict', 'simple-edit'].includes(kind);
   const requestText =
@@ -125,7 +130,9 @@ async function scenario(
                   {
                     id: 'saved-edit-plan',
                     name: 'edit_file',
-                    args: { path: 'page.tsx', oldText: 'ready', newText: 'changed' },
+                    args: batch
+                      ? { path: 'page.tsx', edits }
+                      : { path: 'page.tsx', oldText: 'ready', newText: 'changed' },
                   },
                   {
                     id: 'saved-action-plan',
@@ -174,6 +181,10 @@ async function scenario(
               offset: 0,
             })
           : '{}',
+    editMany: async (path, fragments, expected) => {
+      assert.deepEqual(fragments, edits);
+      return tools.edit!(path, 'ready', 'changed', expected);
+    },
     edit: async (_path, _old, next, expected) => {
       editAttempts++;
       if (expected !== sha())
@@ -468,6 +479,16 @@ test('改前截图后复用绑定版本的编辑和动作计划，不再要求�
   assert.equal(f.inspections, 3);
   assert.equal(f.calls, 3);
   assert.match(f.result.output, /视觉一致/);
+});
+test('同文件多处编辑跨改前截图保留整批参数和原始版本', async () => {
+  const applied = await scenario('edit-baseline', true);
+  assert.equal(applied.editAttempts, 1);
+  assert.equal(applied.sourceText, 'changed');
+  assert.equal(applied.mutations, 1);
+  const stale = await scenario('edit-conflict', true);
+  assert.equal(stale.editAttempts, 1);
+  assert.equal(stale.mutations, 0);
+  assert.equal(stale.sourceText, 'concurrent-change');
 });
 test('截图期间发生并发修改时，保留的编辑按旧摘要拒绝，不覆盖新内容', async () => {
   const f = await scenario('edit-conflict');
