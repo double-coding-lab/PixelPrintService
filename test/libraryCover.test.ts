@@ -4,6 +4,11 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { Sequelize, type Model, type ModelStatic } from 'sequelize';
+import { FIRST_GENERATION_REQUEST_ID } from '../src/functions/d2c/version/firstGeneration';
+import { initD2cSession } from '../src/models/D2cSession';
+import { initD2cWorkspace } from '../src/models/D2cWorkspace';
+import { initD2cTeam } from '../src/models/D2cTeam';
+import { initD2cTeamMember } from '../src/models/D2cTeamMember';
 import { initD2cVersion } from '../src/models/D2cVersion';
 import { initD2cVersionFile } from '../src/models/D2cVersionFile';
 import { initD2cSavedWork } from '../src/models/D2cSavedWork';
@@ -60,6 +65,10 @@ function fixture() {
   );
   const mysql = new Sequelize('mysql://test:test@localhost/test', { logging: false });
   const models = [
+    initD2cSession(mysql),
+    initD2cWorkspace(mysql),
+    initD2cTeam(mysql),
+    initD2cTeamMember(mysql),
     initD2cVersion(mysql),
     initD2cVersionFile(mysql),
     initD2cSavedWork(mysql),
@@ -77,20 +86,21 @@ function fixture() {
     assert.equal(typeof query, 'string');
     assert.match(query, /^SELECT /);
     queries.push(query);
-    const rows = db
-      .prepare(query)
-      .all()
-      .map((record) => {
-        const row: Row = { ...record };
-        for (const [key, attr] of Object.entries(options.model?.getAttributes() ?? {}) as [
-          string,
-          Row,
-        ][]) {
-          if (attr.type.key === 'JSON' && typeof row[key] === 'string')
-            row[key] = JSON.parse(row[key]);
-        }
-        return row;
-      });
+    const statement = db.prepare(query);
+    const params = Object.fromEntries(
+      Object.entries(options.replacements ?? {}).filter(([key]) => query.includes(':' + key)),
+    ) as Record<string, string>;
+    const rows = statement.all(params).map((record) => {
+      const row: Row = { ...record };
+      for (const [key, attr] of Object.entries(options.model?.getAttributes() ?? {}) as [
+        string,
+        Row,
+      ][]) {
+        if (attr.type.key === 'JSON' && typeof row[key] === 'string')
+          row[key] = JSON.parse(row[key]);
+      }
+      return row;
+    });
     if (options.plain) return rows[0] ?? null;
     return options.raw ? rows : rows.map((row) => options.model.build(row, { isNewRecord: false }));
   }) as typeof mysql.query;
@@ -348,5 +358,52 @@ test('design cover integrity, safe URLs and numeric ordering are deterministic',
   assert.equal(
     workCoverUrl([{ ...good, pathHash: 'bad' }, image('3_0')] as any),
     image('3_0').objectLocator.url,
+  );
+});
+
+test('自动留版在数据库按存活来源筛选后分页、计数和选择封面', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.version('manual');
+  for (const [key, teamId] of [
+    ['private', ''],
+    ['team', 'team-a'],
+    ['public', 'pixelprint-public'],
+  ]) {
+    f.insert('d2c_workspace', { workspaceId: key, createdUserId: ' Alice ', teamId });
+    f.insert('d2c_session', { sessionId: key, workspaceId: key });
+    f.insert('d2c_version', {
+      versionId: key,
+      sessionId: key,
+      workspaceId: key,
+      clientRequestId: FIRST_GENERATION_REQUEST_ID,
+      createdUserId: 'alice',
+      status: 'ready',
+      createdAt: '2030-01-01',
+    });
+    f.insert('d2c_version_file', { versionId: key, ...image('1_1', key) });
+  }
+  f.insert('d2c_team', { teamId: 'team-a' });
+  f.insert('d2c_team_member', { teamId: 'team-a', userId: 'bob' });
+  const first = await f.gallery.list('BOB', 'all', 1, 1);
+  const next = await f.gallery.list('bob', 'all', 2, 1);
+  assert.equal(first.total, 3);
+  assert.deepEqual([first.rows[0].versionId, next.rows[0].versionId], ['team', 'public']);
+  assert.match(first.rows[0].coverUrl!, /^\/api\/d2c\/versions\/team\/assets\/[a-f0-9]{64}$/);
+  assert.ok(
+    f.queries
+      .filter((q) => q.includes('FROM `d2c_version`'))
+      .every((q) => q.includes('EXISTS') && q.includes('D2cVersion.workspaceId')),
+  );
+  assert.ok(!f.queries.some((q) => /^SELECT .* FROM `d2c_(workspace|session)` AS/.test(q)));
+  assert.equal((await f.gallery.list('alice', 'mine')).total, 4);
+  f.db.exec('DELETE FROM d2c_team_member');
+  assert.equal((await f.gallery.list('bob', 'all')).total, 2);
+  f.db.exec("UPDATE d2c_session SET deletedAt='now' WHERE sessionId='private'");
+  f.db.exec("UPDATE d2c_workspace SET deletedAt='now' WHERE workspaceId='public'");
+  f.db.exec("UPDATE d2c_version SET workspaceId='private' WHERE versionId='team'");
+  assert.deepEqual(
+    (await f.gallery.list('alice', 'all')).rows.map((r) => r.versionId),
+    ['manual'],
   );
 });

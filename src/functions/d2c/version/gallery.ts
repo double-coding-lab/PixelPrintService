@@ -1,18 +1,19 @@
+import { automaticVersion, authorizeVersion, galleryVisibility } from './galleryAccess';
 import { workCoverAttributes, workCoverPattern, workCoverUrl } from '../utils/workCover';
 import { contentModel, resolveTextContent } from '../content/runtime';
 import { findOrderedRows } from '../utils/orderedRead';
 import { createHash } from 'node:crypto';
-import { Op, type Sequelize } from 'sequelize';
+import { Op, literal, type Sequelize } from 'sequelize';
 import type { D2cVersion } from '@/models/D2cVersion';
 import type { D2cVersionFile } from '@/models/D2cVersionFile';
 import type { D2cPreview } from '@/models/D2cPreview';
-import type { D2cWorkspace } from '@/models/D2cWorkspace';
+import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
 import type { StorageFileClient } from '@/hooks/tools/storage';
 import { ownedWorkspace, requireIdentifier, SessionError } from '../session/access';
 import type { D2cSession } from '@/models/D2cSession';
 import { assertArtifactPath } from '../utils/paths';
 import { assetUrl } from '../utils/assetUrls';
-import { requireTeamMember, sameUser, TeamError } from '../team/access';
+import { normalizeUserId, requireTeamMember, sameUser, TeamError } from '../team/access';
 
 export type GalleryScope = 'mine' | 'all' | 'team';
 
@@ -37,7 +38,7 @@ function metadata(row: D2cVersion, userId: string) {
   };
 }
 
-/** 用户共享已暂存版本；读取版本两表，不依赖仍存活的源工作区或会话。 */
+/** 用户共享已暂存版本；手动版本独立读取，自动版本沿用来源会话权限。 */
 export function createGalleryService(
   mysql: Sequelize,
   binary: () => Pick<StorageFileClient, 'downloadFile'>,
@@ -45,13 +46,14 @@ export function createGalleryService(
   const versions = mysql.models.D2cVersion as typeof D2cVersion;
   const files = mysql.models.D2cVersionFile as typeof D2cVersionFile;
 
-  /** 登录身份由外层 账号认证 提供，只暴露已完成的不可变版本。 */
+  /** 登录身份由外层 账号认证 提供，读取前核对版本就绪状态与当前访问权。 */
   async function ready(userId: string, versionId: string) {
     requireIdentifier(userId);
     requireIdentifier(versionId);
     const row = await versions.findOne({ where: { versionId, status: 'ready' } });
     if (!row || !row.archiveObject)
       throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    await authorizeVersion(mysql, userId, row);
     return row;
   }
 
@@ -75,7 +77,7 @@ export function createGalleryService(
   }
 
   /** 检查冻结文件路径和摘要键，不允许内部文件混入共享资源。 */
-  function fileMetadata(row: D2cVersionFile) {
+  function fileMetadata(row: D2cVersionFile, guarded = false) {
     try {
       if (
         !row.path ||
@@ -97,8 +99,17 @@ export function createGalleryService(
       size: row.size!,
       mimeType: row.mimeType,
       revision: 1,
-      url: row.kind !== 'source' && row.objectLocator ? assetUrl(row.objectLocator) : null,
+      url:
+        row.kind !== 'source' && row.objectLocator
+          ? guarded
+            ? protectedAsset(row.versionId!, row.pathHash!)
+            : assetUrl(row.objectLocator)
+          : null,
     };
+  }
+
+  function protectedAsset(versionId: string, fileId: string) {
+    return `/api/d2c/versions/${encodeURIComponent(versionId)}/assets/${fileId}`;
   }
 
   return {
@@ -115,7 +126,6 @@ export function createGalleryService(
         pageSize > 50
       )
         throw new SessionError(422, 'INVALID_PAGE', '作品查询参数无效');
-      let workspaceIds: string[] | undefined;
       if (scope === 'team') {
         if (teamId === undefined)
           throw new SessionError(422, 'TEAM_ID_REQUIRED', '请选择要查看的团队');
@@ -126,22 +136,32 @@ export function createGalleryService(
             throw new SessionError(error.statusCode, error.reason, error.message);
           throw error;
         }
-        const workspaces = await (mysql.models.D2cWorkspace as typeof D2cWorkspace).findAll({
-          where: { teamId },
-          attributes: ['workspaceId'],
-          paranoid: false,
-        });
-        workspaceIds = workspaces.map((workspace) => workspace.workspaceId!);
       }
+      const replacements = {
+        galleryViewer: normalizeUserId(userId),
+        publicTeam: PUBLIC_TEAM_ID,
+        galleryTeam: teamId ?? null,
+      };
       const where = {
         status: 'ready',
         ...(scope === 'mine' ? { createdUserId: userId } : {}),
-        ...(workspaceIds ? { workspaceId: { [Op.in]: workspaceIds } } : {}),
+        [Op.and]: [
+          galleryVisibility(),
+          ...(scope === 'team'
+            ? [
+                literal(
+                  'EXISTS (SELECT 1 FROM d2c_workspace wt WHERE wt.workspaceId = D2cVersion.workspaceId AND wt.teamId = :galleryTeam)',
+                ),
+              ]
+            : []),
+        ],
       };
+      const query = { where, replacements };
       const rows = await findOrderedRows(versions, 'versionId', {
-        where,
+        ...query,
         attributes: [
           'versionId',
+          'clientRequestId',
           'name',
           'target',
           'createdUserId',
@@ -170,9 +190,14 @@ export function createGalleryService(
       return {
         rows: rows.map((row) => ({
           ...metadata(row, userId),
-          coverUrl: workCoverUrl(coverFiles.filter((file) => file.versionId === row.versionId)),
+          coverUrl: workCoverUrl(
+            coverFiles.filter((file) => file.versionId === row.versionId),
+            automaticVersion(row)
+              ? (file) => protectedAsset(row.versionId!, file.pathHash!)
+              : undefined,
+          ),
         })),
-        total: await versions.count({ where }),
+        total: await versions.count(query),
         page,
         pageSize,
       };
@@ -187,7 +212,9 @@ export function createGalleryService(
       return {
         ...metadata(row, userId),
         sourceSession: await sourceSession(row, userId),
-        files: rows.filter((file) => file.kind !== 'internal').map(fileMetadata),
+        files: rows
+          .filter((file) => file.kind !== 'internal')
+          .map((file) => fileMetadata(file, automaticVersion(row))),
       };
     },
     /** 与预览创建共用版本锁；仅移除冻结行，不清理共享对象或源会话。 */
@@ -245,7 +272,32 @@ export function createGalleryService(
       }
       return { ...info, content };
     },
-    /** 所有登录用户可下载固定 ZIP；源会话删除不影响版本定位。 */
+    /** 私有图片和附件通过受权路由读取，不把永久存储地址交给作品库。 */
+    async asset(identity: string, versionId: string, pathHash: string) {
+      const version = await ready(identity, versionId);
+      if (!automaticVersion(version) || !/^[a-f0-9]{64}$/.test(pathHash))
+        throw new SessionError(404, 'VERSION_FILE_NOT_FOUND', '版本资源不存在');
+      const file = await files.findOne({
+        where: { versionId, pathHash, kind: { [Op.in]: ['asset', 'attachment'] } },
+      });
+      if (!file?.objectLocator)
+        throw new SessionError(404, 'VERSION_FILE_NOT_FOUND', '版本资源不存在');
+      fileMetadata(file, true);
+      const content = await binary().downloadFile(file.objectLocator);
+      if (
+        content.length !== file.size ||
+        createHash('sha256').update(content).digest('hex') !== file.sha256
+      )
+        throw new SessionError(503, 'VERSION_FILE_INVALID', '版本文件校验失败');
+      return {
+        content,
+        mimeType:
+          file.mimeType && /^image\/(?:png|jpeg|webp|gif|avif)$/.test(file.mimeType)
+            ? file.mimeType
+            : 'application/octet-stream',
+      };
+    },
+    /** 通过版本可见性检查后下载冻结 ZIP。 */
     async archive(userId: string, versionId: string) {
       const row = await ready(userId, versionId);
       try {

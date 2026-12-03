@@ -55,7 +55,7 @@ export default async function versionRoutes(
       .header('Content-Disposition', `attachment; filename="${result.fileName}"`)
       .send(result.content);
   });
-  /** 独立作品列表仅展示ready版本，不以源会话是否存在决定可见性。 */
+  /** 按当前访问权限列出已就绪作品。 */
   app.get('/versions', async (request) => {
     const query = z
       .object({
@@ -110,7 +110,21 @@ export default async function versionRoutes(
       ).gallery.file((await request.getUser()).userId, versionId, fileId),
     });
   });
-  /** 固定版本下载不需要原工作区和会话。 */
+  /** 封面与二进制文件使用同一受权资源入口。 */
+  app.get('/versions/:versionId/assets/:fileId', async (request, reply) => {
+    const { versionId, fileId } = z
+      .object({ versionId: z.string().min(1).max(64), fileId: z.string().regex(/^[a-f0-9]{64}$/) })
+      .parse(request.params);
+    const result = await (
+      await options.service()
+    ).gallery.asset((await request.getUser()).userId, versionId, fileId);
+    return reply
+      .header('Cache-Control', 'private, no-store')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "sandbox; default-src 'none'")
+      .type(result.mimeType)
+      .send(result.content);
+  });
   app.get('/versions/:versionId/archive', async (request, reply) => {
     const { versionId } = z.object({ versionId: z.string().min(1).max(64) }).parse(request.params);
     const result = await (

@@ -1,3 +1,4 @@
+import type { VersionService } from '../version/service';
 import { findOrderedRows } from '../utils/orderedRead';
 import { createMessageService } from '../session/messages';
 import { automaticRecoveryPlan } from './automaticRecovery';
@@ -25,6 +26,7 @@ import { diagnoseRunFailure, RunExecutionError, type RunFailureReport } from './
 export function createGenerationWorker(options: {
   mysql: Sequelize;
   preview?: PreviewService;
+  freezeFirstGeneration?: VersionService['freezeFirstGeneration'];
   readConfig: () => D2cRuntimeConfig;
   store: Pick<ResourceBundleStore, 'load'>;
   binary: StorageFileClient;
@@ -103,6 +105,7 @@ export function createGenerationWorker(options: {
       const leases = createRunLeases(options.mysql, {
         leaseMs: config.d2c.execution.leaseMs,
         concurrency: config.d2c.execution.concurrency,
+        freezeFirstGeneration: options.freezeFirstGeneration,
         notify: options.notify,
       });
       if (Date.now() - lastRecovery >= config.d2c.execution.leaseMs) {

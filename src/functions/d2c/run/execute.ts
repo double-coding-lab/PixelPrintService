@@ -1,3 +1,4 @@
+import { completedFirstGeneration } from '../version/firstGeneration';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
 import { createPreviewInspection } from '../preview/inspection';
@@ -474,7 +475,7 @@ export async function executeGenerationRun(input: {
     const validation = await boundary('VALIDATION_FAILED', 'validation', () =>
       runtime.validation(),
     );
-    await boundary('STORAGE_FAILED', 'storage', () =>
+    const verifiedRevision = await boundary('STORAGE_FAILED', 'storage', () =>
       persistence.complete(
         result.usage,
         changed || runtime.validationRequested() || validation.status === 'passed'
@@ -487,7 +488,19 @@ export async function executeGenerationRun(input: {
     await stopHeartbeat();
     if (signal.aborted)
       throw executionError(signal.reason, 'WORKER_INTERRUPTED', { stage: 'worker' });
-    if (!(await boundary('STORAGE_FAILED', 'storage', () => leases.settle(lease, 'succeeded'))))
+    // A resumed generation can complete validation of source saved before the interruption.
+    const generatedPage = completedFirstGeneration({
+      origin: snapshot.generationOrigin,
+      wroteSource: runtime.hasSourceWrites(),
+      generationRequired: result.generationRequired,
+      resumed: Boolean(snapshot.resumeFromRunId || snapshot.interaction),
+      validation,
+    });
+    if (
+      !(await boundary('STORAGE_FAILED', 'storage', () =>
+        leases.settle(lease, 'succeeded', undefined, generatedPage ? verifiedRevision : undefined),
+      ))
+    )
       throw new RunExecutionError('LEASE_LOST', { stage: 'worker' });
   } catch (error) {
     failed = true;

@@ -1,3 +1,4 @@
+import { automaticVersion, authorizeVersion } from '../version/galleryAccess';
 import { previewBuildRevision } from './fingerprint';
 import { findOrderedRows } from '../utils/orderedRead';
 import { previewDiagnostic, previewFailureDiagnostic, previewFailureDetails } from './diagnostics';
@@ -98,9 +99,24 @@ export function createPreviewService(
     );
   }
 
-  /** 私有预览必须沿用会话归属，版本路径保持登录用户共享语义。 */
+  /** 版本预览以冻结版本的来源决定授权，历史手动版本保持共享。 */
+  async function previewVersion(row: D2cPreview) {
+    const version = await versions.findOne({
+      where: { versionId: row.versionId, status: 'ready' },
+      attributes: ['versionId', 'sessionId', 'workspaceId', 'clientRequestId'],
+    });
+    if (!version) throw new SessionError(404, 'PREVIEW_NOT_FOUND', '预览不存在');
+    return version;
+  }
+
   async function authorize(userId: string, row: D2cPreview) {
-    if (row.sessionId) await ownedSession(mysql, userId, row.sessionId, undefined, 'read');
+    if (row.sessionId) {
+      await ownedSession(mysql, userId, row.sessionId, undefined, 'read');
+      return false;
+    }
+    const version = await previewVersion(row);
+    await authorizeVersion(mysql, userId, version);
+    return !automaticVersion(version);
   }
 
   /** 会话父目录固定；输入修订叶子保持不可变，旧 iframe 仍可读取原来的分块。 */
@@ -759,6 +775,7 @@ export function createPreviewService(
         });
         if (!version?.archiveObject || !version.target)
           throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+        await authorizeVersion(mysql, userId, version, transaction);
         const entry = await versionFiles.findOne({
           where: { versionId, pathHash: sha(entryPath), kind: 'source' },
           transaction,
@@ -813,6 +830,7 @@ export function createPreviewService(
       const version = await versions.findOne({ where: { versionId, status: 'ready' } });
       if (!version?.archiveObject || !version.target)
         throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+      await authorizeVersion(mysql, userId, version);
       const entry = await versionFiles.findOne({
         where: { versionId, pathHash: sha(entryPath), kind: 'source' },
       });
@@ -839,14 +857,14 @@ export function createPreviewService(
     /** 作品链接持久复用；私有短票据保存摘要并绑定用户，读取时重新验证访问权。 */
     async ticket(userId: string, previewId: string) {
       requireIdentifier(userId);
-      await authorize(userId, await find(previewId, undefined, false));
+      const publicVersion = await authorize(userId, await find(previewId, undefined, false));
       return mysql.transaction(async (transaction) => {
         const row = await find(previewId, transaction);
         if (row.status !== 'ready')
           throw new SessionError(409, 'PREVIEW_NOT_READY', '预览尚未构建完成');
         if (row.sessionId) await requireCache(row);
         const value = row.buildManifest as Manifest;
-        if (!row.sessionId && row.versionId) {
+        if (publicVersion) {
           const token = value.publicToken ?? randomBytes(32).toString('hex');
           if (!value.publicToken)
             await row.update({ buildManifest: { ...value, publicToken: token } }, { transaction });
@@ -864,10 +882,7 @@ export function createPreviewService(
           {
             buildManifest: {
               ...value,
-              tickets: [
-                ...tickets,
-                { hash: sha(token), expiresAt, ...(row.sessionId ? { ownerUserId: userId } : {}) },
-              ],
+              tickets: [...tickets, { hash: sha(token), expiresAt, ownerUserId: userId }],
             },
           },
           { transaction },
@@ -884,7 +899,8 @@ export function createPreviewService(
         throw new SessionError(404, 'PREVIEW_NOT_FOUND', '预览资源不存在');
       const row = await find(previewId, undefined, false),
         manifest = row.buildManifest as Manifest;
-      const publicVersion = !row.sessionId && !!row.versionId;
+      const version = row.sessionId ? undefined : await previewVersion(row);
+      const publicVersion = !!version && !automaticVersion(version);
       const ticket = manifest.tickets?.find(
         (ticket) => ticket.hash === sha(token) && (publicVersion || ticket.expiresAt > Date.now()),
       );
@@ -893,9 +909,10 @@ export function createPreviewService(
         row.status !== 'ready' ||
         manifest.target !== target ||
         (!ticket && !permanent) ||
-        (row.sessionId && !ticket?.ownerUserId)
+        (!publicVersion && !ticket?.ownerUserId)
       )
         throw new SessionError(404, 'PREVIEW_NOT_FOUND', '预览链接已失效，请刷新预览');
+      if (version && !publicVersion) await authorizeVersion(mysql, ticket!.ownerUserId!, version);
       if (row.sessionId) {
         await authorize(ticket!.ownerUserId!, row);
         await requireCache(row);

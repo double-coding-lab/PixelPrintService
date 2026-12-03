@@ -47,7 +47,7 @@ export function startVersionSave(sessionId: string, request: VersionSaveRequest)
 
 /** 本人列表必须返回原请求 ID；缺失时不能创建新 ID 冒充同一版本重试。 */
 export function versionRetryRequest(version: VersionMetadata): VersionSaveRequest | null {
-  if (!version.clientRequestId) return null;
+  if (!version.clientRequestId || version.error?.retryable === false) return null;
   return {
     clientRequestId: version.clientRequestId,
     name: version.name,
@@ -126,6 +126,8 @@ export function VersionEntry({
           >
             下载 ZIP
           </Button>
+        ) : version.error?.retryable === false ? (
+          <small>调整产物后，可手动暂存当前修订。</small>
         ) : (
           <Button
             size="small"
@@ -135,7 +137,9 @@ export function VersionEntry({
             {version.status === 'saving' ? '重试暂存' : '重试'}
           </Button>
         )}
-        {version.status !== 'ready' && !request && <small>缺少原请求编号，请刷新列表后重试</small>}
+        {version.status !== 'ready' && !request && version.error?.retryable !== false && (
+          <small>缺少原请求编号，请刷新列表后重试</small>
+        )}
       </div>
     </li>
   );
@@ -301,7 +305,11 @@ export default function VersionsPanel({
         )}
         <div className="versions-scroll" aria-busy={loading}>
           {loading && !list && <p className="versions-hint">正在加载版本…</p>}
-          {!loading && list?.rows.length === 0 && <p className="versions-hint">暂无暂存版本。</p>}
+          {!loading && list?.rows.length === 0 && (
+            <p className="versions-hint">
+              暂无会话版本。首次成功完成 D2C 后，版本会自动保存到作品库。
+            </p>
+          )}
           {list && (
             <ul className="versions-list">
               {list.rows.map((version) => (

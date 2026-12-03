@@ -144,8 +144,8 @@ createRoot(document.getElementById('root')).render(<App><TeamProvider><WorksPane
     assert.equal(await empty.count(), 0);
     releaseList();
     listGate = undefined;
-    await empty.getByRole('heading', { name: '还没有暂存的版本' }).waitFor();
-    assert.ok((await empty.innerText()).includes('暂存版本'));
+    await empty.getByRole('heading', { name: '还没有会话版本' }).waitFor();
+    await empty.getByText(/首次成功完成 D2C.*自动保存到作品库.*暂存版本/).waitFor();
     const before = page.url();
     await empty.getByRole('button', { name: '前往工作台' }).click();
     assert.deepEqual(await page.evaluate(() => (window as any).calls), [['', '']]);
@@ -170,8 +170,10 @@ createRoot(document.getElementById('root')).render(<App><TeamProvider><WorksPane
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('.ant-segmented-item').filter({ hasText: '全部版本' }).click();
     await empty.getByRole('heading', { name: '作品库暂无会话版本' }).waitFor();
+    await empty.getByText(/首次成功完成 D2C.*自动保存到作品库/).waitFor();
     await page.locator('.ant-segmented-item').filter({ hasText: '团队版本' }).click();
     await empty.getByRole('heading', { name: '该团队暂无会话版本' }).waitFor();
+    await empty.getByText(/团队工作区的会话首次成功完成 D2C.*自动保存/).waitFor();
     assert.ok(
       requests.some((query) => query.includes('scope=team') && query.includes('teamId=team-a')),
     );

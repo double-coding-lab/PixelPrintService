@@ -90,6 +90,7 @@ function fixture() {
   const matches = (row: Row, where: Row): boolean =>
     Reflect.ownKeys(where).every((key) => {
       const value = Reflect.get(where, key);
+      if (key === Op.not) return !matches(row, value);
       if (key === Op.and) return value.every((part: Row) => matches(row, part));
       if (key === Op.or) return value.some((part: Row) => matches(row, part));
       if (value && typeof value === 'object' && Op.in in value)

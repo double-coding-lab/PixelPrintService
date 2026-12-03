@@ -1,3 +1,7 @@
+import { FIRST_GENERATION_REQUEST_ID } from './firstGeneration';
+import type { D2cTimeline } from '@/models/D2cTimeline';
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
+import type { D2cRun } from '@/models/D2cRun';
 import { findOrderedRows } from '../utils/orderedRead';
 import { appendSessionEvent } from '../session/service';
 import { createGalleryService } from './gallery';
@@ -30,7 +34,12 @@ function summary(row: D2cVersion, privateView = true) {
     creatorName: row.creatorName,
     createdAt: row.createdAt,
     ...(privateView ? { clientRequestId: row.clientRequestId } : {}),
-    error: row.status === 'failed' ? { message: '版本打包未完成，请重试' } : null,
+    error:
+      row.status === 'failed'
+        ? row.clientRequestId === FIRST_GENERATION_REQUEST_ID && !row.manifestHash
+          ? { reason: row.error?.reason, message: row.error?.message, retryable: false }
+          : { message: '版本打包未完成，请重试' }
+        : null,
   };
 }
 
@@ -167,7 +176,190 @@ export function createVersionService(
     return recovering;
   }
 
+  /** 调用方已锁定工作区和会话；只冻结文件，上传在事务提交后进行。 */
+  async function freeze(
+    userId: string,
+    workspace: D2cWorkspace,
+    session: D2cSession,
+    transaction: Transaction,
+    input: VersionInput,
+    packingLease: Record<string, unknown> | null,
+  ) {
+    const sessionId = session.sessionId!;
+    const requestedName = input.name?.trim();
+    /** 与Agent文件写入共用会话锁；仅冻结已提交文件，不修改执行状态或租约。 */
+    if (input.baseFileRevision !== undefined && session.fileRevision !== input.baseFileRevision)
+      throw new SessionError(409, 'FILE_REVISION_CONFLICT', '文件已更新，请刷新后再暂存');
+    const rows = await findOrderedRows(contentModel(mysql, files), 'pathHash', {
+      where: { sessionId },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+      order: [['pathHash', 'ASC']],
+    });
+    function prepareSnapshot() {
+      if (!workspace.activeResourceRevisionId || !session.target)
+        throw new SessionError(503, 'RESOURCE_UNAVAILABLE', '工作区固定资源尚未就绪');
+      const snapshot: ArchiveFile[] = rows
+        .filter((row) => row.kind !== 'internal')
+        .map((row) => {
+          if (
+            !row.path ||
+            row.size === null ||
+            !row.sha256 ||
+            !['source', 'asset', 'attachment'].includes(row.kind ?? '')
+          )
+            throw new SessionError(503, 'FILE_CORRUPT', '产物文件元数据无效');
+          try {
+            assertArtifactPath(row.path);
+          } catch {
+            throw new SessionError(503, 'FILE_CORRUPT', '产物文件路径无效');
+          }
+          if (createHash('sha256').update(row.path).digest('hex') !== row.pathHash)
+            throw new SessionError(503, 'FILE_CORRUPT', '产物文件路径摘要无效');
+          return {
+            path: row.path,
+            kind: row.kind as ArchiveFile['kind'],
+            ...copyTextStorage(mysql, row),
+            objectLocator: row.objectLocator,
+            mimeType: row.mimeType,
+            size: row.size,
+            sha256: row.sha256,
+          };
+        });
+      if (
+        !snapshot.some(
+          (file) => file.kind === 'source' && /\.(?:[jt]sx?|html|vue|svelte)$/i.test(file.path),
+        )
+      )
+        throw new SessionError(422, 'NO_SOURCE_FILES', '当前没有可暂存的源码文件');
+      const limits = options.readLimits();
+      if (
+        snapshot.length > limits.filesPerSession ||
+        snapshot.reduce((total, file) => total + file.size, 0) > 64 * 1024 * 1024
+      )
+        throw new SessionError(422, 'VERSION_TOO_LARGE', '产物超出版本包限额');
+      const config = createConfigSnapshot(
+        parseWorkspaceConfigs(workspace.configJson),
+        session.target,
+        workspace.configRevision,
+        workspace.activeResourceRevisionId,
+      );
+      return { snapshot, config, failure: null };
+    }
+    // Only convert local snapshot/limit errors. Database errors must still roll back the transaction.
+    let prepared:
+      | ReturnType<typeof prepareSnapshot>
+      | { snapshot: ArchiveFile[]; config: null; failure: { reason: string; message: string } };
+    try {
+      prepared = prepareSnapshot();
+    } catch (error) {
+      if (input.clientRequestId !== FIRST_GENERATION_REQUEST_ID) throw error;
+      prepared = {
+        snapshot: [],
+        config: null,
+        failure:
+          error instanceof SessionError
+            ? { reason: error.reason, message: error.message }
+            : { reason: 'VERSION_NOT_ARCHIVABLE', message: '生成已完成，此修订无法归档' },
+      };
+    }
+    const { snapshot, config, failure } = prepared;
+    /** 会话锁内分配名称，版本序号区分同一文件修订的多次暂存；重试沿用原记录。 */
+    const existing = await versions.findAll({
+      where: { sessionId },
+      attributes: ['name'],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const names = new Set(existing.map((version) => version.name));
+    if (requestedName && names.has(requestedName))
+      throw new SessionError(409, 'VERSION_NAME_EXISTS', '当前会话已存在同名版本，请使用其他名称');
+    let name = requestedName;
+    if (!name) {
+      let sequence = existing.length + 1;
+      do {
+        const suffix = ` · r${session.fileRevision} · v${sequence++}`;
+        name = `${(session.name?.trim() || '未命名会话').slice(0, 200 - suffix.length)}${suffix}`;
+      } while (names.has(name));
+    }
+    const versionId = randomUUID();
+    const version = await versions.create(
+      {
+        versionId,
+        sessionId,
+        workspaceId: workspace.workspaceId,
+        clientRequestId: input.clientRequestId,
+        name,
+        target: session.target,
+        createdUserId: userId,
+        creatorName: null,
+        sourceFileRevision: session.fileRevision,
+        resourceRevisionId: workspace.activeResourceRevisionId,
+        configRevision: workspace.configRevision,
+        configSnapshot: config as unknown as Record<string, unknown>,
+        validationSummary: session.validationState,
+        manifestHash: failure ? null : manifest(snapshot),
+        status: failure ? 'failed' : 'saving',
+        archiveObject: null,
+        error: failure ?? packingLease,
+      },
+      { transaction },
+    );
+    for (const file of snapshot)
+      await versionFiles.create(
+        { ...file, versionId, pathHash: createHash('sha256').update(file.path).digest('hex') },
+        { transaction },
+      );
+    return version;
+  }
+
   const service = {
+    /** 在成功结算事务中冻结首次生成。版本删除后，追加式会话事件仍保留首次记录。 */
+    async freezeFirstGeneration(
+      run: D2cRun,
+      session: D2cSession,
+      workspace: D2cWorkspace,
+      transaction: Transaction,
+    ) {
+      const actor = run.requestedUserId;
+      if (!actor) return;
+      const marker = {
+        sessionId: session.sessionId,
+        kind: 'version_changed',
+        messageId: FIRST_GENERATION_REQUEST_ID,
+      };
+      const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
+      if (
+        await timeline.findOne({
+          where: marker,
+          attributes: ['entryId'],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        })
+      )
+        return;
+      const version = await freeze(
+        actor,
+        workspace,
+        session,
+        transaction,
+        {
+          clientRequestId: FIRST_GENERATION_REQUEST_ID,
+        },
+        null,
+      );
+      await appendSessionEvent(mysql, session, transaction, {
+        runId: run.runId!,
+        kind: 'version_changed',
+        messageId: FIRST_GENERATION_REQUEST_ID,
+        displayPayload: {
+          versionId: version.versionId,
+          name: version.name,
+          status: version.status,
+        },
+      });
+      // The existing recovery scanner claims this saving row after commit, including after restart.
+    },
     /** HTTP入口只等待冻结快照，打包上传由服务端继续执行。 */
     enqueue(
       userId: string,
@@ -214,7 +406,8 @@ export function createVersionService(
       input: VersionInput,
       background = false,
     ): Promise<ReturnType<typeof summary>> {
-      requireIdentifier(input.clientRequestId);
+      if (input.clientRequestId !== FIRST_GENERATION_REQUEST_ID)
+        requireIdentifier(input.clientRequestId);
       if (input.baseFileRevision !== undefined) requireRevision(input.baseFileRevision);
       if (
         input.name !== undefined &&
@@ -241,6 +434,12 @@ export function createVersionService(
               prior.sourceFileRevision !== input.baseFileRevision)
           )
             throw new SessionError(409, 'REQUEST_CONFLICT', '相同请求标识不能用于不同版本内容');
+          if (prior.clientRequestId === FIRST_GENERATION_REQUEST_ID && !prior.manifestHash)
+            throw new SessionError(
+              422,
+              'VERSION_NOT_ARCHIVABLE',
+              '首次生成的修订无法归档；可手动保存当前修订',
+            );
           if (prior.status === 'saving' && Number(prior.error?.leaseUntil) > Date.now()) {
             if (background) return prior;
             throw new SessionError(409, 'VERSION_SAVING', '此版本仍在打包，请稍后刷新列表');
@@ -249,113 +448,10 @@ export function createVersionService(
             await prior.update({ status: 'saving', error: claim() }, { transaction });
           return prior;
         }
-        /** 与Agent文件写入共用会话锁；仅冻结已提交文件，不修改执行状态或租约。 */
-        if (input.baseFileRevision !== undefined && session.fileRevision !== input.baseFileRevision)
-          throw new SessionError(409, 'FILE_REVISION_CONFLICT', '文件已更新，请刷新后再暂存');
-        if (!workspace.activeResourceRevisionId || !session.target)
-          throw new SessionError(503, 'RESOURCE_UNAVAILABLE', '工作区固定资源尚未就绪');
-        const rows = await findOrderedRows(contentModel(mysql, files), 'pathHash', {
-          where: { sessionId },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-          order: [['pathHash', 'ASC']],
-        });
-        const snapshot: ArchiveFile[] = rows
-          .filter((row) => row.kind !== 'internal')
-          .map((row) => {
-            if (
-              !row.path ||
-              row.size === null ||
-              !row.sha256 ||
-              !['source', 'asset', 'attachment'].includes(row.kind ?? '')
-            )
-              throw new SessionError(503, 'FILE_CORRUPT', '产物文件元数据无效');
-            try {
-              assertArtifactPath(row.path);
-            } catch {
-              throw new SessionError(503, 'FILE_CORRUPT', '产物文件路径无效');
-            }
-            if (createHash('sha256').update(row.path).digest('hex') !== row.pathHash)
-              throw new SessionError(503, 'FILE_CORRUPT', '产物文件路径摘要无效');
-            return {
-              path: row.path,
-              kind: row.kind as ArchiveFile['kind'],
-              ...copyTextStorage(mysql, row),
-              objectLocator: row.objectLocator,
-              mimeType: row.mimeType,
-              size: row.size,
-              sha256: row.sha256,
-            };
-          });
-        if (
-          !snapshot.some(
-            (file) => file.kind === 'source' && /\.(?:[jt]sx?|html|vue|svelte)$/i.test(file.path),
-          )
-        )
-          throw new SessionError(422, 'NO_SOURCE_FILES', '当前没有可暂存的源码文件');
-        const limits = options.readLimits();
-        if (
-          snapshot.length > limits.filesPerSession ||
-          snapshot.reduce((total, file) => total + file.size, 0) > 64 * 1024 * 1024
-        )
-          throw new SessionError(422, 'VERSION_TOO_LARGE', '产物超出版本包限额');
-        const config = createConfigSnapshot(
-          parseWorkspaceConfigs(workspace.configJson),
-          session.target,
-          workspace.configRevision,
-          workspace.activeResourceRevisionId,
-        );
-        /** 会话锁内分配名称，版本序号区分同一文件修订的多次暂存；重试沿用原记录。 */
-        const existing = await versions.findAll({
-          where: { sessionId },
-          attributes: ['name'],
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        const names = new Set(existing.map((version) => version.name));
-        if (requestedName && names.has(requestedName))
-          throw new SessionError(
-            409,
-            'VERSION_NAME_EXISTS',
-            '当前会话已存在同名版本，请使用其他名称',
-          );
-        let name = requestedName;
-        if (!name) {
-          let sequence = existing.length + 1;
-          do {
-            const suffix = ` · r${session.fileRevision} · v${sequence++}`;
-            name = `${(session.name?.trim() || '未命名会话').slice(0, 200 - suffix.length)}${suffix}`;
-          } while (names.has(name));
-        }
-        const versionId = randomUUID();
-        const version = await versions.create(
-          {
-            versionId,
-            sessionId,
-            workspaceId: workspace.workspaceId,
-            clientRequestId: input.clientRequestId,
-            name,
-            target: session.target,
-            createdUserId: userId,
-            creatorName: null,
-            sourceFileRevision: session.fileRevision,
-            resourceRevisionId: workspace.activeResourceRevisionId,
-            configRevision: workspace.configRevision,
-            configSnapshot: config as unknown as Record<string, unknown>,
-            validationSummary: session.validationState,
-            manifestHash: manifest(snapshot),
-            status: 'saving',
-            archiveObject: null,
-            error: claim(),
-          },
-          { transaction },
-        );
-        for (const file of snapshot)
-          await versionFiles.create(
-            { ...file, versionId, pathHash: createHash('sha256').update(file.path).digest('hex') },
-            { transaction },
-          );
-        return version;
+        // Reserved IDs may retry an existing frozen version, but cannot create or restore one.
+        if (input.clientRequestId === FIRST_GENERATION_REQUEST_ID)
+          throw new SessionError(404, 'VERSION_NOT_FOUND', '自动版本不存在');
+        return freeze(userId, workspace, session, transaction, input, claim());
       });
       if (value.status === 'ready' || (background && value.error?.attemptId !== attemptId))
         return summary(value);

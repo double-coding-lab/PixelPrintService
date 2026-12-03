@@ -1,3 +1,4 @@
+import type { VersionService } from '../version/service';
 import {
   pendingInteractionSchema,
   userQuestionSchema,
@@ -40,6 +41,7 @@ export function createRunLeases(
     leaseMs: number;
     /** 正式消费者必须传入全局并发限额；公共工作区锚点行锁串行化所有领取。 */
     concurrency?: number;
+    freezeFirstGeneration?: VersionService['freezeFirstGeneration'];
     notify?: (sessionId: string, seq: number) => void;
     /** 离线测试可注入时钟，正式装配使用默认数据库时间，避免实例时钟偏差。 */
     now?: (transaction?: Transaction) => Promise<number>;
@@ -454,7 +456,12 @@ export function createRunLeases(
      * 调用方负责先完成实际执行和校验；存在停止请求时拒绝成功结算。
      * @returns 是否成功结算；权限已丢失或记录不存在时为 false。
      */
-    async settle(lease: RunLease, status: Outcome, failure?: RunFailure) {
+    async settle(
+      lease: RunLease,
+      status: Outcome,
+      failure?: RunFailure,
+      generatedRevision?: number,
+    ) {
       if (!['succeeded', 'failed', 'interrupted'].includes(status))
         throw new SessionError(422, 'INVALID_RUN_STATUS', '轮次结束状态无效');
       /** 即使调用方传入任意文字，也只持久化固定原因表重建的公开诊断。 */
@@ -463,10 +470,17 @@ export function createRunLeases(
       return Boolean(
         await locked(
           lease.runId,
-          async (run, session, _workspace, transaction) => {
+          async (run, session, workspace, transaction) => {
             if (!owns(run, session, lease, await now(transaction))) return false;
             if (status === 'succeeded' && (run.stopRequested || run.cancelRequested))
               throw new SessionError(409, 'STOP_PENDING', '停止请求尚未处理，不能标记成功');
+            if (
+              status === 'succeeded' &&
+              generatedRevision !== undefined &&
+              generatedRevision === session.fileRevision &&
+              session.validationState?.status === 'passed'
+            )
+              await options.freezeFirstGeneration?.(run, session, workspace, transaction);
             await finish(
               run,
               session,

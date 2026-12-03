@@ -78,7 +78,7 @@ export type VersionMetadata = {
   sourceFileRevision: number;
   validationSummary: { status?: string; [key: string]: unknown } | null;
   createdAt: string;
-  error?: { message: string } | null;
+  error?: { message: string; retryable?: boolean } | null;
 };
 export type VersionPage = {
   rows: VersionMetadata[];

@@ -86,7 +86,14 @@ export function sessionStore() {
     });
   }
   /** 支持检查点的复合游标和原有工作区状态查询。 */
-  function matches(row: Row, where: Row = {}): boolean {
+  function matches(row: Row, where: Row = {}, replacements: Row = {}): boolean {
+    if (
+      where.val ===
+      'EXISTS (SELECT 1 FROM d2c_workspace wt WHERE wt.workspaceId = D2cVersion.workspaceId AND wt.teamId = :galleryTeam)'
+    )
+      return tables.D2cWorkspace.some(
+        (w) => w.workspaceId === row.workspaceId && w.teamId === replacements.galleryTeam,
+      );
     const expression = matchesSqlExpression(row, where);
     if (expression !== undefined) return expression;
     return Reflect.ownKeys(where).every((key) => {
@@ -96,10 +103,10 @@ export function sessionStore() {
           ? value
           : Reflect.ownKeys(value).map((part) => ({ [part]: value[part] }));
         return key === Op.and
-          ? parts.every((part: Row) => matches(row, part))
-          : parts.some((part: Row) => matches(row, part));
+          ? parts.every((part: Row) => matches(row, part, replacements))
+          : parts.some((part: Row) => matches(row, part, replacements));
       }
-      if (key === Op.not) return !matches(row, value);
+      if (key === Op.not) return !matches(row, value, replacements);
       const actual =
         typeof key === 'string' && key.includes('.')
           ? key.split('.').reduce((part, field) => part?.[field], row)
@@ -250,7 +257,7 @@ export function sessionStore() {
   function rows(table: string, options: Row) {
     const result = tables[table].filter(
       (row) =>
-        matches(row, options.where) &&
+        matches(row, options.where, options.replacements) &&
         (options.paranoid === false ||
           !['D2cWorkspace', 'D2cSession'].includes(table) ||
           row.deletedAt == null),

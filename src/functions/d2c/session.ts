@@ -131,7 +131,9 @@ export default async function sessionRoutes(
         });
       });
       const binary = createImageFileClient(app, readConfig, 'pro');
+      const versionService = await getVersions();
       const consumer = createGenerationWorker({
+        freezeFirstGeneration: versionService.freezeFirstGeneration,
         mysql: app.mysql,
         preview: previews,
         readConfig,
@@ -148,7 +150,7 @@ export default async function sessionRoutes(
       });
       worker = consumer;
       consumer.start();
-      (await getVersions()).start();
+      versionService.start();
     }
   });
   app.addHook('onRoute', (route) => {

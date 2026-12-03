@@ -1,3 +1,8 @@
+import {
+  FIRST_GENERATION_SOURCE,
+  generationOrigin,
+  isPageSource,
+} from '../version/firstGeneration';
 import { unicodePrefix } from '../utils/unicode';
 import { binaryMimeType } from '../utils/binaryMimeType';
 import { findOrderedRows } from '../utils/orderedRead';
@@ -76,6 +81,7 @@ export function createRunPersistence(
   const runs = mysql.models.D2cRun as typeof D2cRun;
   const files = contentModel(mysql, mysql.models.D2cFile as typeof D2cFile);
   let fileRevision: number | undefined;
+  let markFirstSource = false;
   /** 仅重试数据库回调；外部正文准备和本地修订基线更新均在事务之外。 */
   function commit<T>(write: (session: D2cSession, transaction: Transaction) => Promise<T>) {
     return leases.commit(lease, write, { retryDeadlocks: true, signal: options.signal });
@@ -331,6 +337,7 @@ export function createRunPersistence(
               | string
               | Array<import('./types').StoredTextBlock | import('./types').StoredImageBlock>,
           },
+          generationOrigin: generationOrigin(rows, entries),
           reusableLegacyManifests,
           resumeFromRunId: run.resumeFromRunId,
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,
@@ -362,6 +369,7 @@ export function createRunPersistence(
           sourceChangedByUser: run.checkpoint?.sourceChangedByUser === true,
         };
       });
+      markFirstSource = loaded.generationOrigin === 'empty';
       fileRevision = baseline;
       return loaded;
     },
@@ -595,16 +603,25 @@ export function createRunPersistence(
           { transaction },
         );
         if (kind === 'source')
-          await appendFileEvent(mysql, session, transaction, {
-            action: prior ? 'updated' : 'created',
-            fileId: row.fileId!,
-            path: relative,
-            revision,
-            fileRevision: session.fileRevision,
-          });
+          await appendFileEvent(
+            mysql,
+            session,
+            transaction,
+            {
+              action: prior ? 'updated' : 'created',
+              fileId: row.fileId!,
+              path: relative,
+              revision,
+              fileRevision: session.fileRevision,
+            },
+            markFirstSource && isPageSource(relative)
+              ? { runId: lease.runId, messageId: FIRST_GENERATION_SOURCE }
+              : undefined,
+          );
         notify(session, transaction);
         return session.fileRevision;
       }).then((revision) => {
+        if (kind === 'source' && isPageSource(relative)) markFirstSource = false;
         /** 仅在事务已提交后推进本执行器的修订基线，回滚不能更新本地记账。 */
         fileRevision = revision;
       });
@@ -731,7 +748,7 @@ export function createRunPersistence(
      * 这里只更新 MySQL 执行元数据，不追加完成事件或改变轮次终态；结算由执行器另行调用。
      */
     async complete(usage: Record<string, unknown>, validation?: Record<string, unknown>) {
-      await commit(async (session, transaction) => {
+      return commit(async (session, transaction) => {
         current(session);
         const run = await runs.findOne({
           where: { runId: lease.runId },
@@ -752,6 +769,7 @@ export function createRunPersistence(
           { transaction },
         );
         if (validation) await session.update({ validationState: validation }, { transaction });
+        return session.fileRevision;
       });
     },
   };

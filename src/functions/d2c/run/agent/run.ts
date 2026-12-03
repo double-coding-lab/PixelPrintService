@@ -289,7 +289,7 @@ export async function runDeepGeneration(input: {
     });
     if (!result.waiting && inspectDelivery && (await inspectDelivery()).problems.length)
       throw new RunExecutionError('DELIVERY_INCOMPLETE', { stage: 'validation' });
-    return result;
+    return { ...result, generationRequired };
   } catch (error) {
     throw deepGenerationFailure(error, input.signal);
   }

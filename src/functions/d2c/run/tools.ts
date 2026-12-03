@@ -1945,6 +1945,7 @@ export async function createGenerationTools(input: {
       });
     },
     /** 显式复查需要保存新结论；普通讨论不覆盖历史产物状态。 */
+    hasSourceWrites: () => changedSources.size > 0,
     validationRequested: () => validationAttempted,
     /** 图片字节仅保留在本轮内存中，历史和检查点保存短引用。 */
     async resolveImage(reference: string) {

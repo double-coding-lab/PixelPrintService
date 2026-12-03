@@ -22,7 +22,10 @@ function compareNodePart(a: string, b: string) {
 }
 
 /** Prefer a frozen design root, otherwise the largest valid raster asset in the same snapshot. */
-export function workCoverUrl(files: CoverFile[]): string | null {
+export function workCoverUrl(
+  files: CoverFile[],
+  project?: (file: CoverFile) => string,
+): string | null {
   const candidates = files.flatMap((file) => {
     const suffix = /\.(png|jpe?g|webp)$/i.exec(file.path ?? '')?.[1].toLowerCase();
     if (!suffix) return [];
@@ -50,7 +53,16 @@ export function workCoverUrl(files: CoverFile[]): string | null {
       )
         return [];
       const url = assetUrl(locator);
-      return url ? [{ node: design?.slice(1), path: file.path!, size: file.size!, url }] : [];
+      return url
+        ? [
+            {
+              node: design?.slice(1),
+              path: file.path!,
+              size: file.size!,
+              url: project ? project(file) : url,
+            },
+          ]
+        : [];
     } catch {
       return [];
     }
