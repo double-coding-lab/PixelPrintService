@@ -1,0 +1,70 @@
+src/functions/d2c/preview/session.ts
+  s_e16f52fd1de115::t_a6794ef48dd0a0 1,167
+src/functions/d2c/preview/sourcePaths.ts
+  s_e16f52fd1de115::t_a6794ef48dd0a0 1-40,47
+  s_e16f52fd1de115::t_8eacfa64a7ab2e 41-46
+src/functions/d2c/run/agent/incrementalContext.ts
+  s_e16f52fd1de115::t_a6794ef48dd0a0 17
+  s_e16f52fd1de115::t_53b9ab4c192399 11,199
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 20-28
+src/functions/d2c/run/instructions.ts
+  s_e16f52fd1de115::t_951e8a94627cfe 47
+src/functions/d2c/run/toolFeedback.ts
+  s_e16f52fd1de115::t_0bd5a44bb6de58 11
+src/functions/d2c/run/subagent.ts
+  s_e16f52fd1de115::t_53b9ab4c192399 120
+src/functions/d2c/run/agent/firstEditSource.ts
+  s_e16f52fd1de115::t_8eacfa64a7ab2e 18-20,22-31,37-50,66-72,74-93,97-100,120-122,136-140,149-154,156-178,188-196,198-200
+  s_e16f52fd1de115::t_6f71d254cbbfb6 186-187
+  s_e16f52fd1de115::t_28127111b040d8 182-185
+  s_e16f52fd1de115::t_e4a29e874359c7 123-132,142-144,179-181
+  s_e16f52fd1de115::t_2157030ec241ae 60-65,107,145,155
+src/functions/d2c/run/agent/agent.ts
+  s_e16f52fd1de115::t_8eacfa64a7ab2e 17,227,576-578,2019-2032,2056,2059,2065-2068,2071,2073-2086,2295-2296
+  s_e16f52fd1de115::t_123fa0e845d3eb 844-847,898
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 848-854
+  s_e16f52fd1de115::t_951e8a94627cfe 575
+  s_e16f52fd1de115::t_e4a29e874359c7 2062-2064
+  s_e16f52fd1de115::t_53b9ab4c192399 20,555,563,565-567,579,2284,2298-2299,2304
+  s_e16f52fd1de115::t_68dff32c18b5d6 2051-2055,2057-2058,2060-2061,2069-2070,2072
+src/functions/d2c/run/agent/context.ts
+  s_e16f52fd1de115::t_53b9ab4c192399 46-50,79,110-111
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 80-81,107-109
+src/functions/d2c/run/agent/incrementalVerification.ts
+  s_e16f52fd1de115::t_53b9ab4c192399 1,41
+src/functions/d2c/run/tools.ts
+  s_e16f52fd1de115::t_0bd5a44bb6de58 77,1038-1041,1083,1877-1878,1961
+  s_e16f52fd1de115::t_2157030ec241ae 480-484,487-490,493-497,1922,1958-1959
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 429-435,485-486,491-492
+src/functions/d2c/run/agent/subagentTools.ts
+  s_e16f52fd1de115::t_123fa0e845d3eb 115,157-160
+  s_e16f52fd1de115::t_7bac84a4433b60 188-189
+  s_e16f52fd1de115::t_0bd5a44bb6de58 150-156,161-163
+  s_e16f52fd1de115::t_cd2e051e30c623 187
+src/functions/d2c/run/agent/subagentCheckpoint.ts
+  s_e16f52fd1de115::t_53b9ab4c192399 1,401
+src/functions/d2c/run/editFile.ts
+  s_e16f52fd1de115::t_0bd5a44bb6de58 6,8-11,13-15,18-26,36-39,41,62-65,82,88-90,102-109
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 46-50,66-70,95-101
+  s_e16f52fd1de115::t_7883c6e288271b 7,27-32
+src/functions/d2c/run/types.ts
+  s_e16f52fd1de115::t_2157030ec241ae 85-86
+  s_e16f52fd1de115::t_0a6e7e501ffe3c 88-94
+  s_e16f52fd1de115::t_0bd5a44bb6de58 1,83-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "084e331698c0da56bbfc2fb1096b11b93cf13e73",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
