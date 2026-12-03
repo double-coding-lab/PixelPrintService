@@ -1,7 +1,14 @@
 import { setTimeout as retryDelay } from 'node:timers/promises';
 import { modelRetryPlan, type ModelRetryPlan } from './modelRetry';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { HumanMessage, AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import {
+  HumanMessage,
+  AIMessage,
+  AIMessageChunk,
+  ToolMessage,
+  ToolMessageChunk,
+  type BaseMessage,
+} from '@langchain/core/messages';
 import { Command } from '@langchain/langgraph';
 import { createSummarizationMiddleware } from 'deepagents';
 import { createMiddleware } from 'langchain';
@@ -15,43 +22,76 @@ import { createHistoricalDesignView } from './historicalDesign';
 import { incrementalVerificationStateSchema } from './incrementalVerification';
 import { loadSummaryReceipt, saveSummaryReceipt } from './summaryReceipt';
 
-/** 按真实Token选择近期完整消息组，超大工具组整体进入摘要，未配对调用继续原样保留。 */
-function recentCount(messages: BaseMessage[], target: number) {
-  const pending = new Set<string>();
-  const boundaries = new Set([0]);
-  let latestCall = -1;
-  let protectedCall = messages.length;
-  for (const [index, message] of messages.entries()) {
-    if (AIMessage.isInstance(message)) {
-      if (message.tool_calls?.length) latestCall = index;
-      for (const call of message.tool_calls ?? []) pending.add(call.id!);
-    }
-    if (ToolMessage.isInstance(message)) {
-      pending.delete(message.tool_call_id);
-      let failed = message.status === 'error';
-      if (typeof message.content === 'string') {
-        try {
-          const value = JSON.parse(message.content);
-          failed ||=
-            value?.success === false || value?.ok === false || value?.outcome === 'unknown';
-        } catch {
-          /* 非结构化的普通读取正文沿工具状态判断。 */
-        }
-      }
-      if (failed && latestCall >= 0) protectedCall = latestCall;
-      else if (latestCall > protectedCall) protectedCall = messages.length;
-    }
-    if (!pending.size) boundaries.add(index + 1);
+const failureCache = new WeakMap<ToolMessage, boolean>();
+
+/** 仅检查最近一个完整批次；同一检查点消息的失败分类可跨请求复用。 */
+function failedResult(result: ToolMessage) {
+  if (result.status === 'error') return true;
+  if (typeof result.content !== 'string') return false;
+  const cached = failureCache.get(result);
+  if (cached !== undefined) return cached;
+  let failed = false;
+  try {
+    const value = JSON.parse(result.content);
+    failed = value?.success === false || value?.ok === false || value?.outcome === 'unknown';
+  } catch {
+    // 普通文本回执沿用工具状态。
   }
-  let tokens = 0;
-  let cutoff = boundaries.has(messages.length) ? messages.length : 0;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    // 保守计入逐消息结构开销，线性遍历，避免每个候选重复编码整个后缀。
-    tokens += estimateTokens(messages[index].toDict()) + 32;
-    if (tokens > target) break;
-    if (boundaries.has(index)) cutoff = index;
+  failureCache.set(result, failed);
+  return failed;
+}
+
+/** 只在完整、连续、唯一配对的工具批次之外切分。歧义或缺回执从该批起保留原历史。 */
+function summaryBoundaries(messages: BaseMessage[]) {
+  const calls = new Map<string, number>();
+  const results = new Map<string, number>();
+  for (const message of messages) {
+    if (AIMessage.isInstance(message))
+      for (const call of message.tool_calls ?? [])
+        if (call.id) calls.set(call.id, (calls.get(call.id) ?? 0) + 1);
+    if (ToolMessage.isInstance(message))
+      results.set(message.tool_call_id, (results.get(message.tool_call_id) ?? 0) + 1);
   }
-  return messages.length - Math.min(cutoff, protectedCall);
+  const safe = new Set([0]);
+  let latest: { request: AIMessage; receipts: ToolMessage[] } | undefined;
+  let index = 0;
+  while (index < messages.length) {
+    const start = index;
+    const message = messages[index];
+    if (ToolMessage.isInstance(message)) break;
+    if (AIMessage.isInstance(message) && message.tool_calls?.length) {
+      const batch = message.tool_calls;
+      if (
+        AIMessageChunk.isInstance(message) ||
+        !batch.every((call) => call.id && calls.get(call.id) === 1 && results.get(call.id) === 1)
+      )
+        break;
+      const names = new Map(batch.map((call) => [call.id, call.name]));
+      const receipts = messages.slice(start + 1, start + 1 + batch.length);
+      if (
+        receipts.length !== batch.length ||
+        !receipts.every(
+          (receipt): receipt is ToolMessage =>
+            ToolMessage.isInstance(receipt) &&
+            !ToolMessageChunk.isInstance(receipt) &&
+            names.has(receipt.tool_call_id) &&
+            (!receipt.name || receipt.name === names.get(receipt.tool_call_id)),
+        )
+      )
+        break;
+      latest = { request: message, receipts };
+      index += batch.length;
+    }
+    index++;
+    // 原生中间件还会调整落在 ToolMessage 上的切点。
+    if (index === messages.length || !ToolMessage.isInstance(messages[index])) safe.add(index);
+  }
+  const pinned = new Set(messages.slice(index));
+  if (latest?.receipts.some(failedResult)) {
+    pinned.add(latest.request);
+    for (const receipt of latest.receipts) pinned.add(receipt);
+  }
+  return { safe, pinned };
 }
 
 /** 摘要由原生中间件直接 invoke，单独提供静默 tracer，阻止环境变量开启外部上报。 */
@@ -258,9 +298,6 @@ export function createContextSummary(input: {
       input.archive.assertHealthy();
       /** 1.16.0 的事件保存原始 cutoff，工作上下文由摘要加 cutoff 后的新消息重建。 */
       let event = request.state._summarizationEvent;
-      let effective = event
-        ? [event.summaryMessage, ...request.messages.slice(event.cutoffIndex)]
-        : request.messages;
       const guidanceApplied =
         z.object({ guidanceApplied: z.array(z.string()).optional() }).parse(request.state)
           .guidanceApplied ?? [];
@@ -280,15 +317,37 @@ export function createContextSummary(input: {
         )
         .at(-1);
       // 保留最近输入只影响展示上下文，不把普通Human通知提升为源码归档的授权边界。
-      const requirements = request.messages.filter(
-        (message) => boundaries.includes(message) || message === latestHuman,
-      );
-      /** 当前授权要求逐字保留；摘要覆盖的要求仍作为本次输入提供。 */
+      let groups: ReturnType<typeof summaryBoundaries> | undefined;
+      const protectedHistory = () => {
+        if (!groups) {
+          groups = summaryBoundaries(request.messages);
+          for (const message of boundaries) groups.pinned.add(message);
+          if (latestHuman) groups.pinned.add(latestHuman);
+        }
+        return groups;
+      };
+      if (event && !protectedHistory().safe.has(event.cutoffIndex)) event = undefined;
+      let effective = event
+        ? [event.summaryMessage, ...request.messages.slice(event.cutoffIndex)]
+        : request.messages;
+
+      // 原生 cutoff 永远按未插入 pin 的原始历史计算；只在发给模型时恢复已覆盖的证据。
       const pin = (messages: BaseMessage[], cutoff: number) => {
-        const covered = request.messages
-          .slice(0, cutoff)
-          .filter((message) => requirements.includes(message));
-        return covered.length ? [messages[0], ...covered, ...messages.slice(1)] : messages;
+        if (!cutoff && messages.every((message, index) => message === request.messages[index]))
+          return messages;
+        const { pinned } = protectedHistory();
+        const offset = cutoff ? 1 : 0;
+        const tail = messages.slice(offset).map((message, index) => {
+          const original = request.messages[cutoff + index];
+          return pinned.has(original) ? original : message;
+        });
+        return cutoff
+          ? [
+              messages[0],
+              ...request.messages.slice(0, cutoff).filter((message) => pinned.has(message)),
+              ...tail,
+            ]
+          : tail;
       };
       let prepared = await historicalSourceView(
         request.messages,
@@ -300,15 +359,15 @@ export function createContextSummary(input: {
         ? [event.summaryMessage, ...prepared.slice(event.cutoffIndex)]
         : prepared;
       let view = input.view?.(preparedEffective) ?? preparedEffective;
-      const tokens = estimateTokens(
-        pin(view, event?.cutoffIndex ?? 0).map((message) => message.toDict()),
-      );
+      const currentView = pin(view, event?.cutoffIndex ?? 0);
+      const tokens = estimateTokens(currentView.map((message) => message.toDict()));
       const available = input.budget - (input.overhead?.() ?? input.budget * 0.4);
-      if (tokens < available * 0.7)
-        return handler({ ...request, messages: pin(view, event?.cutoffIndex ?? 0) });
+      if (tokens < available * 0.7) return handler({ ...request, messages: currentView });
       /** 已完成的摘要回执先于下一次生成保存，普通继续只复用严格匹配的覆盖范围。 */
+      const { safe, pinned } = protectedHistory();
       const receipt = await loadSummaryReceipt(input.archive, request.messages);
-      const restored = receipt && receipt.cutoffIndex > (event?.cutoffIndex ?? 0);
+      const restored =
+        receipt && safe.has(receipt.cutoffIndex) && receipt.cutoffIndex > (event?.cutoffIndex ?? 0);
       if (restored) {
         event = receipt;
         effective = [event.summaryMessage, ...request.messages.slice(event.cutoffIndex)];
@@ -316,26 +375,42 @@ export function createContextSummary(input: {
         preparedEffective = [event.summaryMessage, ...prepared.slice(event.cutoffIndex)];
         view = input.view?.(preparedEffective) ?? preparedEffective;
       }
+      const base = event?.cutoffIndex ?? 0;
+      const useCurrent = async () => {
+        const answer = await handler({ ...request, messages: pin(view, base) });
+        return restored ? new Command({ update: { _summarizationEvent: event } }) : answer;
+      };
       if (
         restored &&
-        estimateTokens(pin(view, event!.cutoffIndex).map((message) => message.toDict())) <
-          available * 0.7
-      ) {
-        await handler({ ...request, messages: pin(view, event!.cutoffIndex) });
-        return new Command({ update: { _summarizationEvent: event } });
+        estimateTokens(pin(view, base).map((message) => message.toDict())) < available * 0.7
+      )
+        return useCurrent();
+
+      let remaining =
+        available * 0.35 - estimateTokens(Array.from(pinned, (message) => message.toDict()));
+      let cutoff = request.messages.length;
+      while (cutoff > base) {
+        const index = cutoff - 1;
+        if (!pinned.has(request.messages[index])) {
+          remaining -= estimateTokens(view[index - base + (event ? 1 : 0)].toDict()) + 32;
+          if (remaining < 0) break;
+        }
+        cutoff--;
       }
+      while (cutoff > base && !safe.has(cutoff)) cutoff--;
+      if (!request.messages.slice(base, cutoff).some((message) => !pinned.has(message)))
+        return useCurrent();
       /** 原生 Markdown 归档用于阅读，JSON 快照完整保留工具参数、消息 ID 与结构。 */
       const original = JSON.stringify(effective.map((message) => message.toDict()));
       const snapshot = `/history/snapshot_${createHash('sha256').update(original).digest('hex')}.json`;
       await input.archive.save(snapshot, original);
       sourceArchive = { path: snapshot, characters: original.length };
       // 压缩后给后续工具结果预留空间；固定两条消息可能恰好包含一个超大读取结果。
-      const requirementTokens = estimateTokens(requirements.map((message) => message.toDict()));
       const wrap = createSummarizationMiddleware({
         ...options,
         keep: {
           type: 'messages',
-          value: recentCount(view, Math.max(0, available * 0.35 - requirementTokens)),
+          value: request.messages.length - cutoff,
         },
       }).wrapModelCall!;
       // 原生中间件还会按已有cutoff取有效消息；保持原消息索引，不能传入已裁剪的effective视图。
@@ -354,6 +429,7 @@ export function createContextSummary(input: {
             HumanMessage.isInstance(summary) &&
             summary.additional_kwargs.lc_source === 'summarization';
           const cutoff = summarized ? request.messages.length - (modified.messages.length - 1) : 0;
+          if (!safe.has(cutoff)) throw new Error('DEEP_CONTEXT_BUDGET');
           // 原生中间件可能因缺少安全边界而直通；普通输入不能被记录为已完成摘要。
           if (summarized && summary !== event?.summaryMessage)
             await saveSummaryReceipt(

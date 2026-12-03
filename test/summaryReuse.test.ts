@@ -437,3 +437,188 @@ test('no safe compaction boundary leaves original messages intact and creates no
   assert.equal(inputs.length, 0);
   assert.equal(data.has('/history/compaction_receipt.json'), false);
 });
+
+test('未解决失败在首次摘要、未完成的后续读取、回执恢复及再次摘要中各保留一次', async () => {
+  const { archive } = archiveMemory();
+  const { model, inputs } = summaryModel();
+  const user = new HumanMessage({ id: 'user', content: '原始约束' });
+  const call = new AIMessage({
+    content: '检查同一批工具',
+    tool_calls: [
+      { id: 'rule', name: 'check_rules', args: { path: 'page', mode: 'merge' } },
+      { id: 'sibling', name: 'read_file', args: { path: 'page.tsx' } },
+    ],
+  });
+  const failure = new ToolMessage({
+    name: 'check_rules',
+    tool_call_id: 'rule',
+    content: JSON.stringify({ ok: false, code: 'RULES_FAILED', detail: '原始失败细节' }),
+  });
+  const sibling = new ToolMessage({
+    name: 'read_file',
+    tool_call_id: 'sibling',
+    content: '原始源码',
+  });
+  const group = [call, failure, sibling];
+  const noise = Array.from(
+    { length: 16 },
+    (_, i) => new AIMessage('无关分析' + i + '资料'.repeat(600)),
+  );
+  const guidance = new HumanMessage({ id: 'guidance', content: '新要求逐字保留' });
+  const history = [user, ...group, ...noise, guidance];
+  const middleware = createContextSummary({
+    archive,
+    model,
+    budget: 8000,
+    overhead: () => 2000,
+    historicalSourceInputId: user.id,
+    signal: new AbortController().signal,
+    beforeRequest: async () => {},
+    recordUsage: () => {},
+  });
+  const invoke = async (messages: BaseMessage[], state: Record<string, unknown> = {}) => {
+    let outgoing: BaseMessage[] = [];
+    const command = await middleware.wrapModelCall!(
+      {
+        model,
+        messages,
+        systemMessage: new SystemMessage('规则'),
+        tools: [],
+        state: { ...state, guidanceApplied: [guidance.id!] },
+      } as never,
+      (async (request: { messages: BaseMessage[] }) => {
+        outgoing = request.messages;
+        return new AIMessage('继续');
+      }) as never,
+    );
+    const at = outgoing.indexOf(call);
+    assert.ok(at >= 0);
+    assert.deepEqual(outgoing.slice(at, at + group.length), group);
+    for (const message of [...group, user, guidance])
+      assert.equal(outgoing.filter((value) => value === message).length, 1);
+    assert.ok(estimateTokens(outgoing.map((value) => value.toDict())) < 6000);
+    return {
+      outgoing,
+      state: (command as { update?: { _summarizationEvent: { cutoffIndex: number } } }).update,
+    };
+  };
+  const first = await invoke(history);
+  const cutoff = first.state!._summarizationEvent.cutoffIndex;
+  assert.ok(cutoff >= 1 + group.length && cutoff <= history.length);
+  const count = inputs.length;
+  assert.ok(count > 0);
+  const read = new AIMessage({
+    content: '',
+    tool_calls: [{ id: 'read-next', name: 'read_file', args: { path: 'next.tsx' } }],
+  });
+  for (const state of [first.state, undefined]) {
+    const resumed = await invoke([...history, read], state);
+    assert.equal(resumed.outgoing.at(-1), read);
+    assert.equal(inputs.length, count, '原生事件和持久回执恢复都应复用摘要');
+    if (!state) assert.equal(resumed.state?._summarizationEvent.cutoffIndex, cutoff);
+  }
+  const longer = [...history, ...noise.map((message) => new AIMessage(message.text)), read];
+  const next = await invoke(longer, first.state);
+  const nextCutoff = next.state!._summarizationEvent.cutoffIndex;
+  assert.ok(nextCutoff > cutoff && nextCutoff < longer.length);
+  assert.equal(next.outgoing.at(-1), read);
+  assert.equal((await loadSummaryReceipt(archive, longer))?.cutoffIndex, nextCutoff);
+});
+
+test('已有摘要切在调用与回执之间时从原始批次恢复', async () => {
+  const { archive } = archiveMemory();
+  const { model } = summaryModel();
+  const call = new AIMessage({
+    content: '',
+    tool_calls: [{ id: 'failed', name: 'edit_file', args: { path: 'page.tsx' } }],
+  });
+  const result = new ToolMessage({ tool_call_id: 'failed', status: 'error', content: '冲突' });
+  const current = new HumanMessage('先核对真实源码');
+  const middleware = createContextSummary({
+    archive,
+    model,
+    budget: 8000,
+    signal: new AbortController().signal,
+    beforeRequest: async () => {},
+    recordUsage: () => {},
+  });
+  await middleware.wrapModelCall!(
+    {
+      model,
+      messages: [call, result, current],
+      systemMessage: new SystemMessage('规则'),
+      tools: [],
+      state: {
+        _summarizationEvent: { cutoffIndex: 1, summaryMessage: new HumanMessage('旧摘要') },
+      },
+    } as never,
+    (async (request: { messages: BaseMessage[] }) => {
+      assert.deepEqual(request.messages, [call, result, current]);
+      return new AIMessage('继续');
+    }) as never,
+  );
+});
+
+test('几十批旧失败在后续成功批次完成后释放，恢复摘要仍可回查全部原始回执', async () => {
+  const { archive, data } = archiveMemory();
+  const { model, inputs } = summaryModel();
+  const history: BaseMessage[] = [];
+  for (let i = 0; i < 40; i++) {
+    const id = 'old-failure-' + i;
+    history.push(
+      new AIMessage({
+        content: '',
+        tool_calls: [{ id, name: 'check_rules', args: { path: 'page' } }],
+      }),
+      new ToolMessage({
+        name: 'check_rules',
+        tool_call_id: id,
+        content: JSON.stringify({ ok: false, detail: id + '规则未通过'.repeat(120) }),
+      }),
+    );
+  }
+  const success = new AIMessage({
+    content: '',
+    tool_calls: [{ id: 'fixed', name: 'check_rules', args: { path: 'page' } }],
+  });
+  const receipt = new ToolMessage({
+    tool_call_id: 'fixed',
+    name: 'check_rules',
+    content: '{"ok":true}',
+  });
+  const user = new HumanMessage({ id: 'new', content: '继续已验证的工作' });
+  history.push(new AIMessage('核对已保存的修复思路。'.repeat(700)), success, receipt, user);
+  const middleware = createContextSummary({
+    archive,
+    model,
+    budget: 8000,
+    overhead: () => 2000,
+    signal: new AbortController().signal,
+    beforeRequest: async () => {},
+    recordUsage: () => {},
+  });
+  let state = {};
+  for (const messages of [history, [...history, new AIMessage('继续')]]) {
+    const response = await middleware.wrapModelCall!(
+      { model, messages, systemMessage: new SystemMessage('规则'), tools: [], state } as never,
+      (async (r: { messages: BaseMessage[] }) => {
+        const failures = r.messages.filter(
+          (m) => ToolMessage.isInstance(m) && m.tool_call_id.startsWith('old-failure-'),
+        );
+        assert.equal(failures.length, 0, '近期窗口之外的已解决失败不会重新插入');
+        assert.ok(r.messages.includes(receipt) && r.messages.includes(user));
+        assert.ok(estimateTokens(r.messages.map((m) => m.toDict())) < 6000);
+        return new AIMessage('继续');
+      }) as never,
+    );
+    if (messages === history) state = (response as { update: Record<string, unknown> }).update;
+  }
+  assert.ok(inputs.length > 0);
+  assert.ok(
+    [...data.entries()].some(
+      ([path, value]) =>
+        path.startsWith('/history/snapshot_') &&
+        value === JSON.stringify(history.map((m) => m.toDict())),
+    ),
+  );
+});
