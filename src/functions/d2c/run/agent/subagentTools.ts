@@ -112,6 +112,7 @@ export function createSubagentTools(
   role: SubagentRole,
   writePaths: string[] = [],
   nodeId?: string,
+  onEdited?: (path: string) => Promise<void>,
 ): GenerationTools & {
   pendingRuleChecks: () => string[];
   requiredRuleChecks: () => string[];
@@ -146,6 +147,20 @@ export function createSubagentTools(
     checked.delete(directory);
     attempted.delete(directory);
   }
+  /** 单处与多处编辑共用委派范围和检查失效规则。 */
+  function scopedEdit<T extends unknown[]>(edit: (path: string, ...args: T) => Promise<string>) {
+    return async (relative: string, ...args: T) => {
+      await assertDesign();
+      const normalized = writablePath(role, relative);
+      if (!allowed.has(normalized)) return denied(relative);
+      const result = await edit(normalized, ...args);
+      if (!readToolFeedback(result)) {
+        invalidate(normalized);
+        await onEdited?.(normalized);
+      }
+      return result;
+    };
+  }
   return {
     pendingRuleChecks: () => [...directories].filter((value) => !checked.has(value)),
     requiredRuleChecks: () => [...directories].filter((value) => !attempted.has(value)),
@@ -169,17 +184,9 @@ export function createSubagentTools(
             return tools.read(relative, resource, offset, length);
           },
     outputPlan: tools.outputPlan,
-    ...(role === 'ui' && tools.edit
-      ? {
-          async edit(relative: string, oldText: string, newText: string, expectedSha256: string) {
-            await assertDesign();
-            const normalized = writablePath(role, relative);
-            if (!allowed.has(normalized)) return denied(relative);
-            const result = await tools.edit!(normalized, oldText, newText, expectedSha256);
-            if (!readToolFeedback(result)) invalidate(normalized);
-            return result;
-          },
-        }
+    ...(role === 'ui' && tools.edit ? { edit: scopedEdit(tools.edit.bind(tools)) } : {}),
+    ...(role === 'ui' && tools.editMany
+      ? { editMany: scopedEdit(tools.editMany.bind(tools)) }
       : {}),
     async write(relative, content) {
       await assertDesign();

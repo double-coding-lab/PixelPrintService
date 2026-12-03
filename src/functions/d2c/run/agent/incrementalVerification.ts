@@ -1,3 +1,4 @@
+import { editFileSchema, fileSha256Schema } from '../editFile';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { createMiddleware } from 'langchain';
 import { createHash } from 'node:crypto';
@@ -37,12 +38,7 @@ const visualSnapshot = z.object({
 const deferredEdit = z.object({
   id: z.string().min(1),
   name: z.literal('edit_file'),
-  args: z.object({
-    path: z.string(),
-    oldText: z.string().min(1),
-    newText: z.string(),
-    expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  }),
+  args: editFileSchema.safeExtend({ expectedSha256: fileSha256Schema }),
 });
 
 /** 删除采用平台的精确回执，其余源码修改沿成功保存合同判断。 */

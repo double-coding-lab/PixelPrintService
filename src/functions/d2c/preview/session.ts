@@ -1,3 +1,4 @@
+import { defaultPreviewEntry, participates } from './sourcePaths';
 import { findOrderedRows } from '../utils/orderedRead';
 import path from 'node:path';
 import ts from 'typescript';
@@ -62,30 +63,6 @@ export async function hydratePreviewSnapshot(
     });
   }
   return result;
-}
-
-/** 与隔离构建器保持相同模板边界，报告与内部配置不参与输入摘要。 */
-function participates(file: Pick<D2cFile, 'kind' | 'path'>) {
-  if (file.kind === 'internal' || !file.path) return false;
-  if (file.path.startsWith('design-reference/')) return false;
-  const parts = file.path.split('/');
-  if (
-    parts.some(
-      (part) =>
-        /^(?:node_modules|internal|__preview|config|configs|dist|build|coverage)$/i.test(part) ||
-        /^(?:package(?:-lock)?\.json|(?:npm|pnpm|yarn|bun).*lock.*|(?:vite|postcss|babel|webpack|rollup|eslint|prettier|tailwind|next|metro|preview|tsconfig|jsconfig)(?:[.-].*)?|.*\.config\.[^.]+)$/i.test(
-          part,
-        ),
-    )
-  )
-    return false;
-  const asset = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i.test(
-    file.path,
-  );
-  return (
-    asset ||
-    (!file.path.startsWith('public/') && /\.(?:tsx?|jsx?|css|scss|sass|json)$/i.test(file.path))
-  );
 }
 
 /** 入口格式与不存在分别处理；尚未生成的合法入口返回等待状态。 */
@@ -187,26 +164,7 @@ export async function sessionPreviewInput(
   const entries = snapshot
     .filter((file) => file.kind === 'source' && /\.(?:tsx|jsx)$/i.test(file.path))
     .map((file) => file.path);
-  const preferred = entries.filter((entry) =>
-    /^(?:src\/)?pages\/[^/]+\/index\.(?:tsx|jsx)$/i.test(entry),
-  );
-  const conventional = [
-    'src/App.tsx',
-    'src/App.jsx',
-    'App.tsx',
-    'App.jsx',
-    'src/index.tsx',
-    'index.tsx',
-  ].filter((entry) => entries.includes(entry));
-  const selected =
-    entryPath ??
-    (preferred.length === 1
-      ? preferred[0]
-      : preferred.length === 0 && conventional.length === 1
-        ? conventional[0]
-        : entries.length === 1
-          ? entries[0]
-          : undefined);
+  const selected = entryPath ?? defaultPreviewEntry(entries);
   let config;
   try {
     config = createConfigSnapshot(

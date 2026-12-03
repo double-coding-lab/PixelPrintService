@@ -74,7 +74,7 @@ import {
 import { inspectRnImageReferences } from './rnImageReferences';
 import { normalizeReadPath, resolveWorkspaceReadPath } from '../utils/readPath';
 import { inspectGenerationDelivery } from './delivery';
-import { editFileText } from './editFile';
+import { editFileFragments } from './editFile';
 import { generationPlan } from './generationPlan';
 const executeFile = promisify(execFile);
 const figmaCommands: FailureCommand[] = [
@@ -426,7 +426,13 @@ export async function createGenerationTools(input: {
   }
 
   /** 读取有界 UTF-8，拒绝符号链接；资源读取限于固定包，不执行生成代码。 */
-  async function read(relative: string, resource: boolean, offset = 0, length = 8000) {
+  async function read(
+    relative: string,
+    resource: boolean,
+    offset = 0,
+    length = 8000,
+    maxBytes?: number,
+  ) {
     const requestedPath = relative;
     /** 先拒绝无效参数并交回模型纠正，文件系统及符号链接错误仍按运行异常处理。 */
     try {
@@ -471,7 +477,24 @@ export async function createGenerationTools(input: {
           (imageType ? Math.min(input.uploadBytes, 10 * 1024 * 1024) : input.textFileBytes)
       )
         throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
-      const bytes = await fs.readFile(filename);
+      let bytes: Buffer;
+      if (maxBytes === undefined) {
+        bytes = await fs.readFile(filename);
+      } else {
+        // A speculative read must stay bounded even when the file grows after stat.
+        if (info.size > maxBytes)
+          throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+        const handle = await fs.open(filename, 'r');
+        try {
+          const buffer = Buffer.alloc(info.size + 1);
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+          if (bytesRead !== info.size)
+            throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+          bytes = buffer.subarray(0, bytesRead);
+        } finally {
+          await handle.close();
+        }
+      }
       if (imageType) {
         const valid =
           imageType === 'image/png'
@@ -1012,7 +1035,10 @@ export async function createGenerationTools(input: {
       return `已保存：${relative}`;
     },
     /** 精确替换与完整写入共用保存、修订及验收失效逻辑；整个过程由同一短队列保护。 */
-    async edit(relative, oldText, newText, expectedSha256) {
+    edit(relative, oldText, newText, expectedSha256) {
+      return tools.editMany!(relative, [{ oldText, newText }], expectedSha256);
+    },
+    async editMany(relative, edits, expectedSha256) {
       try {
         if (normalizeRelativePath(relative) !== relative) throw new Error('INVALID_PATH');
       } catch {
@@ -1054,7 +1080,7 @@ export async function createGenerationTools(input: {
           );
         throw error;
       }
-      const content = editFileText(relative, current, oldText, newText, expectedSha256);
+      const content = editFileFragments(relative, current, edits, expectedSha256);
       await tools.write(relative, content);
       const saved = await fs.readFile(filename, 'utf8');
       return JSON.stringify({
@@ -1848,6 +1874,8 @@ export async function createGenerationTools(input: {
     return pending;
   }
   const scriptTools = {
+    editMany: (...args: Parameters<NonNullable<GenerationTools['editMany']>>) =>
+      runScriptAction(() => tools.editMany!(...args)),
     edit: (relative: string, oldText: string, newText: string, expectedSha256: string) =>
       runScriptAction(() => tools.edit!(relative, oldText, newText, expectedSha256)),
     write: (relative: string, content: string) =>
@@ -1891,6 +1919,7 @@ export async function createGenerationTools(input: {
       ]);
     return sliceHash(JSON.stringify(entries));
   }
+  const initialFiles = await list();
   return {
     /** 只核对真实保存的文件；普通问答不会因为会话里有旧产物而被强制生成。 */
     async delivery(required: boolean) {
@@ -1926,8 +1955,10 @@ export async function createGenerationTools(input: {
     tools: {
       figmaTarget: async () => designs.current()?.figmaUrl,
       subagentContext,
-      outputPlan: generationPlan(executionConfig, await list()),
+      initialFiles,
+      outputPlan: generationPlan(executionConfig, initialFiles),
       edit: guarded('edit_file', scriptTools.edit),
+      editMany: guarded('edit_file', scriptTools.editMany),
       list: guarded('list_files', tools.list),
       read: guarded('read_file', tools.read),
       write: guarded('write_file', scriptTools.write),

@@ -8,16 +8,24 @@ import {
   type BaseMessage,
 } from '@langchain/core/messages';
 import type { HistoryArchive } from './archive';
-import { confirmedWrite } from './context';
+import { confirmedWrite, editViewFields } from './context';
 import { readToolFeedback } from '../toolFeedback';
 import { estimateTokens } from './tokens';
 import { markdownOutline } from './markdownOutline';
 
 /** 只接受正常文本分页；未知协议和多媒体仍原样保留。 */
-function sourcePage(
+export function sourcePage(
   text: string,
   path: string,
-): { content: string; offset: number; sha256?: string } | undefined {
+):
+  | {
+      content: string;
+      offset: number;
+      totalCharacters: number;
+      nextOffset: number | null;
+      sha256?: string;
+    }
+  | undefined {
   try {
     const page = JSON.parse(text);
     if (
@@ -188,7 +196,7 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
                   args: {
                     ...call.args,
                     ...(call.name === 'edit_file'
-                      ? { oldText: reference, newText: reference }
+                      ? editViewFields(call.args, reference, reference)
                       : { content: reference }),
                   },
                 }

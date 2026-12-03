@@ -43,6 +43,11 @@ export function confirmedWrite(result: ToolMessage, name: string, path: unknown)
   }
 }
 
+/** 短引用保留对应编辑协议；完整片段仍在原始消息中。 */
+export function editViewFields(args: Record<string, unknown>, oldText: string, newText: string) {
+  return Array.isArray(args.edits) ? { edits: [{ oldText, newText }] } : { oldText, newText };
+}
+
 /** 只压缩后续请求中的已完成写入参数；实际工具输入和持久历史保持原文。 */
 export function completedWriteView(messages: BaseMessage[], budget: number) {
   const callCounts = new Map<string, number>();
@@ -71,7 +76,9 @@ export function completedWriteView(messages: BaseMessage[], budget: number) {
       const result = results.get(call.id ?? '');
       const content =
         call.name === 'edit_file'
-          ? `${call.args.oldText ?? ''}${call.args.newText ?? ''}`
+          ? (Array.isArray(call.args.edits) ? call.args.edits : [call.args])
+              .map((edit) => `${edit?.oldText ?? ''}${edit?.newText ?? ''}`)
+              .join('')
           : call.name === 'write_file' && call.args.content && typeof call.args.content === 'object'
             ? JSON.stringify(call.args.content)
             : call.args.content;
@@ -97,11 +104,11 @@ export function completedWriteView(messages: BaseMessage[], budget: number) {
         args: {
           ...call.args,
           ...(call.name === 'edit_file'
-            ? {
-                oldText:
-                  '[仅模型视图省略已保存的原片段，真实文件及原始参数未改写；需要时read_file读取。]',
-                newText: `[仅模型视图省略已保存正文 ${Buffer.byteLength(content)} 字节，未将此说明写入真实文件；需要时read_file读取 ${String(call.args.path)}。]`,
-              }
+            ? editViewFields(
+                call.args,
+                '[仅模型视图省略已保存的原片段，真实文件及原始参数未改写；需要时read_file读取。]',
+                `[仅模型视图省略已保存正文 ${Buffer.byteLength(content)} 字节，未将此说明写入真实文件；需要时read_file读取 ${String(call.args.path)}。]`,
+              )
             : {
                 content: `[仅模型视图省略已保存正文，真实文件及原始参数未改写，未写入此占位说明。正文 ${Buffer.byteLength(content)} 字节，SHA-256 ${createHash('sha256').update(content).digest('hex')}；需要时read_file读取 ${String(call.args.path)}，不必重写。]`,
               }),

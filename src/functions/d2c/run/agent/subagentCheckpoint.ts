@@ -1,3 +1,4 @@
+import { editFileSchema } from '../editFile';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { RunnableConfig } from '@langchain/core/runnables';
@@ -397,8 +398,7 @@ export async function createSubagentProgress(
                       call.name === 'edit_file' &&
                       call.args.path === path &&
                       call.args.expectedSha256 === sha &&
-                      typeof call.args.oldText === 'string' &&
-                      typeof call.args.newText === 'string',
+                      editFileSchema.safeParse(call.args).success,
                   ),
               );
             if (!verified && !(pendingEdit && currentHash)) {

@@ -8,7 +8,7 @@ const definitions = {
   ],
   EDIT_MATCH_INVALID: [
     'adjust',
-    '原片段不存在或匹配多次，本次未修改。请重新读取并补充上下文，使oldText恰好匹配一次；不要盲目重写整个文件。',
+    '原片段不存在、匹配多次或多个片段重叠，本次未修改。请重新读取并补充上下文，使oldText恰好匹配一次；不要盲目重写整个文件。',
   ],
   NON_TEXT_FILE: [
     'adjust',

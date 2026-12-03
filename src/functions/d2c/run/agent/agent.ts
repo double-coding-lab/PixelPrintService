@@ -14,9 +14,10 @@ import {
   pendingVisualInspection,
   visualInspectionStateSchema,
 } from './visualInspection';
+import { firstEditSource, localSourceChange } from './firstEditSource';
 import { createFileVersions } from './fileVersions';
 import { followupExecutionPrompt, needsFollowupVisualBaseline } from './followupScope';
-import { editArgumentDetail, editFileSchema } from '../editFile';
+import { editArgumentDetail, editFileSchema, singleEditFileSchema } from '../editFile';
 import { toolArgumentDetail } from './argumentFeedback';
 import { readFailureDetails } from '../../../../shared/failureDetails';
 import { createRuleRepairMiddleware, ruleRepairReport, type RuleRepairState } from './ruleRepair';
@@ -223,6 +224,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
   let turns = 0;
   let output = '';
   const fileVersions = createFileVersions();
+  let firstModelRequest = true;
   let delegations = 0;
   let executionDelegations = 0;
   let promptOverhead = 0;
@@ -550,7 +552,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       },
     ),
     tool(
-      async ({ path, oldText, newText, expectedSha256 }) => {
+      async ({ path, oldText, newText, edits, expectedSha256 }) => {
         if (path.startsWith(archivePrefix) || path.startsWith(resourcePrefix) || !input.tools.edit)
           throw toolIssue(
             'FILE_WRITE_NOT_ALLOWED',
@@ -558,8 +560,11 @@ export async function runAgent(input: AgentRunInput): Promise<{
             { stage: 'tool', tool: 'edit_file' },
             { path: path.slice(0, 1024) },
           );
+        const version = fileVersions.expected(path, expectedSha256);
         const result = await track(
-          input.tools.edit(path, oldText, newText, fileVersions.expected(path, expectedSha256)),
+          edits
+            ? input.tools.editMany!(path, edits, version)
+            : input.tools.edit(path, oldText!, newText!, version),
         );
         fileVersions.edited(path, result);
         return result;
@@ -567,8 +572,11 @@ export async function runAgent(input: AgentRunInput): Promise<{
       {
         name: 'edit_file',
         description:
-          '局部修改已读文本文件。先read_file取得完整文件sha256，oldText须精确且唯一匹配；expectedSha256可省略，平台使用本Agent最近成功读写的回执版本；显式传入时按原值校验，真实并发变化仍拒绝。同一文件的编辑必须串行，成功后下次编辑使用返回的新sha256，不能复用旧摘要；摘要冲突必须重读。新文件用write_file；禁止借局部编辑改固定配置或证据。',
-        schema: editFileSchema,
+          '局部修改已读文本文件。已取得平台本轮提供的源码与版本时可直接编辑，缺少目标正文或版本时先read_file，每个oldText须在原文精确且唯一匹配；expectedSha256可省略，平台使用本Agent最近成功读写的回执版本；显式传入时按原值校验，真实并发变化仍拒绝。同一文件的编辑必须串行，成功后下次编辑使用返回的新sha256，不能复用旧摘要；摘要冲突必须重读。新文件用write_file；禁止借局部编辑改固定配置或证据。' +
+          (input.tools.editMany
+            ? ' 同文件多处修改用edits数组，每项含oldText/newText，片段不可重叠；与顶层oldText/newText互斥，一次保存。'
+            : ''),
+        schema: input.tools.editMany ? editFileSchema : singleEditFileSchema,
       },
     ),
     tool(
@@ -832,8 +840,18 @@ export async function runAgent(input: AgentRunInput): Promise<{
       (recovery.inputChanged ||
         recovery.changedPaths.length > 0 ||
         recovery.missingPaths.length > 0);
-    const childTools = createSubagentTools(input.tools, role, writePaths, nodeId ?? undefined);
     const saved = new Set<string>(Object.keys(progress?.state.files ?? {}));
+    async function recordSaved(path: string) {
+      saved.add(path);
+      await progress?.wrote(path);
+    }
+    const childTools = createSubagentTools(
+      input.tools,
+      role,
+      writePaths,
+      nodeId ?? undefined,
+      recordSaved,
+    );
     const partialFiles = new Set(progress?.state.partialFiles ?? []);
     const nativeScans = new Map<string, NativeRuleScanResult>();
     const nativeReports = new Map<string, string>();
@@ -877,22 +895,10 @@ export async function runAgent(input: AgentRunInput): Promise<{
       const result = await write(path, content);
       if (!readToolFeedback(result)) {
         if (native) nativeReports.set(path, content);
-        saved.add(path);
-        await progress?.wrote(path);
+        await recordSaved(path);
       }
       return result;
     };
-    if (childTools.edit) {
-      const edit = childTools.edit.bind(childTools);
-      childTools.edit = async (...args) => {
-        const result = await edit(...args);
-        if (!readToolFeedback(result)) {
-          saved.add(args[0]);
-          await progress?.wrote(args[0]);
-        }
-        return result;
-      };
-    }
     const event = {
       stage: 'subagent' as const,
       diagnosticVersion: 1 as const,
@@ -2010,6 +2016,20 @@ export async function runAgent(input: AgentRunInput): Promise<{
       return check;
     }
     timing.mark('visualMs');
+    const admission = request.messages.at(-1);
+    const prepareSource =
+      firstModelRequest &&
+      !input.specialist &&
+      !input.resume &&
+      input.tools.edit &&
+      currentInputId &&
+      HumanMessage.isInstance(admission) &&
+      admission.id === currentInputId &&
+      localSourceChange(
+        input.reasoningUserText ?? admission.text,
+        input.reasoningContext?.hasSourceFiles === true,
+      );
+    firstModelRequest = false;
     if (!input.specialist) {
       const previewFeedback = await input.tools.preview?.feedback?.();
       if (previewFeedback) {
@@ -2028,11 +2048,42 @@ export async function runAgent(input: AgentRunInput): Promise<{
       messages: modelContextView(request.messages, input.contextBudgetTokens),
     };
     timing.mark('contextViewMs');
-    const tokens = estimateTokens({
-      system: request.systemMessage.content,
-      messages: request.messages.map((message) => message.toDict()),
-      tools: modelToolSchemas,
-    });
+    const countInput = (messages: BaseMessage[]) =>
+      estimateTokens({
+        system: request.systemMessage.content,
+        messages: messages.map((message) => message.toDict()),
+        tools: modelToolSchemas,
+      });
+    let modelView = request.messages;
+    let snapshot: Awaited<ReturnType<typeof firstEditSource>>;
+    if (prepareSource) {
+      const index = modelView.indexOf(admission);
+      const history = modelView.slice(0, index);
+      snapshot = await track(
+        firstEditSource(input.tools, input.reasoningUserText ?? admission.text, history),
+      );
+      if (snapshot) {
+        const original = snapshot.note.text;
+        const note = input.transformMessage?.(snapshot.note) ?? snapshot.note;
+        if (
+          note.text === original &&
+          estimateTokens(note.toDict()) <= Math.min(2048, input.contextBudgetTokens / 16)
+        ) {
+          modelView = [...history, note, ...modelView.slice(index)];
+        }
+      }
+      await guard();
+    }
+    let tokens = countInput(modelView);
+    if (snapshot && modelView !== request.messages) {
+      if (tokens <= input.contextBudgetTokens) {
+        // Register only what this model request can see. Internal retries reuse the same snapshot.
+        fileVersions.read(snapshot.path, snapshot.receipt);
+        request = { ...request, messages: modelView };
+      } else {
+        tokens = countInput(request.messages);
+      }
+    }
     if (tokens > input.contextBudgetTokens) throw new Error('DEEP_CONTEXT_BUDGET');
     timing.mark('tokenCountMs');
     const images = await prepareImageMessages(request.messages, input.resolveImage);
@@ -2230,7 +2281,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
           | Array<{
               id: string;
               name: 'edit_file';
-              args: { path: string; oldText: string; newText: string; expectedSha256: string };
+              args: z.infer<typeof editFileSchema> & { expectedSha256: string };
             }>
           | undefined;
         const proposed = calls.filter((call) => call.name !== 'inspect_preview');
@@ -2241,25 +2292,16 @@ export async function runAgent(input: AgentRunInput): Promise<{
         ) {
           try {
             deferredEdits = proposed.map((call) => {
-              const { path, oldText, newText, expectedSha256 } = call.args;
-              if (
-                !call.id ||
-                typeof path !== 'string' ||
-                typeof oldText !== 'string' ||
-                !oldText ||
-                typeof newText !== 'string' ||
-                (expectedSha256 != null && typeof expectedSha256 !== 'string')
-              )
-                throw new Error('DEFERRED_EDIT_INVALID');
-              const version = fileVersions.expected(
-                path,
-                expectedSha256 as string | null | undefined,
+              const args = (input.tools.editMany ? editFileSchema : singleEditFileSchema).parse(
+                call.args,
               );
+              if (!call.id) throw new Error('DEFERRED_EDIT_INVALID');
+              const version = fileVersions.expected(args.path, args.expectedSha256);
               if (!/^[a-f0-9]{64}$/.test(version)) throw new Error('DEFERRED_EDIT_INVALID');
               return {
                 id: call.id,
                 name: 'edit_file' as const,
-                args: { path, oldText, newText, expectedSha256: version },
+                args: { ...args, expectedSha256: version },
               };
             });
             if (new Set(deferredEdits.map((edit) => edit.args.path)).size !== deferredEdits.length)

@@ -1,3 +1,4 @@
+import type { FileEdit } from './editFile';
 import type { PreviewInspectionOptions } from '../preview/interaction';
 import type { NativeRuleScanResult } from './ruleScan/index';
 
@@ -79,8 +80,18 @@ export interface GenerationTools {
     newText: string,
     expectedSha256: string,
   ): Promise<string>;
+  /** 同一文件的多个片段共用版本、写权限和一次保存。 */
+  editMany?(relative: string, edits: FileEdit[], expectedSha256: string): Promise<string>;
+  /** 构建 outputPlan 时的清单，只供首轮定位使用。 */
+  initialFiles?: readonly string[];
   list(): Promise<string[]>;
-  read(relative: string, resource: boolean, offset?: number, length?: number): Promise<string>;
+  read(
+    relative: string,
+    resource: boolean,
+    offset?: number,
+    length?: number,
+    maxBytes?: number,
+  ): Promise<string>;
   write(relative: string, content: string): Promise<string>;
   remove(relative: string): Promise<string>;
   figma(

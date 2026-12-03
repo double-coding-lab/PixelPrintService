@@ -117,7 +117,7 @@ export function subagentInstructions(role: SubagentRole, nativeScan = false) {
     responsibilities[role],
     ...(role === 'ui'
       ? [
-          '已存在文件优先read_file获取sha256，再用edit_file唯一片段替换；仅在writePaths内编辑，完成后重新检查区块。不要为局部样式修改重写整个长文件。',
+          '已存在文件优先read_file获取sha256，再用edit_file唯一片段替换，同文件多处用edits数组一次保存；仅在writePaths内编辑，完成后重新检查区块。不要为局部样式修改重写整个长文件。',
         ]
       : []),
     platformImageInstructions,
