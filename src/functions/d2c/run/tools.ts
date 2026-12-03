@@ -38,6 +38,7 @@ import {
 import type { GenerationTools, SliceDesign } from './types';
 import { nativeRuleScanRevision, type NativeRuleScanResult } from './ruleScan/index';
 import { nativeScanProblems } from './ruleScan/report';
+import { blockRuleRoot, invalidBlockScope } from './ruleScan/blockScope';
 import { englishSliceName, validateSliceNames } from './sliceNames';
 import {
   executionError,
@@ -1500,8 +1501,15 @@ export async function createGenerationTools(input: {
           stage: 'tool',
           tool: 'check_rules',
         });
-      const scopeArgs = scope?.rootNodeId ? ['--root', scope.rootNodeId] : [];
       const normalized = validate(() => assertArtifactPath(relative));
+      const blockPath = normalized.split('/').includes('blocks');
+      if (
+        blockPath &&
+        (mode !== 'block' || path.posix.basename(path.posix.dirname(normalized)) !== 'blocks')
+      )
+        throw invalidBlockScope(normalized, '请用 block 模式检查准确的 blocks/<alias> 目录。');
+      const inferScope = blockPath && !scope?.rootNodeId;
+      let reportRoot: string | undefined;
       const product = await resolveWorkspacePath(restored.workspace, normalized);
       if (!fileKey)
         throw toolIssue(
@@ -1571,6 +1579,19 @@ export async function createGenerationTools(input: {
           savedReport?.context?.scan_kind !== 'design_triggers'
         )
           continue;
+        if (inferScope && file === normalized + '/rule-hits.json') {
+          if (
+            savedReport.block !== normalized ||
+            savedReport.cache_key !== fileKey ||
+            typeof savedReport.context?.rootNodeId !== 'string' ||
+            !savedReport.context.rootNodeId
+          )
+            throw invalidBlockScope(
+              normalized,
+              '报告缺少本块根或与当前目录、设计稿不匹配，请重新扫描本区块。',
+            );
+          reportRoot = savedReport.context.rootNodeId;
+        }
         const current = await scanRules(file, savedReport.context?.rootNodeId);
         const problems = nativeScanProblems(current, content);
         if (!problems.length) continue;
@@ -1582,6 +1603,7 @@ export async function createGenerationTools(input: {
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
       }
       /** 拒绝以已知截断的根缓存验收；缺失缓存仍交给原规则脚本报告。 */
+      let rootNodeId = scope?.rootNodeId;
       if (defaultNode) {
         const root = await resolveWorkspacePath(
           restored.workspace,
@@ -1597,7 +1619,19 @@ export async function createGenerationTools(input: {
         }
         if (cache && Object.hasOwn(cache, '_depth') && cache._depth !== null)
           return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+        if (inferScope) {
+          rootNodeId = await blockRuleRoot(
+            restored.workspace,
+            normalized,
+            reportRoot,
+            defaultNode,
+            cache,
+          );
+        }
       }
+      if (inferScope && !rootNodeId)
+        throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
+      const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
       const checkedMutation = mutation;
       const urls = input.assetUrls?.() ?? {};
       let images: Map<string, string>;

@@ -10,6 +10,11 @@ import { promisify } from 'node:util';
 import { createGenerationTools } from '../src/functions/d2c/run/tools';
 import { ToolIssue } from '../src/functions/d2c/run/toolFeedback';
 
+import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
+import { FakeToolCallingModel } from 'langchain';
+import { runAgent } from '../src/functions/d2c/run/agent/agent';
+import { nativeScanReport } from '../src/functions/d2c/run/ruleScan/report';
+
 const execute = promisify(execFile);
 const block = 'page/blocks/card';
 const rootNodeId = '2:1';
@@ -33,6 +38,11 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
   const skill = target === 'h5' ? 'pp-d2c' : 'pp-d2c-rn';
   const bin = path.join(resources, 'templates/skills', skill, 'bin');
   await fs.cp(path.resolve('pixelprint/templates/skills', skill, 'bin'), bin, { recursive: true });
+  await fs.cp(
+    path.resolve('pixelprint/templates/skills', skill, 'rules'),
+    path.join(bin, '../rules'),
+    { recursive: true },
+  );
   const script = path.join(bin, 'check-rules.mjs');
   const callsFile = path.join(directory, 'calls.ndjson');
   const original = await fs.readFile(script, 'utf8');
@@ -139,7 +149,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
     }
     return JSON.parse(output);
   };
-  const runtime = () =>
+  const runtime = (figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2') =>
     createGenerationTools({
       restored: {
         directory,
@@ -151,7 +161,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
         bundleHash: 'bundle',
         dispose: async () => {},
       },
-      figmaUrl: 'https://www.figma.com/design/design/Page?node-id=1-2',
+      figmaUrl,
       target,
       proxyUrl: 'http://unused.test:8080',
       allowedHosts: [],
@@ -171,7 +181,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       remove: async () => {},
       assertLease: async () => {},
     });
-  return { workspace, source, write, calls, check, runtime };
+  return { workspace, source, design, write, calls, check, runtime };
 }
 
 /** 运行工具失败信封保留的仍是真实检查报告。 */
@@ -239,5 +249,151 @@ for (const target of ['h5', 'rn'] as const) {
     for (const call of mergeCalls) assert.ok(!call.args.includes('--root'));
     assert.ok(merged.violations.some((hit) => hit.nodeId === '3:2' && hit.rule === 'R21'));
     assert.ok(merged.violations.some((hit) => hit.nodeId === '3:3' && hit.rule === 'R02'));
+  });
+}
+
+/** 使用实际迁移文件的路径和字段，保留其他页面同名区块。 */
+function mapping(...ids: string[]) {
+  const renames = [
+    {
+      from: 'other/blocks/sub-card',
+      to: 'other/blocks/card',
+      originalName: 'sub-card',
+      nodeId: '3:1',
+    },
+    ...ids.map((nodeId) => ({
+      from: 'page/blocks/sub-card',
+      to: block,
+      originalName: 'sub-card',
+      nodeId,
+    })),
+  ];
+  return JSON.stringify({ version: 1, baseFileRevision: 2, fileRevision: 3, renames });
+}
+
+async function savedScan(
+  tools: Awaited<ReturnType<typeof createGenerationTools>>['tools'],
+  id: string,
+) {
+  const scan = await tools.scanRules!(block + '/rule-hits.json', id);
+  const nativeReview = scan.pending.flatMap((item) =>
+    item.nodeIds.map((nodeId) => ({
+      rule: item.rule,
+      nodeId,
+      decision: 'not_applicable',
+      reason: 'Fixture contains no additional design trigger.',
+    })),
+  );
+  return nativeScanReport(
+    scan,
+    JSON.stringify({ nativeScan: { fingerprint: scan.fingerprint }, nativeReview }),
+  );
+}
+
+for (const target of ['h5', 'rn'] as const) {
+  test(`${target}: main Agent check_rules binds disk scope in both script processes`, async (t) => {
+    const f = await fixture(t, target);
+    const { tools } = await f.runtime();
+    if (target === 'h5')
+      await f.write(block + '/rule-hits.json', await savedScan(tools, rootNodeId));
+    else await f.write('.d2c-cache/block-paths.json', mapping(rootNodeId));
+    const model = new FakeToolCallingModel();
+    model.bindTools = () => model;
+    let called = false;
+    model._generate = async () => {
+      const message = called
+        ? new AIMessage('已检查区块。')
+        : new AIMessage({
+            content: '',
+            tool_calls: [
+              {
+                id: 'block-check',
+                name: 'check_rules',
+                args: {
+                  path: block + '/',
+                  mode: 'block',
+                  scope: { rootNodeId: '3:1' },
+                },
+              },
+            ],
+          });
+      called = true;
+      return { generations: [{ text: message.text, message }] };
+    };
+    let output = '';
+    await runAgent({
+      model,
+      tools,
+      messages: [new HumanMessage('检查 card 区块。')],
+      onMessage: async (message) => {
+        if (ToolMessage.isInstance(message) && message.name === 'check_rules')
+          output = message.text;
+      },
+      instructions: '',
+      maxTurns: 5,
+      contextBudgetTokens: 24000,
+      signal: new AbortController().signal,
+      assertLease: async () => {},
+    });
+    const calls = await f.calls();
+    assert.equal(calls.length, 2);
+    assert.notEqual(calls[0].cwd, calls[1].cwd);
+    for (const call of calls) assert.deepEqual(call.args.slice(-2), ['--root', rootNodeId]);
+    const checked = report(output);
+    assert.equal(checked.platformAssetView?.references, 1);
+    assert.ok(!checked.violations.some((hit) => ['3:2', '3:3'].includes(hit.nodeId)));
+    assert.ok(checked.violations.some((hit) => hit.nodeId === '3:1' && hit.rule === 'R21'));
+  });
+}
+
+test('unknown, stale and conflicting block evidence stop before check-rules starts', async (t) => {
+  const f = await fixture(t, 'h5');
+  const { tools } = await f.runtime();
+  const check = () => tools.rules(block, 'block');
+  const invalid = (error: unknown) =>
+    error instanceof ToolIssue && error.feedback.code === 'INVALID_ARGUMENT';
+  const mappingFile = '.d2c-cache/block-paths.json';
+  const reportFile = block + '/rule-hits.json';
+  await f.write(
+    reportFile,
+    JSON.stringify({ context: { rootNodeId }, hits: [{ nodeId: rootNodeId }] }),
+  );
+  await f.write(mappingFile, mapping());
+  await assert.rejects(check, invalid);
+  await f.write(mappingFile, mapping('99:1'));
+  await assert.rejects(check, invalid);
+  await f.write(mappingFile, mapping(rootNodeId, '3:1'));
+  await assert.rejects(check, invalid);
+  const saved = JSON.parse(await savedScan(tools, rootNodeId));
+  await f.write(reportFile, JSON.stringify(saved));
+  await f.write(mappingFile, mapping('3:1'));
+  await assert.rejects(check, invalid);
+  await f.write(mappingFile, mapping(rootNodeId));
+  await f.write(reportFile, JSON.stringify({ ...saved, block: 'other/blocks/card' }));
+  await assert.rejects(check, invalid);
+  saved.nativeScan.fingerprint = 'stale';
+  await f.write(reportFile, JSON.stringify(saved));
+  assert.match(await check(), /GATE-native-rule-scan/);
+  assert.deepEqual(await f.calls(), []);
+});
+
+for (const id of ['I2:1;4:1', 'instance-a/library:card']) {
+  test(`restored block scope preserves the exact instance ID ${id}`, async (t) => {
+    const f = await fixture(t, 'rn');
+    f.design.children[0].id = id;
+    await f.write(
+      '.d2c-cache/design/nodes/1_2.json',
+      JSON.stringify({ _depth: null, node: f.design }),
+    );
+    await f.write(block + '/index.tsx', f.source.replace(rootNodeId, id));
+    const { tools } = await f.runtime();
+    await f.write(block + '/rule-hits.json', await savedScan(tools, id));
+    await f.write('.d2c-cache/block-paths.json', mapping(id));
+    const result = report(await tools.rules(block, 'block'));
+    assert.ok(
+      result.warnings.some((w) => w.rule === 'scope' && w.reason.includes(id + '(--root)')),
+    );
+    assert.ok(!result.violations.some((hit) => hit.nodeId === '3:2'));
+    assert.ok(result.violations.some((hit) => hit.nodeId === '3:1'));
   });
 }
