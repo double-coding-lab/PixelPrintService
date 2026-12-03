@@ -7,7 +7,7 @@
 | `list_files` | 列出会话文件。传入 `resource=true` 可列出工作区固定资源目录，先用它查找规则文件的完整名称。 |
 | `read_file` | 读取文本或受支持的图片。长文本按返回的 `nextOffset` 继续读。用 `resource=true` 读取固定 Skill。 |
 | `write_file` | 保存源码或授权的报告。规则扫描任务可分批合并命中和判断结果。 |
-| `edit_file` | 精确替换文件中的一段文本，校验文件摘要和匹配唯一性。冲突后需重读当前文件。 |
+| `edit_file` | 在同一文件内精确替换一处或多处文本，按当前修订一次保存。 |
 | `delete_file` | 删除允许删除的源码。图片和固定资源受到保护。 |
 | `figma` | 验证凭据、读取设计节点、检查缓存、补切单图或获取设计稿截图。具体命令见下表。 |
 | `prepare_slices` | 校验并复用已有切图，或按页面及主题组织导出、下载、去重、无损压缩和上传，返回清单及地址索引。 |
@@ -18,6 +18,22 @@
 | `ask_user` | 向用户提业务问题，将回答交回对应执行步骤。 |
 | `build_preview` | 用当前会话源码和指定入口构建预览，返回构建状态及编译诊断。 |
 | `inspect_preview` | 打开运行预览，检查页面错误及缺图，按需点击、滑动、滚动和断言，再返回截图与观测结果。 |
+
+## 同文件多处编辑
+
+例如给已有按钮加点击行为，状态声明与按钮需要一起修改。Agent 先取得文件正文及版本，再调用一次 `edit_file`。
+
+```json
+{
+  "path": "pages/home/index.tsx",
+  "edits": [
+    { "oldText": "const [open] = useState(false)", "newText": "const [open, setOpen] = useState(false)" },
+    { "oldText": "<button id='open'>", "newText": "<button id='open' onClick={() => setOpen(true)}>" }
+  ]
+}
+```
+
+单处可直接提交顶层 `oldText`、`newText`，多处使用 `edits`，两种写法互斥。每个旧片段必须在同一份原文中唯一命中，各片段互不重叠，且新旧内容有差异。所有片段均通过才写入一个修订；后一项不能引用前一项替换出的文本。版本冲突（`EDIT_REVISION_CONFLICT`）时重读文件，匹配失败（`EDIT_MATCH_INVALID`）时补足能唯一定位的原文。显式传入 `expectedSha256` 时使用回执中的完整 64 位小写十六进制值；省略时由工具使用本次执行已确认的文件摘要。
 
 ## Figma 命令
 
