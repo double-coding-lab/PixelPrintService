@@ -171,11 +171,25 @@ export async function planFlatUpdate(
       }
       const after = replacement.getText();
       // Do not introduce block-local bindings or unresolved child slots into the page scope.
-      if (!safeExpressions(original, replacement) || /<__SUBSLOT__\b/.test(after))
-        return conflict('新 JSX 依赖区块上下文或未展开的子区块');
-      const alreadyApplied = equivalentJsx(destination, replacement);
-      if (!alreadyApplied && !equivalentJsx(destination, original))
-        return conflict('页面中的区块已有独立修改');
+      const unsafe = !safeExpressions(original, replacement) || /<__SUBSLOT__\b/.test(after);
+      const alreadyApplied = !unsafe && equivalentJsx(destination, replacement);
+      if (unsafe || (!alreadyApplied && !equivalentJsx(destination, original))) {
+        // Reuse the identity indexes above. Ordinary successful JSX edits take the original path.
+        const idsChanged =
+          [...oldNodes.keys()].some((id) => !nextNodes.has(id)) ||
+          [...nextNodes.keys()].some((id) => !oldNodes.has(id));
+        const evidence = idsChanged
+          ? flatLabelIds(original, replacement, destination, pageNodes)
+          : undefined;
+        if (evidence === undefined)
+          return conflict(
+            unsafe ? '新 JSX 依赖区块上下文或未展开的子区块' : '页面中的区块已有独立修改',
+          );
+        return {
+          block: { path: relative, previous, content },
+          page: { path: entry, previous: page, content: evidence },
+        };
+      }
       return {
         block: { path: relative, previous, content },
         page: {
@@ -432,6 +446,94 @@ function comparable(node: Element) {
 function equivalentJsx(a: Element, b: Element) {
   return comparable(a) === comparable(b);
 }
+/** A flat page can have its own notes and indentation around copied conditional labels.
+ * Match only unique static text leaves; splice only the literal evidence attribute in the page.
+ */
+function flatLabelIds(
+  before: Element,
+  after: Element,
+  page: Element,
+  pageIds: ReturnType<typeof identifiedDescendants>,
+) {
+  type Label = { node: ts.JsxElement; id?: ts.JsxAttribute };
+  function labels(root: Element) {
+    const found = new Map<string, Label | null>();
+    function visit(node: ts.Node, owner: string | undefined) {
+      if (ts.isJsxElement(node) && node.children.length === 1 && ts.isJsxText(node.children[0])) {
+        const tag = node.openingElement;
+        const props = tag.attributes.properties;
+        const id = props.find(
+          (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText() === 'data-node-id',
+        );
+        const text = node.children[0]
+          .getFullText()
+          .replace(/^[ \t]*\r?\n[ \t]*|[ \t]*\r?\n[ \t]*$/g, '');
+        if (
+          attribute(node, 'className') &&
+          /^[a-z][\w-]*$/.test(tag.tagName.getText()) &&
+          text &&
+          !/[\r\n]/.test(text) &&
+          props.length === (id ? 2 : 1) &&
+          (!id || /^\s+data-node-id\s*=\s*(?:"[\w./:-]+"|'[\w./:-]+')$/.test(id.getFullText()))
+        ) {
+          const source = root.getSourceFile().text;
+          const opening = id
+            ? source.slice(tag.getStart(), id.pos) + source.slice(id.end, tag.end)
+            : tag.getText();
+          const key = JSON.stringify([owner, opening, text, node.closingElement.getText()]);
+          found.set(key, found.has(key) ? null : { node, id });
+        }
+      }
+      const nextOwner = (element(node) && attribute(node, 'data-node-id')) || owner;
+      ts.forEachChild(node, (child) => visit(child, nextOwner));
+    }
+    const rootId = attribute(root, 'data-node-id');
+    ts.forEachChild(root, (child) => visit(child, rootId));
+    return found;
+  }
+  const next = labels(after);
+  const changes: { key: string; old: Label; updated: Label }[] = [];
+  const block = before.getSourceFile().text,
+    desiredBlock = after.getSourceFile().text;
+  let oldEnd = 0,
+    nextEnd = 0;
+  for (const [key, old] of labels(before)) {
+    const updated = next.get(key);
+    if (!old || !updated || old.id?.getText() === updated.id?.getText()) continue;
+    if (
+      updated.node.getStart() < nextEnd ||
+      block.slice(oldEnd, old.node.getStart()) !==
+        desiredBlock.slice(nextEnd, updated.node.getStart())
+    )
+      return;
+    changes.push({ key, old, updated });
+    oldEnd = old.node.end;
+    nextEnd = updated.node.end;
+  }
+  if (!changes.length || block.slice(oldEnd) !== desiredBlock.slice(nextEnd)) return;
+
+  const copies = labels(page);
+  const removals: ts.JsxAttribute[] = [];
+  for (const { key, old, updated } of changes) {
+    const copy = copies.get(key);
+    if (!copy) return;
+    const prior = attribute(old.node, 'data-node-id');
+    const desired = attribute(updated.node, 'data-node-id');
+    const current = attribute(copy.node, 'data-node-id');
+    if (prior && pageIds.has(prior) && pageIds.get(prior) !== copy.node) return;
+    if (current && pageIds.get(current) !== copy.node) return;
+    if (current === desired) continue;
+    // A removal has a positive identity witness. A new binding needs the original
+    // subtree proof or a page-first edit, never a guess based on a label alone.
+    if (!prior || desired !== undefined || current !== prior || !copy.id) return;
+    removals.push(copy.id);
+  }
+  let result = page.getSourceFile().text;
+  for (const id of removals.sort((a, b) => b.pos - a.pos))
+    result = result.slice(0, id.pos) + result.slice(id.end);
+  return result;
+}
+
 /** Only reuse dynamic expressions and component names already present in the copied JSX. */
 function safeExpressions(oldRoot: Element, nextRoot: Element) {
   function dependencies(root: Element) {
