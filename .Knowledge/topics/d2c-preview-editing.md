@@ -152,3 +152,7 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 - 左侧通过源码/图片切换资源目录；图片区提供路径搜索、懒加载缩略图、放大及原图链接。图片只读，不加入files写入集合或脏状态；中央源码编辑器保持挂载，查看图片、图片搜索和放大均不触发保存或构建。
 - 全文搜索快捷键和元素审查源码定位返回源码视图。旧接口缺少images时展示空图片区。新字段不需要表结构或存储迁移，也不向旧副本追加二进制正文。
 - 实现为edit/imageResources.ts、EditImageResources和EditWorkspace；回归见editImageResources、detachedEditor、editImageResourcesBrowser及editWorkspaceUi。
+
+## 在线编辑器类型声明打包
+
+Monaco 的真实 React、JSX runtime、RN 等依赖声明通过 Vite `import.meta.glob` 内置。声明位于 `node_modules`，必须设置 `exhaustive: true`，否则 Vite 默认忽略这些文件，合法 JSX 会出现 2875、7026 等误报。保留语义和语法诊断，不通过关闭检查隐藏问题。`test/editorLanguageBrowser.test.ts` 使用真实 Vite 转换与 Monaco Worker，验证合法 H5/RN 页面无误报，真实类型和语法错误仍被检出。
