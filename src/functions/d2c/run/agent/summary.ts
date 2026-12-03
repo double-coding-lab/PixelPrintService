@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { LangChainTracer } from '@langchain/core/tracers/tracer_langchain';
 import { estimateTokens } from './tokens';
 import { createHistoricalSourceView } from './incrementalContext';
+import { createHistoricalDesignView } from './historicalDesign';
 import { incrementalVerificationStateSchema } from './incrementalVerification';
 import { loadSummaryReceipt, saveSummaryReceipt } from './summaryReceipt';
 
@@ -137,7 +138,10 @@ export function createContextSummary(input: {
   historicalSourceBoundaryId?: (state: unknown) => string | undefined;
 }) {
   let sourceArchive: { path: string; characters: number } | undefined;
-  const historicalSourceView = createHistoricalSourceView(input.archive, input.budget);
+  const sourceView = createHistoricalSourceView(input.archive, input.budget);
+  const designView = createHistoricalDesignView(input.archive, input.budget);
+  const historicalSourceView = async (messages: BaseMessage[], admissionId?: string, start = 0) =>
+    designView(await sourceView(messages, admissionId, start), admissionId, start);
   const summaryModel = new SummaryModel(async (messages) => {
     input.archive.assertHealthy();
     const text = messages.map((message) => message.text).join('\n');

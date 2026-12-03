@@ -20,6 +20,7 @@ const reasonSchema = z.enum([
   'parameter_confirmation',
   'simple_replacement',
   'local_interaction',
+  'local_visual',
   'page_generation',
   'complex_change',
   'ambiguous_task',
@@ -35,6 +36,7 @@ const taskSchema = z.enum([
   'confirmation',
   'simple_replacement',
   'local_interaction',
+  'local_visual',
   'page_generation',
   'complex_change',
   'unknown',
@@ -183,6 +185,25 @@ export function initialReasoningDecision(input: ReasoningInput): ReasoningDecisi
     )
   )
     return decide('low', 'simple_replacement', 'simple_replacement');
+  /** 小范围既有元素样式修正不要求用户使用“仅/只”等特定措辞。 */
+  const visualText = replacementScope.replace(/https?:\/\/[^\s]+/gu, '').trim();
+  if (
+    input.hasSourceFiles &&
+    visualText.length <= 600 &&
+    /(?:按钮|角标|图标|标题|文字|标签|button|badge|icon|title|label|[a-z][\w-]*-(?:tab|button|icon))/u.test(
+      visualText,
+    ) &&
+    /(?:样式|颜色|配色|字号|字体|圆角|边框|间距|对齐|拉伸|style|colou?r|font|radius|border|spacing|align|stretch)/u.test(
+      visualText,
+    ) &&
+    /(?:修改|修复|调整|改成|改为|应该|不应该|不要|保持|fix|modify|update|change|should)/u.test(
+      visualText,
+    ) &&
+    !/(?:整页|全页|全量|整个|所有|全部|重新|重做|重建|布局|响应式|适配|架构|状态管理|接口|后端|数据库|登录|支付|权限|路由|跨|多个|结构|新增|添加|交互|动画|逻辑|whole|entire|all\b|layout|responsive|architecture|backend|database|auth|payment|routing|multi[- ]|cross[- ]|logic|animation|interaction)/u.test(
+      visualText,
+    )
+  )
+    return decide('low', 'local_visual', 'local_visual');
   return decide('high', 'ambiguous_task', 'unknown');
 }
 
@@ -317,6 +338,17 @@ export function createReasoningMiddleware(input: ReasoningInput) {
         return handler({
           ...request,
           systemMessage: request.systemMessage.concat(`\n${generationFinishingPrompt}`),
+        });
+      if (
+        policy.success &&
+        policy.data.scope === 'root' &&
+        policy.data.decision.task === 'local_visual'
+      )
+        return handler({
+          ...request,
+          systemMessage: request.systemMessage.concat(
+            '\n本轮是已有元素的局部样式调整：先定位受影响源码及最新回执，一批完成相关样式与必要资源修改，再复用当前入口和视口检查最新修订。保留未涉及布局、素材、功能和用户约束；只读取本次给出的设计节点或确实缺少的证据，不重扫全稿。旧设计回执的历史引用可完整回读，不能据此认为资料丢失或要求重做。截图不等于视觉通过，仍须看图确认；仅修复有具体证据的问题，通过当前适用检查后交付，不凭空追加风格调整。',
+          ),
         });
       return handler(request);
     },
