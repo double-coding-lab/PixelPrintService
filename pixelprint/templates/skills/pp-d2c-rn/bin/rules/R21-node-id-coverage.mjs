@@ -27,7 +27,7 @@ export const name = 'node-id-coverage';
 
 const NO_OWN_DOM_PREFIXES = ['bg-', 'bgc-', 'x-'];
 
-export function check({ cache, product }) {
+export function check({ cache, product, referenceText }) {
   const violations = [];
 
   for (const [nodeId, node] of Object.entries(cache.nodes)) {
@@ -59,7 +59,7 @@ export function check({ cache, product }) {
     for (const m of f.content.matchAll(idRe)) productIds.add(m[1]);
   }
   for (const pid of productIds) {
-    if (!cache.nodes[pid]) {
+    if (!cache.nodes[pid] && !referenceText?.has(pid)) {
       violations.push({
         rule: id,
         nodeId: pid,

@@ -294,6 +294,7 @@ export async function executeGenerationRun(input: {
         assetUrls: () => ({ ...assetUrls }),
         figmaUrl: snapshot.figmaUrl,
         verifiedDesigns: snapshot.verifiedDesigns,
+        verifiedRuleDesigns: snapshot.verifiedRuleDesigns,
         target,
         proxyUrl: input.proxyUrl,
         allowedHosts: config.d2c.network.allowedExternalHosts,

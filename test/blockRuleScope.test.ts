@@ -13,6 +13,7 @@ import { ToolIssue } from '../src/functions/d2c/run/toolFeedback';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { FakeToolCallingModel } from 'langchain';
 import { runAgent } from '../src/functions/d2c/run/agent/agent';
+import { currentRuleDesignUrls } from '../src/functions/d2c/run/agent/ruleDesignUrls';
 import { nativeScanReport } from '../src/functions/d2c/run/ruleScan/report';
 
 const execute = promisify(execFile);
@@ -149,7 +150,10 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
     }
     return JSON.parse(output);
   };
-  const runtime = (figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2') =>
+  const runtime = (
+    figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2',
+    cachedFetch = false,
+  ) =>
     createGenerationTools({
       restored: {
         directory,
@@ -174,7 +178,10 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       ],
       reusableLegacyManifests: [manifestPath],
       assetUrls: () => ({ [imagePath]: imageUrl }),
-      token: async () => assert.fail('rule checks must not request credentials'),
+      token: async () =>
+        cachedFetch
+          ? 'offline-cache-test'
+          : assert.fail('rule checks must not request credentials'),
       redact: (value) => value,
       save: async () => {},
       saveFlatPair: async () => {},
@@ -510,4 +517,125 @@ test('规则范围记录包含样式、删除、其他区块和共享依赖', as
     await tools.remove(block + '/badge.css');
     assert.equal(await tools.onlyWroteBlock!(block), false);
   }
+});
+
+// The public replay uses synthetic nodes and Figma URLs only.
+for (const target of ['h5', 'rn'] as const) {
+  test(`${target}: authenticated reference fetch enables only the four matching reverse R21 labels`, async (t) => {
+    const f = await fixture(t, target);
+    await f.write('.d2c-cache/block-paths.json', mapping(rootNodeId));
+    const base = 'https://www.figma.com/design/design/?node-id=';
+    const reference = base + '8-1',
+      other = base + '9-1';
+    const ids = ['8:11', '8:12', '8:13', '8:14'];
+    const words = ['Claim', 'Soon', 'Redeem', 'Tomorrow'];
+    const refTree = {
+      id: '8:1',
+      type: 'FRAME',
+      name: 'states',
+      children: ids.map((id, i) => ({ id, type: 'TEXT', characters: words[i], name: words[i] })),
+    };
+    const refPath = '.d2c-cache/design/nodes/8_1.json';
+    const writeRef = (depth: number | null, tree = refTree) =>
+      f.write(refPath, JSON.stringify({ _depth: depth, node: tree }));
+    await writeRef(null);
+    const Tag = target === 'h5' ? 'span' : 'Text';
+    const states = ids
+      .map((id, i) => `{state === ${i} && <${Tag} data-node-id="${id}">${words[i]}</${Tag}>}`)
+      .join('');
+    const sixCoupons = `{[0,1,2,3,0,2].map(state => <>${states}</>)}`;
+    const source = f.source.replace(/<(?:div|View) data-node-id="3:1"\/>/, sixCoupons);
+    await f.write(block + '/index.tsx', source);
+    const { tools } = await f.runtime(undefined, true);
+    const refs = (...links: string[]) => ({ userDesignUrls: links });
+    const check = async (scope?: { userDesignUrls: string[] }) =>
+      report(await tools.rules(block, 'block', scope));
+    const r21 = (r: Report) =>
+      r.violations
+        .filter((v) => v.rule === 'R21')
+        .map((v) => v.nodeId)
+        .sort();
+    const before = await check(refs(reference));
+    assert.deepEqual(r21(before), ids);
+    // Actual tool path. H5 fetches an explicit independent URL; RN fetches the node under the bound file.
+    const fetched = await tools.figma(
+      'fetch-node',
+      target === 'h5' ? { figmaUrl: reference, rootNodeId: '8:1' } : { nodeId: '8:1' },
+    );
+    assert.equal(JSON.parse(fetched).data.node.id, '8:1');
+    assert.deepEqual(r21(await check()), ids);
+    assert.deepEqual(
+      r21(await check(refs(other, reference.replace('/design/design/', '/design/other/')))),
+      ids,
+    );
+    // Let the graph inject only URLs from the current user admission into the real tool.
+    const user = new HumanMessage({
+      id: 'current-links',
+      content: `Check the block ${base}2-1 using the states at ${reference}`,
+    });
+    const fake = new FakeToolCallingModel();
+    fake.bindTools = () => fake;
+    let checked = '';
+    fake._generate = async () => {
+      const message = checked
+        ? new AIMessage('done')
+        : new AIMessage({
+            content: '',
+            tool_calls: [{ id: 'rule', name: 'check_rules', args: { path: block, mode: 'block' } }],
+          });
+      return { generations: [{ text: message.text, message }] };
+    };
+    await runAgent({
+      model: fake,
+      tools,
+      messages: [user],
+      reasoningAdmissionId: user.id,
+      reasoningUserText: user.text,
+      onMessage: async (m) => {
+        if (ToolMessage.isInstance(m) && m.name === 'check_rules') checked = m.text;
+      },
+      instructions: '',
+      maxTurns: 5,
+      contextBudgetTokens: 24000,
+      signal: new AbortController().signal,
+      assertLease: async () => {},
+    });
+    const good = report(checked);
+    assert.deepEqual(r21(good), []);
+    assert.deepEqual(
+      good.violations,
+      before.violations.filter((v) => v.rule !== 'R21'),
+    );
+    assert.deepEqual(good.warnings, before.warnings);
+    assert.ok((await f.calls()).at(-1)?.args.includes('--r21-reference-text'));
+    await f.write(
+      block + '/index.tsx',
+      source.replace('data-node-id="2:2"', '').replace('>Claim<', '>wrong<') +
+        `\nconst extra=<${Tag} data-node-id="99:8">Claim</${Tag}>;`,
+    );
+    assert.deepEqual(r21(await check(refs(reference))), ['2:2', ids[0], '99:8']);
+    await f.write(block + '/index.tsx', source);
+    await writeRef(1);
+    assert.deepEqual(r21(await check(refs(reference))), ids);
+    await writeRef(null, { ...refTree, children: [...refTree.children, refTree.children[1]] });
+    assert.deepEqual(r21(await check(refs(reference))), [ids[1]]);
+    await writeRef(null, {
+      ...refTree,
+      children: refTree.children.map((n, i) => (i === 0 ? { ...n, type: 'FRAME' } : n)),
+    });
+    assert.deepEqual(r21(await check(refs(reference))), [ids[0]]);
+  });
+}
+
+test('reference URLs come only from this user admission or its applied guidance', () => {
+  const a = 'https://www.figma.com/design/doc/?node-id=1-2',
+    b = a.replace('1-2', '4-5');
+  const human = (id: string, text: string) => new HumanMessage({ id, content: text });
+  const history = [human('prior', b), human('entry', a), new AIMessage(b), human('platform', b)];
+  assert.deepEqual(currentRuleDesignUrls(history, 'entry', []), [a]);
+  assert.deepEqual(currentRuleDesignUrls(history, 'entry', ['prior']), [a]);
+  assert.deepEqual(currentRuleDesignUrls([...history, human('new', b)], 'entry', ['new']), [b]);
+  assert.deepEqual(currentRuleDesignUrls([...history, human('new', 'stop')], 'entry', ['new']), []);
+  assert.deepEqual(currentRuleDesignUrls(history, 'entry', ['missing']), []);
+  assert.deepEqual(currentRuleDesignUrls(history, undefined, []), []);
 });

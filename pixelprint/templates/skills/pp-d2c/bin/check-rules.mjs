@@ -230,12 +230,13 @@ function checkImageReconciliation(projectRoot, cacheKey, product) {
 }
 
 function parseArgv(argv) {
-  const args = { mode: null, dir: null, cacheKey: null, root: null, forceSkip: [] };
+  const args = { mode: null, dir: null, cacheKey: null, root: null, referenceText: new Set(), forceSkip: [] };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--block') { args.mode = 'block'; args.dir = argv[++i]; }
     else if (a === '--merge') { args.mode = 'merge'; args.dir = argv[++i]; }
     else if (a === '--cache-key') { args.cacheKey = argv[++i]; }
+    else if (a === '--r21-reference-text') { args.referenceText.add(argv[++i]); }
     else if (a === '--root') { args.root = argv[++i]; }
     else if (a === '--force-skip') {
       args.forceSkip = (argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -289,6 +290,13 @@ function main() {
   const cache = loadCache(projectRoot, args.cacheKey);
   if (cache.error) fatal(cache.error);
 
+  // 仅为有显式单根的区块保留反向核实结果；其他规则始终使用原子树。
+  const referenceText = new Set();
+  if (args.mode === 'block' && args.root) {
+    for (const id of args.referenceText) {
+      if (Object.hasOwn(cache.nodes, id) && cache.nodes[id].type === 'TEXT') referenceText.add(id);
+    }
+  }
   const classMap = buildNodeIdToClassName(product.jsx);
 
   const checked = [];
@@ -354,7 +362,7 @@ function main() {
       continue;
     }
     try {
-      const hits = rule.check({ cache, product, config, classMap });
+      const hits = rule.check({ cache, product, config, classMap, referenceText: rule === R21 ? referenceText : undefined });
       // severity=warning 的命中(如 R22)进 warnings 不阻断;其余进 violations
       for (const h of hits) {
         if (h.severity === 'warning') warnings.push({ rule: h.rule, reason: `${h.name}(${h.nodeId}): ${h.actual}`, detail: h });

@@ -148,3 +148,31 @@ test('无地址可补参数纠正，显式非法地址不能静默回退到已�
     },
   );
 });
+
+test('R21 recovery requires an explicit matching reference URL and one complete fetch receipt', () => {
+  const complete = () =>
+    pair(a, { ok: true, data: { _depth: null, truncatedSuspects: [], node: { id: '1:2' } } });
+  const recovered = (history: ReturnType<typeof complete>) => {
+    const refs = new Set<string>();
+    verifiedFigmaTargets(history, refs);
+    return [...refs];
+  };
+  assert.deepEqual(recovered(complete()), [canonical(a)]);
+  const [request, receipt] = complete();
+  assert.deepEqual(recovered([request, request, receipt]), []);
+  assert.deepEqual(recovered([request, receipt, receipt]), []);
+  for (const args of [
+    { command: 'fetch-node', nodeId: '1:2' },
+    { command: 'fetch-node', figmaUrl: b, rootNodeId: '1:2' },
+  ]) {
+    const rows = complete();
+    rows[0].sdkItem.arguments = JSON.stringify(args);
+    assert.deepEqual(recovered(rows), []);
+  }
+  for (const data of [
+    { _depth: 1, truncatedSuspects: [] },
+    { _depth: null, truncatedSuspects: ['1:2'] },
+    {},
+  ])
+    assert.deepEqual(recovered(pair(a, { ok: true, data: { ...data, node: { id: '1:2' } } })), []);
+});

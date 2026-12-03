@@ -3,6 +3,7 @@ import { flatEditTarget, planFlatUpdate, type FlatSourceUpdate } from './flatEnt
 import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
 import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
+import { blockReferenceTextIds } from './ruleScan/referenceText';
 import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
 import { SliceDiagnosticError } from './sliceDiagnostics';
@@ -104,6 +105,7 @@ export async function createGenerationTools(input: {
   reusableLegacyManifests?: string[];
   figmaUrl: string | null;
   verifiedDesigns?: readonly string[];
+  verifiedRuleDesigns?: readonly string[];
   target: 'h5' | 'rn';
   proxyUrl: string;
   allowedHosts: string[];
@@ -145,6 +147,11 @@ export async function createGenerationTools(input: {
   const prelude = path.join(restored.directory, 'network.mjs');
   await fs.writeFile(prelude, networkPrelude, { flag: 'wx', mode: 0o400 });
   const designs = createFigmaDesignContext(input.figmaUrl, input.verifiedDesigns);
+  const referenceKey = (target: ReturnType<typeof designTarget>, id = target.rootNodeId) =>
+    JSON.stringify([new URL(target.figmaUrl).hostname, target.fileKey, id]);
+  const fetchedRuleDesigns = new Set(
+    input.verifiedRuleDesigns?.map((url) => referenceKey(designTarget(url))),
+  );
   let fileKey: string | undefined;
   let defaultNode: string | undefined;
   let boundDesign: SliceDesign | undefined;
@@ -1460,6 +1467,16 @@ export async function createGenerationTools(input: {
       }
       await sync();
       await publishAssetUrls(true, fileKey);
+      if (command === 'fetch-node' && nodeId && payload.data?.node?.id === nodeId) {
+        const fetched = referenceKey(target, nodeId);
+        if (
+          payload.data._depth === null &&
+          Array.isArray(payload.data.truncatedSuspects) &&
+          !payload.data.truncatedSuspects.length
+        )
+          fetchedRuleDesigns.add(fetched);
+        else fetchedRuleDesigns.delete(fetched);
+      }
       if (command === 'fetch-node' && nodeId === defaultNode && payload.data?.node?.id === nodeId) {
         if (args.bindSession) {
           await input.onFigmaDesign?.(target.figmaUrl);
@@ -1698,8 +1715,31 @@ export async function createGenerationTools(input: {
       }
       if (inferScope && !rootNodeId)
         throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
-      const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
       const checkedMutation = mutation;
+      const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
+      const bound = designs.current();
+      if (inferScope && rootNodeId && bound && scope?.userDesignUrls?.length) {
+        const roots = scope.userDesignUrls
+          .map((url) => designTarget(url))
+          .filter((target) => fetchedRuleDesigns.has(referenceKey(target)))
+          .filter(
+            (target) =>
+              target.fileKey === bound.fileKey &&
+              new URL(target.figmaUrl).hostname === new URL(bound.figmaUrl).hostname &&
+              target.rootNodeId !== rootNodeId &&
+              target.rootNodeId !== bound.rootNodeId,
+          );
+        if (roots.length) {
+          const ids = await blockReferenceTextIds(
+            restored.workspace,
+            normalized,
+            fileKey,
+            new Set(roots.map((target) => target.rootNodeId)),
+            await list(),
+          );
+          for (const id of ids) scopeArgs.push('--r21-reference-text', id);
+        }
+      }
       const urls = input.assetUrls?.() ?? {};
       let images: Map<string, string>;
       try {

@@ -484,6 +484,8 @@ export function createRunPersistence(
           /** 个人及旧的无凭据团队快照继续执行原绑定规则。 */
           throw new Error('固定模型凭据绑定不一致');
         }
+        const verifiedRuleDesigns = new Set<string>();
+        const verifiedDesigns = verifiedFigmaTargets(entries, verifiedRuleDesigns);
         return {
           message: {
             id: incoming.messageId,
@@ -497,7 +499,8 @@ export function createRunPersistence(
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,
           figmaUrl: session.figmaUrl,
           subagentDesignUrl,
-          verifiedDesigns: verifiedFigmaTargets(entries),
+          verifiedDesigns,
+          verifiedRuleDesigns: [...verifiedRuleDesigns],
           credentialId: run.credentialId,
           resourceRevisionId: run.resourceRevisionId!,
           configSnapshot: structuredClone(run.configSnapshot),

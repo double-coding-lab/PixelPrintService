@@ -15,6 +15,7 @@ import {
   visualInspectionStateSchema,
 } from './visualInspection';
 import { firstEditSource, localSourceChange } from './firstEditSource';
+import { currentRuleDesignUrls } from './ruleDesignUrls';
 import { localRuleArguments } from './linkedEditBlock';
 import { createFileVersions } from './fileVersions';
 import { followupExecutionPrompt, needsFollowupVisualBaseline } from './followupScope';
@@ -231,6 +232,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
   let output = '';
   const fileVersions = createFileVersions();
   let firstModelRequest = true;
+  let ruleDesignUrls: string[] = [];
   let localBlock: { guidance: string; directory: string } | undefined;
   let bindingGuidanceCount = 0;
   const correctedRules = new Map<string, { path: string; mode: 'block' }>();
@@ -621,17 +623,25 @@ export async function runAgent(input: AgentRunInput): Promise<{
         }),
       },
     ),
-    tool(({ path, mode }) => track(input.tools.rules(path, mode)), {
-      name: 'check_rules',
-      description:
-        input.specialist === 'ui'
-          ? '仅检查授权的 blocks/<alias> 区块目录，mode只能为block；写后修复并重新检查通过才能完成，禁止merge及祖先、兄弟目录。'
-          : '执行固定版本规则检查；path是页面或区块目录（如pages/page），不是源码文件或脚本参数；mode只用block或merge。主Agent检查自己的区域及组合，最后一次机械merge不重复深入子区域语义校验。',
-      schema: z.object({
-        path: z.string(),
-        mode: input.specialist ? z.literal('block') : z.enum(['block', 'merge']),
-      }),
-    }),
+    tool(
+      ({ path, mode }) =>
+        track(
+          mode === 'block' && ruleDesignUrls.length
+            ? input.tools.rules(path, mode, { userDesignUrls: ruleDesignUrls })
+            : input.tools.rules(path, mode),
+        ),
+      {
+        name: 'check_rules',
+        description:
+          input.specialist === 'ui'
+            ? '仅检查授权的 blocks/<alias> 区块目录，mode只能为block；写后修复并重新检查通过才能完成，禁止merge及祖先、兄弟目录。'
+            : '执行固定版本规则检查；path是页面或区块目录（如pages/page），不是源码文件或脚本参数；mode只用block或merge。主Agent检查自己的区域及组合，最后一次机械merge不重复深入子区域语义校验。',
+        schema: z.object({
+          path: z.string(),
+          mode: input.specialist ? z.literal('block') : z.enum(['block', 'merge']),
+        }),
+      },
+    ),
     tool(
       ({
         command,
@@ -1920,6 +1930,14 @@ export async function runAgent(input: AgentRunInput): Promise<{
     requestAttempts = 0,
   ): Promise<AIMessage> {
     // 首次包含上游上下文/摘要装配；内部重试不沿用前一次模型耗时。
+    ruleDesignUrls =
+      !input.specialist && input.reasoningAdmissionId === currentInputId
+        ? currentRuleDesignUrls(
+            request.state.messages,
+            currentInputId,
+            request.state.guidanceApplied,
+          )
+        : [];
     const timing = preparation ?? createModelPreparation();
     preparation = undefined;
     timing.mark('contextMs');

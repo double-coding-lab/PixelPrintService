@@ -53,7 +53,24 @@ export function recoverSessionDesign(entries: readonly HistoryEntry[]) {
 }
 
 /** 恢复已配对且完整拉取成功的显式目标，不根据调用意图或未知结果猜测成功。 */
-export function verifiedFigmaTargets(entries: readonly HistoryEntry[]) {
+export function verifiedFigmaTargets(entries: readonly HistoryEntry[], ruleTargets?: Set<string>) {
+  // R21 额外要求调用与回执在同一次 run 中唯一、完整；默认设计绑定沿用原兼容口径。
+  const seen = new Set<string>(),
+    ambiguous = new Set<string>();
+  if (ruleTargets)
+    for (const entry of entries) {
+      const item = entry.sdkItem;
+      if (
+        !entry.completed ||
+        !entry.runId ||
+        typeof item?.callId !== 'string' ||
+        !['function_call', 'function_call_result'].includes(String(item.type))
+      )
+        continue;
+      const key = JSON.stringify([entry.runId, item.callId, item.type]);
+      if (seen.has(key)) ambiguous.add(JSON.stringify([entry.runId, item.callId]));
+      seen.add(key);
+    }
   const calls = new Map<string, HistoryEntry>();
   const targets = new Set<string>();
   for (const entry of entries) {
@@ -85,8 +102,19 @@ export function verifiedFigmaTargets(entries: readonly HistoryEntry[]) {
         value?.ok === true &&
         value.data?.node?.id === target.rootNodeId &&
         value.data?._depth == null
-      )
+      ) {
         targets.add(target.figmaUrl);
+        if (
+          ruleTargets &&
+          entry.runId &&
+          !ambiguous.has(JSON.stringify([entry.runId, item.callId])) &&
+          designTarget(args.figmaUrl).figmaUrl === target.figmaUrl &&
+          value.data._depth === null &&
+          Array.isArray(value.data.truncatedSuspects) &&
+          !value.data.truncatedSuspects.length
+        )
+          ruleTargets.add(target.figmaUrl);
+      }
     } catch {
       // 历史缺少参数、结果或完整证据时保持未知。
     }
