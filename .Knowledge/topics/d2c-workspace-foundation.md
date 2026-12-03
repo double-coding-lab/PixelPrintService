@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 35
+revision: 36
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -171,3 +171,12 @@ confidence: inferred
 
 - 新建团队与管理已有团队为独立界面状态；创建草稿只在新建模式展示，已有团队显示当前名称、创建者和成员人数，并清楚区分团队信息与成员管理。
 - 普通成员、创建者及公共空间沿原权限，团队切换与刷新防止旧请求覆盖当前选择；取消创建返回已有团队，不修改原团队或成员。此优化不变更登录、模型凭据及服务端权限。
+
+## 聊天历史与详情按需读取
+
+- 网页普通会话的timeline/events及广场timeline使用view=summary：主思考只带streamId、状态和detailSeq，子Agent只带状态入口等轻量元数据。SQL侧裁剪思考正文与子任务大字段，完整持久化记录及无view参数的旧接口行为保留。
+- 思考详情通过当前会话或广场read root下的timeline/:seq/detail读取，复查会话权限、公开状态及事件类型；仅返回该思考的公开正文。子Agent继续使用原有按需events接口，工具参数与SDK历史保持私有。
+- 执行过程、思考、较早回复及子任务工具使用按展开挂载的详情。关闭卸载正文和Markdown、取消读取并丢弃迟到响应；详情不跨会话或共享来源缓存。展开中的流式思考串行合并更新，间隔至少400ms，未展开不请求正文。
+- 上拉补读只更新轻量列表，显示本次补读数量并锁定正在加载的按钮；定位新增记录时保持用户折叠选择，点击详情才展开。相同正文复用Markdown渲染，折叠过程不格式化内部事件或创建尺寸观察器。
+- 前后端配套发布，无新增表、数据迁移或模型调用。旧内联思考仍可按需显示，历史记录与模型执行上下文保持完整；浏览器验证不等于已取得线上端到端提速数据。
+- 回归入口：test/conversationLazyDetails.test.ts、conversationLazyDetails.browser.test.ts和timelineSummary.test.ts；覆盖请求合并、关闭取消、身份/游标匹配、轻量投影、公开权限及实际DOM释放。
