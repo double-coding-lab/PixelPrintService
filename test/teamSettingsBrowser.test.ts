@@ -79,6 +79,7 @@ test(
       },
     ];
     const writes: { path: string; method: string; body: Record<string, string> }[] = [];
+    let blockDeletion = false;
     let holdTeam = '';
     const held: { detail?: () => void; creation?: () => void } = {};
     /** 等待请求进入服务端后再放行，避免浏览器加载状态与网络到达之间的竞态。 */
@@ -146,6 +147,24 @@ test(
           );
         current.memberCount = current.members.length;
         send(current);
+      } else if (/^\/api\/d2c\/teams\/[^/]+$/.test(path) && req.method === 'PATCH') {
+        const current = teams.find((team) => team.teamId === path.split('/')[4])!;
+        current.name = body.name;
+        send(current);
+      } else if (/^\/api\/d2c\/teams\/[^/]+$/.test(path) && req.method === 'DELETE') {
+        if (blockDeletion) {
+          res.statusCode = 409;
+          res.end(
+            JSON.stringify({
+              success: false,
+              resultMessage: '团队仍有关联工作区，请先将工作区移出团队',
+            }),
+          );
+          return;
+        }
+        const index = teams.findIndex((team) => team.teamId === path.split('/')[4]);
+        teams.splice(index, 1);
+        send({ teamId: path.split('/')[4] });
       } else if (/^\/api\/d2c\/teams\/[^/]+$/.test(path)) {
         const snapshot = structuredClone(teams.find((team) => team.teamId === path.split('/')[4]));
         const finish = () => (detailFailure ? fail('旧团队读取失败') : send(snapshot));
@@ -190,6 +209,34 @@ test(
       );
       assert.equal(await dialog.locator('#team-name').count(), 0);
       assert.equal(await dialog.getByRole('button', { name: /移除成员.*owner/ }).count(), 0);
+
+      // 改名同步目录；取消删除不发请求，确认后移除空团队。
+      await click('修改团队名称');
+      await dialog.getByLabel('新团队名称', { exact: true }).fill('更新团队');
+      await click('保存名称');
+      await currentTeam('更新团队');
+      await click('修改团队名称');
+      await dialog.getByLabel('新团队名称', { exact: true }).fill('cc');
+      await click('保存名称');
+      await currentTeam('cc');
+      await click('删除团队');
+      await page
+        .locator('.ant-modal-confirm')
+        .getByRole('button', { name: '取消', exact: true })
+        .click();
+      await page.locator('.ant-modal-confirm').waitFor({ state: 'hidden' });
+      assert.equal(writes.filter((write) => write.method === 'DELETE').length, 0);
+      blockDeletion = true;
+      await click('删除团队');
+      await page
+        .locator('.ant-modal-confirm')
+        .getByRole('button', { name: '删除团队', exact: true })
+        .click();
+      await dialog.getByText('团队仍有关联工作区，请先将工作区移出团队', { exact: true }).waitFor();
+      await page.locator('.ant-modal-confirm').waitFor({ state: 'hidden' });
+      await currentTeam('cc');
+      assert.ok(teams.some((team) => team.teamId === 't1'));
+      blockDeletion = false;
 
       await click('新建团队');
       await dialog.getByLabel('团队名称', { exact: true }).fill('另一个团队草稿');
@@ -353,6 +400,17 @@ test(
       assert.equal(await noOverflow(), true);
       await click('取消');
       await currentTeam('很长的团队名称'.repeat(25));
+      const deletedId = teams.find((team) => team.name === '很长的团队名称'.repeat(25))!.teamId;
+      await click('删除团队');
+      await page
+        .locator('.ant-modal-confirm')
+        .getByRole('button', { name: '删除团队', exact: true })
+        .click();
+      await page.waitForFunction(() => !document.querySelector('.ant-modal-confirm'));
+      await currentTeam('cc');
+      assert.ok(
+        writes.some((write) => write.method === 'DELETE' && write.path.endsWith('/' + deletedId)),
+      );
     } catch (reason) {
       console.error('团队表单失败时页面：', await page.locator('body').innerText());
       await page.screenshot({ path: '/tmp/pixel-print-service-public-team-settings-failure.png' });

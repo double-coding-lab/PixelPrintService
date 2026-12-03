@@ -68,6 +68,10 @@ function fixture() {
       },
       async destroy(opts: Row) {
         assert.ok(opts.transaction);
+        if (fail === table) {
+          fail = '';
+          throw new Error('offline failure');
+        }
         if (['D2cWorkspace', 'D2cSession'].includes(table)) row.deletedAt = new Date();
         else tables[table].splice(tables[table].indexOf(row), 1);
       },
@@ -77,7 +81,9 @@ function fixture() {
   function model(table: string) {
     /** 模拟 paranoid 工作区查询。 */
     function selected(options: Row) {
-      return tables[table].filter((row) => !row.deletedAt && matches(row, options.where));
+      return tables[table].filter(
+        (row) => (options.paranoid === false || !row.deletedAt) && matches(row, options.where),
+      );
     }
     return {
       async create(values: Row, options: Row) {
@@ -599,4 +605,71 @@ test('团队只读快照不获取 UPDATE 锁，团队模型故障映射为 Sessi
     assert.equal(error.reason, 'TEAM_MODELS_UNAVAILABLE');
     return true;
   });
+});
+
+test('团队改名及删除仅创建者可操作，公共空间不可管理', async () => {
+  const f = fixture();
+  const { teamId } = await f.team.create({ userId: 'owner' }, '原名');
+  await f.team.addMember('owner', teamId, 'member');
+  const renamed = await f.team.rename('OWNER', teamId, ' 新名 ');
+  assert.equal(renamed.name, '新名');
+  assert.equal(renamed.memberCount, 2);
+  for (const actor of ['member', 'outsider']) {
+    const expected = actor === 'member' ? 'TEAM_OWNER_REQUIRED' : 'TEAM_NOT_FOUND';
+    await assert.rejects(f.team.rename(actor, teamId, '伪造'), reason(expected));
+    await assert.rejects(f.team.remove(actor, teamId), reason(expected));
+  }
+  for (const name of ['', 'x'.repeat(201), '非法\n名称'])
+    await assert.rejects(f.team.rename('owner', teamId, name), reason('INVALID_TEAM_NAME'));
+  await assert.rejects(
+    f.team.rename('owner', 'pixelprint-public', '新名'),
+    reason('PUBLIC_TEAM_MANAGED'),
+  );
+  await assert.rejects(f.team.remove('owner', 'pixelprint-public'), reason('PUBLIC_TEAM_MANAGED'));
+  assert.equal(f.tables.D2cTeam[0].name, '新名');
+  await f.team.remove('owner', teamId);
+  assert.equal(f.tables.D2cTeam.length, 0);
+  assert.equal(f.tables.D2cTeamMember.length, 0);
+  assert.ok(f.locks.includes('D2cTeam'));
+});
+
+test('关联工作区含软删除数据时禁止删团队，失败写入原子回滚', async () => {
+  const f = fixture();
+  const { teamId } = await f.team.create({ userId: 'owner' }, '原名');
+  f.seedWorkspace('shared', 'owner', teamId);
+  for (const deletedAt of [null, new Date()]) {
+    f.tables.D2cWorkspace[0].deletedAt = deletedAt;
+    await assert.rejects(f.team.remove('owner', teamId), reason('TEAM_HAS_WORKSPACES'));
+    assert.equal(f.tables.D2cTeam.length, 1);
+    assert.equal(f.tables.D2cTeamMember.length, 1);
+    assert.equal(f.tables.D2cSession.length, 1);
+  }
+  f.tables.D2cWorkspace[0].teamId = null;
+  f.failNext('D2cTeam');
+  await assert.rejects(f.team.rename('owner', teamId, '失败名称'), /offline failure/);
+  assert.equal(f.tables.D2cTeam[0].name, '原名');
+  f.failNext('D2cTeam');
+  await assert.rejects(f.team.remove('owner', teamId), /offline failure/);
+  assert.equal(f.tables.D2cTeamMember.length, 1, '删除团队失败应恢复已删除的成员');
+  delete f.mysql.models.D2cWorkspace;
+  await assert.rejects(f.team.remove('owner', teamId), reason('TEAM_WORKSPACES_UNAVAILABLE'));
+});
+
+test('团队删除与工作区转入并发时不会留下悬空团队归属', async () => {
+  for (const deleteFirst of [true, false]) {
+    const f = fixture();
+    const { teamId } = await f.team.create({ userId: 'owner' }, '团队');
+    f.seedWorkspace('personal', 'owner', null);
+    const remove = () => f.team.remove('owner', teamId);
+    const assign = () => f.workspace.setTeam('owner', 'personal', teamId);
+    const results = await Promise.allSettled(
+      deleteFirst ? [remove(), assign()] : [assign(), remove()],
+    );
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const workspace = f.tables.D2cWorkspace[0];
+    assert.ok(
+      workspace.teamId === null ||
+        f.tables.D2cTeam.some((team) => team.teamId === workspace.teamId),
+    );
+  }
 });
