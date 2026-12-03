@@ -1,0 +1,25 @@
+src/functions/d2c/preview/diagnostics.ts
+  s_e16f52fd1de115::t_c926d4613cca0c 10,42-44,50
+test/previewContentReuse.test.ts
+  s_e16f52fd1de115::t_c926d4613cca0c 31-32,34,42,74-79,221-429
+src/functions/d2c/preview/inspection.ts
+  s_e16f52fd1de115::t_c926d4613cca0c 39-40,88-98,101,105-114,118-125,129-135,141-165,171,219-220,258,260-267,269-270,294-297,311-315,332,345
+src/functions/d2c/preview/service.ts
+  s_e16f52fd1de115::t_c926d4613cca0c 39,52-64,74-76,103-110,155-158,210-222,224,416,419-422,425,448-449,452-455,457-459,483-491,500,539,579-583,585,600,645,657,660,673,675,681,711,736-745,758-763,785,990,1148-1150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "7fc1c5ad6508e98c0a5855a4001d3d0b83026ec1",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
