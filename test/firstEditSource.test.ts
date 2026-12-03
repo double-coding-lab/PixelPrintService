@@ -439,7 +439,12 @@ test('本轮唯一根优先于页面，长源码时截图后的模型请求仍�
     },
     change,
   );
-  assert.deepEqual(checks, [[blockDir, 'block']]);
+  assert.deepEqual(checks, [[blockDir, 'block', {
+    userDesignUrls: [
+      'https://www.figma.com/design/fixture/?node-id=2-1',
+      'https://www.figma.com/design/fixture/?node-id=2-3',
+    ],
+  }]]);
   assert.deepEqual(screenshots, [path]);
   assert.deepEqual(f.reads, [reportFile]);
 });
