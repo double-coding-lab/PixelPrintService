@@ -8,6 +8,30 @@ type HistoryEntry = {
   sdkItem: Record<string, unknown> | null;
 };
 
+/** 按本仓支持的设计协议保留消息中的各个节点链接。 */
+export function messageDesignUrls(text: string) {
+  const targets = new Set<string>();
+  for (const match of text.matchAll(/https:\/\/[^\s<>"'`)\]（）【】，。！？；、,;|]+/giu)) {
+    try {
+      const address = match[0].replace(/[}>.:：]+$/gu, '');
+      const url = new URL(address);
+      if (
+        address.length > 2048 ||
+        url.hash ||
+        url.searchParams.getAll('node-id').length > 1 ||
+        [...url.searchParams.keys()].some((key) =>
+          /token|auth|password|secret|credential|key/i.test(key),
+        )
+      )
+        continue;
+      targets.add(designTarget(address).figmaUrl);
+    } catch {
+      // 非官方链接或缺少有效节点的文本不作为会话绑定。
+    }
+  }
+  return targets;
+}
+
 /** 只从用户文本块提取官方设计目标，图片、助手和工具正文不参与绑定。 */
 export function recoverSessionDesign(entries: readonly HistoryEntry[]) {
   for (const entry of entries) {
@@ -22,24 +46,7 @@ export function recoverSessionDesign(entries: readonly HistoryEntry[]) {
               .map((block) => block.text)
               .join('\n')
           : '';
-    const targets = new Set<string>();
-    for (const match of text.matchAll(/https:\/\/[^\s<>"'`)\]，。！？；、,;|]+/giu)) {
-      try {
-        const address = match[0].replace(/[}>.:：]+$/gu, '');
-        const url = new URL(address);
-        if (
-          address.length > 2048 ||
-          url.hash ||
-          [...url.searchParams.keys()].some((key) =>
-            /token|auth|password|secret|credential|key/i.test(key),
-          )
-        )
-          continue;
-        targets.add(designTarget(address).figmaUrl);
-      } catch {
-        // 非官方链接或缺少有效节点的文本不作为会话绑定。
-      }
-    }
+    const targets = messageDesignUrls(text);
     // 首次出现多个设计目标时保留歧义，不能由后续主题消息悄悄选定主稿。
     if (targets.size) return targets.size === 1 ? [...targets][0] : undefined;
   }

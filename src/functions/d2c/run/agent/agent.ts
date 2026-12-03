@@ -225,6 +225,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
   let output = '';
   const fileVersions = createFileVersions();
   let firstModelRequest = true;
+  let localBlockGuidance: string | undefined;
   let delegations = 0;
   let executionDelegations = 0;
   let promptOverhead = 0;
@@ -2060,7 +2061,18 @@ export async function runAgent(input: AgentRunInput): Promise<{
       const index = modelView.indexOf(admission);
       const history = modelView.slice(0, index);
       snapshot = await track(
-        firstEditSource(input.tools, input.reasoningUserText ?? admission.text, history),
+        firstEditSource(
+          input.tools,
+          input.reasoningUserText ?? admission.text,
+          history,
+          (guidance) => {
+            if (
+              !input.transformMessage ||
+              input.transformMessage(new HumanMessage(guidance)).text === guidance
+            )
+              localBlockGuidance = guidance;
+          },
+        ),
       );
       if (snapshot) {
         const original = snapshot.note.text;
@@ -2074,6 +2086,11 @@ export async function runAgent(input: AgentRunInput): Promise<{
       }
       await guard();
     }
+    if (localBlockGuidance)
+      request = {
+        ...request,
+        systemMessage: request.systemMessage.concat('\n' + localBlockGuidance),
+      };
     let tokens = countInput(modelView);
     if (snapshot && modelView !== request.messages) {
       if (tokens <= input.contextBudgetTokens) {

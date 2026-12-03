@@ -10,7 +10,8 @@ import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langcha
 import { MemorySaver } from '@langchain/langgraph-checkpoint';
 import { FakeToolCallingModel } from 'langchain';
 import { runAgent, type AgentRunInput } from '../src/functions/d2c/run/agent/agent';
-import { firstEditSource } from '../src/functions/d2c/run/agent/firstEditSource';
+import { firstEditSource, localSourceChange } from '../src/functions/d2c/run/agent/firstEditSource';
+import { messageDesignUrls } from '../src/functions/d2c/run/designContext';
 import { editFileText } from '../src/functions/d2c/run/editFile';
 import type { GenerationTools } from '../src/functions/d2c/run/types';
 
@@ -348,4 +349,150 @@ test('生产工具复用初始清单，显式 list 仍发现新文件；大文�
   assert.equal(opens.mock.callCount(), 0);
   assert.equal(reads.mock.callCount(), 0);
   assert.equal(JSON.parse(await tools.read('index.tsx', false, 0, 7)).nextOffset, 7);
+});
+
+const blockDir = 'pages/home/blocks/card';
+const blockSource = blockDir + '/index.tsx';
+const blockStyle = blockDir + '/index.scss';
+const reportFile = blockDir + '/rule-hits.json';
+const mappingFile = '.d2c-cache/block-paths.json';
+const url = 'https://www.figma.com/design/fixture/card?node-id=';
+const change = '补上卡片背景图，卡片随数量拉伸（' + url + '2-1）。按钮四态参考（' + url + '2-3）。';
+
+function nativeHeader(block = blockDir, root = '2:1', fileKey = 'fixture') {
+  return JSON.stringify({
+    block,
+    cache_key: fileKey,
+    generated_by: 'native-rule-scan',
+    hits: [],
+    context: { scan_kind: 'design_triggers', rootNodeId: root, scope_nodeIds: [root] },
+    nativeScan: { fingerprint: hash('synthetic fingerprint') },
+  });
+}
+
+/** 合成恢复清单；记录实际读取，禁止首次定位额外遍历或读取设计树。 */
+function linkedFixture(metadata: Record<string, string>, additional: string[] = []) {
+  const files = [path, blockSource, blockStyle, ...Object.keys(metadata), ...additional];
+  const f = fixture(files);
+  f.tools.initialFiles = files;
+  f.tools.list = async () => assert.fail('unexpected listing');
+  const reads: string[] = [];
+  f.tools.read = async (name, resource, start, length, maxBytes) => {
+    reads.push(name);
+    assert.ok(files.includes(name));
+    assert.equal(resource, false);
+    assert.equal(start, 0);
+    assert.ok(length && maxBytes && maxBytes <= 256 * 1024);
+    return page(metadata[name] ?? source);
+  };
+  return { tools: f.tools, reads };
+}
+
+test('本轮唯一根优先于页面，长源码时截图后的模型请求仍收到局部验收范围', async () => {
+  const f = linkedFixture({ [reportFile]: nativeHeader() });
+  const read = f.tools.read;
+  f.tools.read = async (...args) =>
+    args[0] === blockSource ? page('x'.repeat(9000)) : read(...args);
+  const checks: unknown[][] = [];
+  f.tools.rules = async (...args) => {
+    checks.push(args);
+    return JSON.stringify({ ok: true, checked: ['R01'], skipped: [], violations: [] });
+  };
+  const screenshots: unknown[] = [];
+  f.tools.preview = {
+    build: async () => assert.fail(),
+    needsInspection: async () => false,
+    inspect: async (entryPath) => {
+      screenshots.push(entryPath);
+      return JSON.stringify({ ok: true, entryPath, fileRevision: 3, observedCount: 6 });
+    },
+  };
+  await graph(
+    f.tools,
+    (messages, round) => {
+      const guidance = messages
+        .filter((m) => m.type === 'system')
+        .map((m) => m.text)
+        .join('\n');
+      assert.ok(guidance.includes(JSON.stringify(blockSource)));
+      assert.ok(guidance.includes(JSON.stringify(blockStyle)));
+      assert.ok(guidance.includes(JSON.stringify(path) + ' 仅用于预览截图'));
+      assert.ok(
+        guidance.includes('check_rules(' + JSON.stringify({ path: blockDir, mode: 'block' }) + ')'),
+      );
+      assert.match(guidance, /实际修改页面公共区域、共享依赖/);
+      if (round === 1)
+        return new AIMessage({
+          content: '',
+          tool_calls: [
+            { id: 'local-check', name: 'check_rules', args: { path: blockDir, mode: 'block' } },
+          ],
+        });
+      if (round === 2)
+        return new AIMessage({
+          content: '',
+          tool_calls: [{ id: 'preview', name: 'inspect_preview', args: { entryPath: path } }],
+        });
+      assert.equal(round, 3);
+      assert.match(messages.filter(ToolMessage.isInstance).at(-1)!.text, /observedCount/);
+      return new AIMessage('核对完成');
+    },
+    change,
+  );
+  assert.deepEqual(checks, [[blockDir, 'block']]);
+  assert.deepEqual(screenshots, [path]);
+  assert.deepEqual(f.reads, [reportFile]);
+});
+
+test('映射按当前设计文档和精确节点匹配；多个根、无来源、截断证据交回定位', async () => {
+  const mapping = JSON.stringify({
+    version: 1,
+    renames: [{ from: 'pages/home/blocks/sub-card', to: blockDir, nodeId: '2:1' }],
+  });
+  const f = linkedFixture({ [mappingFile]: mapping });
+  const recent = previousRead(path, source);
+  assert.equal(localSourceChange('这里改为六张，见 ' + url + '2-1', true), true);
+  assert.equal(localSourceChange('这里改为六张，见 ' + url + '2-1', false), false);
+  assert.equal(await firstEditSource(f.tools, change, recent), undefined);
+  f.tools.figmaTarget = async () => url + '1-1';
+  const hit = await firstEditSource(f.tools, change, recent);
+  assert.equal(hit?.path, blockSource);
+  assert.equal(JSON.parse(hit!.receipt).content, source);
+  assert.equal((await firstEditSource(f.tools, change + ' 修改 ' + path, recent))?.path, path);
+  f.tools.figmaTarget = async () => url.replace('/fixture/', '/another/') + '1-1';
+  assert.equal(await firstEditSource(f.tools, change, recent), undefined);
+  const second = 'pages/home/blocks/button';
+  for (const meta of [
+    { [reportFile]: nativeHeader(), [second + '/rule-hits.json']: nativeHeader(second, '2:3') },
+    { [reportFile]: nativeHeader(blockDir, '2:1', 'other-file') },
+    { [reportFile]: nativeHeader(second) },
+    { [reportFile]: JSON.stringify({ context: { rootNodeId: '2:1' } }) },
+    { [reportFile]: '{' },
+  ]) {
+    const ambiguous = linkedFixture(meta, [second + '/index.tsx']);
+    assert.equal(await firstEditSource(ambiguous.tools, change, recent), undefined);
+    assert.ok(!ambiguous.reads.includes(path));
+  }
+  const truncated = linkedFixture({ [reportFile]: nativeHeader() });
+  truncated.tools.read = async () => page('{}', { totalCharacters: 3000, nextOffset: 2 });
+  assert.equal(await firstEditSource(truncated.tools, change, recent), undefined);
+  const capped = linkedFixture(
+    Object.fromEntries(
+      Array.from({ length: 13 }, (_, i) => [
+        'pages/home/blocks/block-' + i + '/rule-hits.json',
+        '{}',
+      ]),
+    ),
+  );
+  assert.equal(await firstEditSource(capped.tools, change, recent), undefined);
+  assert.deepEqual(capped.reads, []);
+});
+
+test('公开运行时只解析本仓支持的设计链接', () => {
+  assert.equal(
+    messageDesignUrls('https://example.invalid/design/abcdefghijklmnopqrstuv?node=instance%2Fcard')
+      .size,
+    0,
+  );
+  assert.equal(messageDesignUrls(change).size, 2);
 });

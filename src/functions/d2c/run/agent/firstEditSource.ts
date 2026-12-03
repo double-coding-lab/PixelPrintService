@@ -7,6 +7,8 @@ import { RunExecutionError } from '../errors';
 import { ToolIssue } from '../toolFeedback';
 import type { GenerationTools } from '../types';
 import { confirmedWrite } from './context';
+import { messageDesignUrls } from '../designContext';
+import { linkedEditBlock } from './linkedEditBlock';
 import { sourcePage } from './incrementalContext';
 import { followupScopeText, localInteractionChange } from './followupScope';
 import { initialReasoningDecision } from './reasoning';
@@ -26,6 +28,14 @@ export function localSourceChange(userText: string, hasSourceFiles: boolean) {
     localInteraction: localInteractionChange(userText, true),
   });
   if (task !== 'local_design' && userText.length > 600) return false;
+  // 节点链接本身可以指定改动对象，例如“这里改为六张”；归属仍须在启动时精确匹配。
+  if (task === 'unknown' && messageDesignUrls(userText).size) {
+    const scope = followupScopeText(userText);
+    return (
+      /改|调整|修复|替换|换成|update|change|fix/iu.test(scope) &&
+      !/整页|全页|全量|整个页面|所有组件|重新生成|重构|跨模块|whole page/iu.test(scope)
+    );
+  }
   return (
     ['simple_replacement', 'local_visual', 'local_interaction', 'local_design'].includes(task) ||
     (task === 'unknown' &&
@@ -104,7 +114,8 @@ function recentTargets(messages: BaseMessage[]) {
 }
 
 /** 精确路径优先。多文件工作区只取一个有依据的目标，不按目录顺序猜测。 */
-function targetPath(files: readonly string[], text: string, messages: BaseMessage[]) {
+async function targetPath(tools: GenerationTools, text: string, messages: BaseMessage[]) {
+  const files = tools.initialFiles ?? (await tools.list());
   const candidates = files.filter(editable);
   // An explicit missing or unsupported filename must not fall through to a different page.
   const named = new Set(
@@ -114,14 +125,25 @@ function targetPath(files: readonly string[], text: string, messages: BaseMessag
         /[\w./%\\-]*\.(?:[jt]sx?|s?css|sass|less|json|md|html|ya?ml|toml|svg|png|jpe?g|webp)(?:\.[\w-]+)*\b/gi,
       ),
   );
+  let explicit: string | undefined;
   if (named.size) {
     if (named.size !== 1) return;
     const [name] = named;
     const matches = candidates.filter(
       (path) => path === name || (!name.includes('/') && path.endsWith('/' + name)),
     );
-    return matches.length === 1 ? { path: matches[0], candidate: false } : undefined;
+    if (matches.length !== 1) return;
+    explicit = matches[0];
+    if (!explicit.split('/').includes('blocks')) return { path: explicit, candidate: false };
   }
+  const links = messageDesignUrls(text);
+  if (links.size) {
+    const block = await linkedEditBlock(tools, files, candidates, links);
+    if (block && (!explicit || block.sources.includes(explicit)))
+      return { path: explicit ?? block.primary, candidate: false, guidance: block.guidance };
+    return explicit ? { path: explicit, candidate: false } : undefined;
+  }
+  if (explicit) return { path: explicit, candidate: false };
   if (candidates.length === 1) return { path: candidates[0], candidate: false };
   const recent = recentTargets(messages);
   if (recent) {
@@ -137,9 +159,12 @@ export async function firstEditSource(
   tools: GenerationTools,
   text: string,
   messages: BaseMessage[],
+  rememberBlock?: (guidance: string) => void,
 ) {
   try {
-    const target = targetPath(tools.initialFiles ?? (await tools.list()), text, messages);
+    const target = await targetPath(tools, text, messages);
+    // 路径依据独立于源码长度；正文需要分页时也应告知本轮的编辑和验收范围。
+    if (target?.guidance) rememberBlock?.(target.guidance);
     if (!target) return;
     const { path } = target;
     const receipt = await tools.read(path, false, 0, maxCharacters, maxCharacters * 4);
