@@ -1,0 +1,21 @@
+test/firstEditSource.test.ts
+  s_e16f52fd1de115::t_455ebc1aa55a77 442-447
+test/flatEntryEvidence.test.ts
+  s_e16f52fd1de115::t_5f68e854bd4dba 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "f77f50f851e38562fb0cb97abc818e5093c418d3",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
