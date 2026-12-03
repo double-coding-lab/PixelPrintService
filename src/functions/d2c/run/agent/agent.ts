@@ -48,7 +48,12 @@ import {
 import type { NativeRuleScanResult } from '../ruleScan';
 import { createGuidanceMiddleware, type GuidanceReader } from './guidance';
 import { createDelegationScheduler } from './delegationScheduler';
-import { prepareImageMessages, withoutImagePayload, type ImageResolver } from './images';
+import {
+  LocalEditImageHistory,
+  prepareImageMessages,
+  withoutImagePayload,
+  type ImageResolver,
+} from './images';
 import { setTimeout as retryDelay } from 'node:timers/promises';
 import { modelRetryPlan, type ModelRetryPlan } from './modelRetry';
 import { assertUiDelegation } from './delegation';
@@ -1830,6 +1835,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         ]
       : [];
   let visionRejected = false;
+  const localImageHistory = new LocalEditImageHistory();
   // 单个 Agent 的模型循环串行；子 Agent 各有独立闭包，重试从新边界计时。
   let preparation: ReturnType<typeof createModelPreparation> | undefined;
   const supportedTools = coreTools.filter(
@@ -2115,10 +2121,16 @@ export async function runAgent(input: AgentRunInput): Promise<{
     }
     if (tokens > input.contextBudgetTokens) throw new Error('DEEP_CONTEXT_BUDGET');
     timing.mark('tokenCountMs');
-    const images = await prepareImageMessages(request.messages, input.resolveImage);
+    const decision = input.reasoningModels ? readReasoningDecision(request.state) : undefined;
+    const localReview = !input.specialist && !visualPair && decision?.task === 'local_design';
+    const images = await prepareImageMessages(
+      request.messages,
+      input.resolveImage,
+      localReview ? localImageHistory : undefined,
+    );
     const modelMessages = visionRejected ? withoutImagePayload(images.messages) : images.messages;
     timing.mark('imagesMs');
-    const decision = input.reasoningModels ? readReasoningDecision(request.state) : undefined;
+
     const selectedModel: BaseChatModel =
       decision && input.reasoningModels ? input.reasoningModels[decision.effort] : input.model;
     const streamId = textStream?.open() ?? reasoningStream?.open();
@@ -2567,6 +2579,8 @@ export async function runAgent(input: AgentRunInput): Promise<{
           response_metadata: completed.response_metadata,
         });
     }
+    if (localReview && !visionRejected)
+      localImageHistory.record(images.deliveredReceipts, completed);
     if (!completed.tool_calls?.length) output = completed.text;
     await closeStreams();
     await input.onMessage?.(completed, streamId);

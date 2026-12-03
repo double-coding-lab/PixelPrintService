@@ -1,4 +1,5 @@
-import { HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import { createHash } from 'node:crypto';
+import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 
 export type AgentImage = { mimeType: string; data: Buffer };
 export type ImageResolver = (reference: string) => Promise<AgentImage | null>;
@@ -35,6 +36,42 @@ function toolImageReference(message: BaseMessage): string | undefined {
   }
 }
 
+/** 只在本次执行中保留近期工具回执和真正接收过图像的回复 ID。重启后重新供图。 */
+export class LocalEditImageHistory {
+  private delivered = new Map<string, { id: string; digest: string }>();
+
+  record(receipts: readonly string[], response: AIMessage) {
+    if (!receipts.length || !response.id || !response.text.trim()) return;
+    const observed = {
+      id: response.id,
+      digest: createHash('sha256').update(response.text).digest('hex'),
+    };
+    for (const key of receipts) this.delivered.set(key, observed);
+    while (this.delivered.size > 64) this.delivered.delete(this.delivered.keys().next().value!);
+  }
+
+  /** 新授权、摘要移除回复、再次请求同一张图、或出现新图时，均可重新读取视觉依据。 */
+  canReuse(messages: BaseMessage[], receipts: { key: string; index: number }[]) {
+    if (!receipts.length || !this.delivered.size) return false;
+    const responses = new Map<string, number>();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (HumanMessage.isInstance(message)) break;
+      if (AIMessage.isInstance(message) && message.id) responses.set(message.id, i);
+    }
+    return receipts.every(({ key, index }) => {
+      const record = this.delivered.get(key);
+      if (!record) return false;
+      const found = responses.get(record.id);
+      return (
+        found !== undefined &&
+        found > index &&
+        createHash('sha256').update(messages[found].text).digest('hex') === record.digest
+      );
+    });
+  }
+}
+
 /**
  * 为一次实际请求物化最多四张图片，不修改原消息或将 base64 回写持久历史。
  * 旧图保留引用及文字，最近的反馈和运行截图优先进入视觉输入。
@@ -42,25 +79,39 @@ function toolImageReference(message: BaseMessage): string | undefined {
 export async function prepareImageMessages(
   messages: BaseMessage[],
   resolve?: ImageResolver,
-): Promise<{ messages: BaseMessage[]; hasImages: boolean }> {
+  localHistory?: LocalEditImageHistory,
+): Promise<{ messages: BaseMessage[]; hasImages: boolean; deliveredReceipts: string[] }> {
+  const explicitRefs = new Set<string>();
+  const receiptRefs = new Map<string, { key: string; index: number }>();
   const refs: string[] = [];
   const screenshotRefs = new Set<string>();
   const artifactRefs = new Set<string>();
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.type === 'human' && Array.isArray(message.content)) {
       for (const block of message.content) {
         const ref = reference(block as Record<string, unknown>);
-        if (ref) refs.push(ref);
+        if (ref) {
+          refs.push(ref);
+          explicitRefs.add(ref);
+        }
       }
     }
     const ref = toolImageReference(message);
-    if (ref) {
+    if (ref && ToolMessage.isInstance(message)) {
+      const key = message.tool_call_id + ':' + ref;
+      if (localHistory) receiptRefs.set(ref, { key, index });
       refs.push(ref);
       screenshotRefs.add(ref);
       if (message.name === 'read_file') artifactRefs.add(ref);
     }
   }
-  const recent = [...new Set(refs.reverse())].slice(0, 4).reverse();
+  const selected = [...new Set(refs.reverse())].slice(0, 4).reverse();
+  const candidates = selected.flatMap((ref) => {
+    const receipt = receiptRefs.get(ref);
+    return receipt ? [receipt] : [];
+  });
+  const reuse = localHistory?.canReuse(messages, candidates);
+  const recent = reuse ? selected.filter((ref) => explicitRefs.has(ref)) : selected;
   const images = new Map<string, AgentImage>();
   for (const ref of recent) {
     const image = (await resolve?.(ref)) ?? null;
@@ -138,7 +189,13 @@ export async function prepareImageMessages(
         ],
       }),
     );
-  return { messages: view, hasImages: placements.size > 0 };
+  return {
+    messages: view,
+    hasImages: placements.size > 0,
+    deliveredReceipts: [...receiptRefs]
+      .filter(([ref]) => placements.has(ref))
+      .map(([, receipt]) => receipt.key),
+  };
 }
 
 /** 网关拒绝图像时仅移除请求内图像块，明确降级，原附件和检查点不丢失。 */

@@ -8,6 +8,7 @@ import {
   type BaseMessage,
 } from '@langchain/core/messages';
 import {
+  LocalEditImageHistory,
   prepareImageMessages,
   withoutImagePayload,
   type AgentImage,
@@ -377,4 +378,35 @@ test('plain text and tool-only histories report hasImages=false', async () => {
     view.messages.map((message) => message.toDict()),
     original.map((message) => message.toDict()),
   );
+});
+
+test('局部修改只在可见回复已接收同次工具图片后复用观察，重试与新证据重新供图', async () => {
+  const cache = new LocalEditImageHistory();
+  const ref = 'attachment://' + 'f'.repeat(64);
+  const old = tool('inspect_preview', ref, 'old');
+  const response = new AIMessage({ id: 'observed', content: '右下角完整。' });
+  const prep = (messages: BaseMessage[]) =>
+    prepareImageMessages(messages, async () => image, cache);
+  const first = await prep([old]);
+  assert.equal(first.hasImages, true);
+  assert.equal((await prep([old])).hasImages, true);
+  cache.record(first.deliveredReceipts, response);
+  const after = await prep([old, response]);
+  assert.equal(after.hasImages, false);
+  assert.equal(after.messages[0], old);
+  assert.equal(
+    (await prep([old, new AIMessage({ id: 'observed', content: '已压缩历史' })])).hasImages,
+    true,
+  );
+  assert.equal((await prep([old])).hasImages, true);
+  assert.equal((await prep([old, response, new HumanMessage('重新检查')])).hasImages, true);
+  assert.equal((await prep([old, response, tool('inspect_preview', ref, 'new')])).hasImages, true);
+  assert.equal((await prep([human(ref), old, response])).hasImages, true);
+  const other = tool('read_file', 'artifact://' + 'a'.repeat(64), 'background');
+  assert.equal(payloads((await prep([old, response, other])).messages).length, 2);
+  cache.record(
+    (await prep([other])).deliveredReceipts,
+    new AIMessage({ id: 'empty', content: '' }),
+  );
+  assert.equal((await prep([other, new AIMessage({ id: 'empty', content: '' })])).hasImages, true);
 });
