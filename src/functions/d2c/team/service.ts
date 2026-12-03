@@ -1,3 +1,4 @@
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../shared/publicTeam';
 import { randomUUID } from 'node:crypto';
 import { Op, type Sequelize, type Transaction } from 'sequelize';
@@ -36,11 +37,11 @@ export function createTeamService(mysql: Sequelize) {
       throw new TeamError(
         403,
         'PUBLIC_TEAM_MANAGED',
-        '公共空间自动包含所有用户，不支持手动增删成员',
+        '公共空间由系统管理，不支持改名、删除或手动增删成员',
       );
     const row = await requireTeamMember(mysql, userId, id, transaction);
     if (!sameUser(row.createdUserId, userId))
-      throw new TeamError(403, 'TEAM_OWNER_REQUIRED', '仅团队创建者可管理成员');
+      throw new TeamError(403, 'TEAM_OWNER_REQUIRED', '仅团队创建者可管理团队');
     return row;
   }
 
@@ -132,6 +133,34 @@ export function createTeamService(mysql: Sequelize) {
       normalizeUserId(userId);
       if (id === PUBLIC_TEAM_ID) return { ...publicTeam, members: [] };
       return detail(await requireTeamMember(mysql, userId, id), userId);
+    },
+    /** 原创建者在团队锁内改名，保留成员与工作区归属。 */
+    async rename(actor: string, id: string, name: string) {
+      const cleanName = teamName(name);
+      return mysql.transaction(async (transaction) => {
+        const row = await managed(actor, id, transaction);
+        await row.update({ name: cleanName }, { transaction });
+        return detail(row, actor, transaction);
+      });
+    },
+    /** 只删除没有关联工作区的普通团队；工作区创建/转入同样取得团队锁。 */
+    async remove(actor: string, id: string) {
+      return mysql.transaction(async (transaction) => {
+        const row = await managed(actor, id, transaction);
+        const workspaces = mysql.models.D2cWorkspace as typeof D2cWorkspace | undefined;
+        if (!workspaces)
+          throw new TeamError(503, 'TEAM_WORKSPACES_UNAVAILABLE', '暂时无法检查团队工作区');
+        // 已软删除工作区仍保留归属，避免删除团队后留下无法恢复的历史关联。
+        if (await workspaces.count({ where: { teamId: id }, paranoid: false, transaction }))
+          throw new TeamError(
+            409,
+            'TEAM_HAS_WORKSPACES',
+            '团队仍有关联工作区，请先将工作区移出团队',
+          );
+        await members.destroy({ where: { teamId: id }, transaction });
+        await row.destroy({ transaction });
+        return { teamId: id };
+      });
     },
     /** 团队锁内幂等添加成员，数据库唯一键阻止重复 teamId/userId。 */
     async addMember(userId: string, id: string, target: string) {

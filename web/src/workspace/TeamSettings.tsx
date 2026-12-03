@@ -287,6 +287,8 @@ export default function TeamSettings() {
   const [detail, setDetail] = useState<TeamDetail | null>(null);
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
   const [name, setName] = useState('');
   const [userId, setUserId] = useState('');
   const [error, setError] = useState('');
@@ -362,6 +364,53 @@ export default function TeamSettings() {
       );
     return () => controller.abort();
   }, [open, creating, selected, directory.loading, directory.error, directory.revision, refresh]);
+
+  useEffect(() => {
+    setRenaming(false);
+    setRenameValue('');
+  }, [open, creating, selected]);
+
+  /** 管理动作共享请求锁；删除只移除空团队，成功后重新加载目录和工作区范围。 */
+  async function manageTeam(method: 'PATCH' | 'DELETE') {
+    if (active.current || !team?.isOwner || team.isPublic) return;
+    const target = team;
+    const value = renameValue.trim();
+    if (method === 'PATCH' && !value) return;
+    active.current = true;
+    setPending(true);
+    setError('');
+    try {
+      if (
+        method === 'DELETE' &&
+        !(await confirm({
+          title: `删除团队“${target.name}”？`,
+          content: '仅删除团队和成员关系。仍有关联工作区时无法删除，请先将工作区移出团队。',
+          okText: '删除团队',
+          danger: true,
+        }))
+      )
+        return;
+      await data(`/teams/${id(target.teamId)}`, {
+        method,
+        ...(method === 'PATCH' ? { body: JSON.stringify({ name: value }) } : {}),
+      });
+      setRenaming(false);
+      setRenameValue('');
+      if (method === 'DELETE') {
+        setDetail(null);
+        setSelected('');
+        directory.workspaceChanged();
+      }
+      directory.reload();
+      setRefresh((value) => value + 1);
+      void message.success(method === 'PATCH' ? '团队名称已更新' : '团队已删除');
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      active.current = false;
+      setPending(false);
+    }
+  }
 
   /** 成员变动后刷新目录及详情，服务端拒绝时保留输入供修正。 */
   async function mutate(path: string, method: string, body?: object) {
@@ -526,6 +575,57 @@ export default function TeamSettings() {
                     <span className="muted">当前管理团队</span>
                     <strong>{team.name}</strong>
                   </div>
+                  {team.isOwner &&
+                    !team.isPublic &&
+                    (renaming ? (
+                      <form
+                        className="compact-form team-rename"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void manageTeam('PATCH');
+                        }}
+                      >
+                        <label htmlFor="team-rename">新团队名称</label>
+                        <input
+                          id="team-rename"
+                          value={renameValue}
+                          maxLength={200}
+                          required
+                          disabled={pending}
+                          onChange={(event) => setRenameValue(event.target.value)}
+                        />
+                        <div className="team-create-actions">
+                          <Button disabled={pending} onClick={() => setRenaming(false)}>
+                            取消改名
+                          </Button>
+                          <Button
+                            type="primary"
+                            htmlType="submit"
+                            loading={pending}
+                            disabled={!renameValue.trim()}
+                          >
+                            保存名称
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="team-create-actions">
+                        <Button
+                          disabled={pending}
+                          aria-label="修改团队名称"
+                          onClick={() => {
+                            setRenameValue(team.name);
+                            setRenaming(true);
+                            setError('');
+                          }}
+                        >
+                          修改名称
+                        </Button>
+                        <Button danger disabled={pending} onClick={() => void manageTeam('DELETE')}>
+                          删除团队
+                        </Button>
+                      </div>
+                    ))}
                   <dl className="team-facts">
                     <div>
                       <dt>创建者</dt>

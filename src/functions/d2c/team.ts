@@ -91,6 +91,27 @@ export default async function teamRoutes(
     const { id } = params.parse(request.params);
     return responseData.success({ data: await service.get((await request.getUser()).userId, id) });
   });
+  /** PATCH /teams/:id：仅创建者修改名称，禁止修改归属或成员字段。 */
+  app.patch('/teams/:id', async (request) => {
+    const { id } = params.parse(request.params);
+    const { name } = z
+      .object({ name: z.string().trim().min(1).max(200) })
+      .strict()
+      .parse(request.body);
+    return responseData.success({
+      data: await service.rename((await request.getUser()).userId, id, name),
+    });
+  });
+  /** DELETE /teams/:id：仅创建者删除空团队，保留所有工作区和会话。 */
+  app.delete('/teams/:id', async (request) => {
+    const { id } = params.parse(request.params);
+    z.object({})
+      .strict()
+      .parse(request.body ?? {});
+    return responseData.success({
+      data: await service.remove((await request.getUser()).userId, id),
+    });
+  });
   /** POST /teams/:id/members：仅创建者可按 userId 添加成员，重复添加幂等。 */
   app.post('/teams/:id/members', async (request) => {
     const { id } = params.parse(request.params);
