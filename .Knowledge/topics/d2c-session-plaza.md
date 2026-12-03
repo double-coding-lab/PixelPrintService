@@ -1,6 +1,6 @@
 ---
 id: d2c-session-plaza
-revision: 20
+revision: 21
 summary: "登录用户会话广场、个人分支续聊与隔离作品副本"
 primary: feature
 confidence: inferred
@@ -138,3 +138,9 @@ sourceDoc: ".Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md"
 - 实现为 `images/variants.ts`、`images/variantStore.ts`、`hooks/tools/imageVariants.ts` 和 `utils/webpThumbnail.ts`；后台日志只含固定阶段与图片摘要标识。回归见 `imageVariants`、`webpThumbnail`、`sharingRoutes`、`savedWork` 与 `workCoverFallbackBrowser`。
 
 - 普通图片由项目配置 `runtime.d2c.imageVariants.enabled`控制，省略默认true；false时不再排入普通任务，已排队可选任务在领取时丢弃，已就绪派生继续复用。封面强制任务保持后台执行。
+
+## 首次交付与会话内分支
+
+- 首次 D2C 交付自动冻结会话版本，版本打包就绪后进入作品库。后续手动暂存可保留其他修订。自动版本的读取遵循来源权限。
+- 工作台会话标题栏和广场作品均可创建独立会话。工作台通过当前会话的访问权限读取，广场通过有效发布记录读取。分支复制已保存的产物及普通聊天，并以用户选择的个人工作区和本人凭据继续运行。
+- 创建分支时核对文件修订和对话序号。如果工作台的来源在准备副本期间发生变化，客户端可使用原请求重试。原会话的运行、工具调用和检查点均由原会话持有。
