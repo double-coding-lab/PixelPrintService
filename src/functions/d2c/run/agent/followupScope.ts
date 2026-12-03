@@ -20,6 +20,23 @@ export function followupScopeText(text: string) {
     .trim();
 }
 
+/** 已有区块的可变尺寸或多状态还原，可能需要对照多个节点判断视觉细节。 */
+export function localDesignChange(scope: string) {
+  return (
+    scope.length <= 1200 &&
+    /(?:区块|卡片|背景图|按钮|优惠券|组件|card|button|background)/iu.test(scope) &&
+    /(?:九宫格|(?:背景|卡片|background|card).{0,36}(?:拉伸|stretch)|随.{0,12}(?:数量|内容|高度).{0,8}(?:变化|调整|撑开)|(?:[二两三四五六多2-9](?:种|个)?(?:按钮|显示|视觉)?(?:状态|态))|nine[- ]slice|multiple states)/iu.test(
+      scope,
+    ) &&
+    /(?:补|改|加|还原|参考|支持|实现|根据|需要|应该|修复|随|restore|adjust|fix|support|update)/iu.test(
+      scope,
+    ) &&
+    !/(?:整页|全页|只(?:讨论|解释|分析)|不要(?:修改|执行)|整个页面|所有组件|全部组件|所有按钮|重新生成|重构|跨模块|接口|后端|数据库|登录|支付|权限|路由|whole page|backend|refactor)/iu.test(
+      scope,
+    )
+  );
+}
+
 /** 局部循环只适用于既有页面；跨模块、后端和整页工作保持完整流程。 */
 export function localInteractionChange(text: string, hasSourceFiles: boolean) {
   const scope = followupScopeText(text);

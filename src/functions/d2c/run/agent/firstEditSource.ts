@@ -17,7 +17,6 @@ const maxCharacters = 8192;
 export function localSourceChange(userText: string, hasSourceFiles: boolean) {
   if (
     !hasSourceFiles ||
-    userText.length > 600 ||
     /(?:只(?:讨论|分析|解释)|不要(?:修改|执行)|先不(?:改|执行))/.test(followupScopeText(userText))
   )
     return false;
@@ -26,8 +25,9 @@ export function localSourceChange(userText: string, hasSourceFiles: boolean) {
     hasSourceFiles,
     localInteraction: localInteractionChange(userText, true),
   });
+  if (task !== 'local_design' && userText.length > 600) return false;
   return (
-    ['simple_replacement', 'local_visual', 'local_interaction'].includes(task) ||
+    ['simple_replacement', 'local_visual', 'local_interaction', 'local_design'].includes(task) ||
     (task === 'unknown' &&
       !/(?:全页|整页|整个|所有|全部|新增|接口|逻辑|布局|重新生成)/u.test(
         followupScopeText(userText),

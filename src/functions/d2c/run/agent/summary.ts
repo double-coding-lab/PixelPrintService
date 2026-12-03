@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { LangChainTracer } from '@langchain/core/tracers/tracer_langchain';
 import { estimateTokens } from './tokens';
 import { createHistoricalSourceView } from './incrementalContext';
+import { reasoningStateSchema, readReasoningDecision } from './reasoning';
 import { createHistoricalDesignView } from './historicalDesign';
 import { incrementalVerificationStateSchema } from './incrementalVerification';
 import { loadSummaryReceipt, saveSummaryReceipt } from './summaryReceipt';
@@ -180,8 +181,6 @@ export function createContextSummary(input: {
   let sourceArchive: { path: string; characters: number } | undefined;
   const sourceView = createHistoricalSourceView(input.archive, input.budget);
   const designView = createHistoricalDesignView(input.archive, input.budget);
-  const historicalSourceView = async (messages: BaseMessage[], admissionId?: string, start = 0) =>
-    designView(await sourceView(messages, admissionId, start), admissionId, start);
   const summaryModel = new SummaryModel(async (messages) => {
     input.archive.assertHealthy();
     const text = messages.map((message) => message.text).join('\n');
@@ -290,6 +289,7 @@ export function createContextSummary(input: {
     ...native,
     stateSchema: native.stateSchema!.extend({
       ...incrementalVerificationStateSchema.shape,
+      ...reasoningStateSchema.pick({ _pixelprintReasoning: true }).shape,
       // 仅接受 guidance 中间件已经入图的授权 ID，不用普通 Human 通知推断新输入。
       guidanceApplied: z.array(z.string()).optional(),
     }),
@@ -349,6 +349,13 @@ export function createContextSummary(input: {
             ]
           : tail;
       };
+      const localDesign = readReasoningDecision(request.state)?.task === 'local_design';
+      const historicalSourceView = async (
+        messages: BaseMessage[],
+        admissionId?: string,
+        start = 0,
+      ) =>
+        sourceView(await designView(messages, admissionId, start, localDesign), admissionId, start);
       let prepared = await historicalSourceView(
         request.messages,
         boundaryId,

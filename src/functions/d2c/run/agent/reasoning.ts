@@ -15,6 +15,7 @@ import {
   followupExecutionPrompt,
   followupScopeText,
   localInteractionChange,
+  localDesignChange,
 } from './followupScope';
 
 export type ReasoningEffort = 'low' | 'high';
@@ -26,6 +27,7 @@ const reasonSchema = z.enum([
   'simple_replacement',
   'local_interaction',
   'local_visual',
+  'local_design',
   'page_generation',
   'complex_change',
   'ambiguous_task',
@@ -42,6 +44,7 @@ const taskSchema = z.enum([
   'simple_replacement',
   'local_interaction',
   'local_visual',
+  'local_design',
   'page_generation',
   'complex_change',
   'unknown',
@@ -166,6 +169,8 @@ export function initialReasoningDecision(input: ReasoningInput): ReasoningDecisi
         ),
     )
     .join(' ');
+  if (input.hasSourceFiles && localDesignChange(scopeText))
+    return decide('low', 'local_design', 'local_design');
   /** 限定已有源码上的明确交互，整页、布局及跨模块任务仍走保守档位。 */
   if (
     input.hasSourceFiles &&
@@ -242,6 +247,62 @@ export function hasPairedRulesFailure(
   return false;
 }
 
+/** 根据当前授权内最近一批真实回执选档。读取新设计、相关源码或截图后的判断需要高思考。 */
+function localDesignEffort(
+  messages: BaseMessage[],
+  admissionId?: string,
+): ReasoningEffort | undefined {
+  if (!admissionId) return;
+  const boundary = messages.findIndex(
+    (message) => HumanMessage.isInstance(message) && message.id === admissionId,
+  );
+  if (boundary < 0) return;
+  const receipts = new Map<string, ToolMessage>();
+  let index = messages.length - 1;
+  for (; index > boundary && ToolMessage.isInstance(messages[index]); index--) {
+    const result = messages[index] as ToolMessage;
+    if (ToolMessageChunk.isInstance(result) || receipts.has(result.tool_call_id)) return;
+    receipts.set(result.tool_call_id, result);
+  }
+  const request = messages[index];
+  if (
+    index === boundary &&
+    Array.isArray(request.content) &&
+    request.content.some((block) => block.type === 'image_url')
+  )
+    return 'high';
+  if (index <= boundary || !AIMessage.isInstance(request) || AIMessageChunk.isInstance(request))
+    return;
+  const calls = request.tool_calls ?? [];
+  if (
+    !calls.length ||
+    new Set(calls.map((call) => call.id)).size !== calls.length ||
+    calls.length !== receipts.size
+  )
+    return;
+  let effort: ReasoningEffort = 'low';
+  for (const call of calls) {
+    const result = call.id && receipts.get(call.id);
+    if (!result || (result.name && result.name !== call.name)) return;
+    const feedback = readToolFeedback(result.content);
+    if (feedback?.action === 'adjust' && feedback.code !== 'RULES_FAILED') continue;
+    if (
+      feedback ||
+      result.status === 'error' ||
+      call.name === 'inspect_preview' ||
+      (call.name === 'figma' &&
+        ['fetch-node', 'inspect-node', 'screenshot'].includes(call.args.command)) ||
+      (call.name === 'read_file' &&
+        !call.args.resource &&
+        /(?:\.(?:[jt]sx?|s?css|png|jpe?g|webp)$|^\/history\/design_[a-f0-9]{64}\.json$)/iu.test(
+          String(call.args.path),
+        ))
+    )
+      effort = 'high';
+  }
+  return effort;
+}
+
 /** 安全读取守卫所需的四个固定决策字段，不返回恢复水位或任意检查点附加数据。 */
 export function readReasoningDecision(state: unknown): ReasoningDecision | undefined {
   if (!state || typeof state !== 'object') return;
@@ -306,11 +367,20 @@ export function updateReasoningState(input: ReasoningInput, state: unknown): Rea
       ignoredCallIds: [...ignoredCallIds],
     };
   }
-  if (current.decision.effort === 'low' && hasPairedRulesFailure(messages, current.ignoredCallIds))
+  if (
+    !current.decision.escalated &&
+    (current.decision.effort === 'low' || current.decision.task === 'local_design') &&
+    hasPairedRulesFailure(messages, current.ignoredCallIds)
+  )
     return {
       ...current,
       decision: { ...current.decision, effort: 'high', reason: 'rules_failed', escalated: true },
     };
+  if (current.decision.task === 'local_design' && !current.decision.escalated) {
+    const effort = localDesignEffort(messages, current.admissionId);
+    if (effort && effort !== current.decision.effort)
+      return { ...current, decision: { ...current.decision, effort } };
+  }
   return current;
 }
 
@@ -322,6 +392,17 @@ export function createReasoningMiddleware(input: ReasoningInput) {
     beforeModel: (state) => ({ _pixelprintReasoning: updateReasoningState(input, state) }),
     wrapModelCall: (request, handler) => {
       const policy = policySchema.safeParse(request.state._pixelprintReasoning);
+      if (
+        policy.success &&
+        policy.data.scope === 'root' &&
+        policy.data.decision.task === 'local_design'
+      )
+        return handler({
+          ...request,
+          systemMessage: request.systemMessage.concat(
+            '\n已有区块设计修改：复用已有入口、源码、切图与有效规则。按用户给出的节点分别核对目标与参考状态；按需读取相关子树。可变背景核对固定边缘、拉伸区域和内容数量变化，多状态按设计逐项核对。以最新修订的入口截图验收，说明实际看到的状态、未覆盖项和失败。',
+          ),
+        });
       if (
         !input.specialist &&
         policy.success &&
