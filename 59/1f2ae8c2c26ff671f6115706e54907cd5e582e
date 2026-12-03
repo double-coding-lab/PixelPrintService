@@ -1,0 +1,44 @@
+src/functions/d2c/run/agent/ruleDesignUrls.ts
+  s_e16f52fd1de115::t_800cca69ef078d 1-7,9-12,14-26
+pixelprint/templates/skills/pp-d2c/bin/rules/R21-node-id-coverage.mjs
+  s_e16f52fd1de115::t_800cca69ef078d 30,62
+pixelprint/templates/skills/pp-d2c-rn/bin/rules/R21-node-id-coverage.mjs
+  s_e16f52fd1de115::t_800cca69ef078d 30,62
+src/functions/d2c/run/ruleScan/referenceText.ts
+  s_e16f52fd1de115::t_3bc9b6e8826b25 1-19,21-48,50-57,59-110,113-122
+  s_e16f52fd1de115::t_e63544edf0ec51 111-112
+src/functions/d2c/run/execute.ts
+  s_e16f52fd1de115::t_fc42e0818efced 297
+src/functions/d2c/run/persistence.ts
+  s_e16f52fd1de115::t_fc42e0818efced 487-488,502-503
+src/functions/d2c/run/agent/agent.ts
+  s_e16f52fd1de115::t_800cca69ef078d 18,235,626-644,1933-1937,1939-1940
+src/functions/d2c/run/types.ts
+  s_e16f52fd1de115::t_800cca69ef078d 118
+pixelprint/templates/skills/pp-d2c-rn/bin/check-rules.mjs
+  s_e16f52fd1de115::t_800cca69ef078d 202,208
+src/functions/d2c/run/designContext.ts
+  s_e16f52fd1de115::t_fc42e0818efced 56-73,105,107-117
+pixelprint/templates/skills/pp-d2c/bin/check-rules.mjs
+  s_e16f52fd1de115::t_800cca69ef078d 233,239
+src/functions/d2c/run/tools.ts
+  s_e16f52fd1de115::t_3bc9b6e8826b25 1470,1472-1479
+  s_e16f52fd1de115::t_800cca69ef078d 6,1720-1722,1725,1727-1729,1731-1736,1739-1742
+  s_e16f52fd1de115::t_fc42e0818efced 108,154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "591f2ae8c2c26ff671f6115706e54907cd5e582e",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
