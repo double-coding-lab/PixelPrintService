@@ -1,0 +1,414 @@
+import { flatLiteralUpdate } from './flatLiteral';
+import { flatStyleValues } from './flatStyleValues';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import ts from 'typescript';
+import { parse } from 'postcss-scss';
+import { resolveWorkspacePath } from '../utils/paths';
+import { injectFontFaces } from './fontFaces';
+import { toolIssue } from './toolFeedback';
+
+export type FlatSourceUpdate = { path: string; previous: string; content: string };
+
+/** A flat merge copies JSX and stylesheet sections. Locate copies in their owning page only. */
+export async function planFlatUpdate(
+  workspace: string,
+  relative: string,
+  content: string,
+  assembly?: { initialPaths: ReadonlySet<string>; syncedPaths: ReadonlySet<string> },
+) {
+  const match = /^(.*?)((?:blocks\/[^/]+\/)+)index\.(tsx|jsx|(?:module\.)?(?:scss|css|less))$/.exec(
+    relative,
+  );
+  if (!match || (match[1] && !match[1].endsWith('/'))) return;
+  const [, prefix, hierarchy, extension] = match;
+  const read = async (name: string) =>
+    fs.readFile(await resolveWorkspacePath(workspace, name), 'utf8');
+  let previous: string;
+  try {
+    previous = await read(relative);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (previous === content) return;
+  const conflict = (detail: string): never => {
+    throw toolIssue(
+      'EDIT_MATCH_INVALID',
+      'VALIDATION_FAILED',
+      { stage: 'tool', tool: 'write_file' },
+      {
+        path: relative,
+        detail: `平铺入口同步：${detail}。请核对页面与区块的当前源码，定点整合后再使用页面入口截图。`,
+      },
+    );
+  };
+  const directory = prefix ? await resolveWorkspacePath(workspace, prefix.slice(0, -1)) : workspace;
+  const neighbors = await fs.readdir(directory, { withFileTypes: true });
+  const entries = neighbors
+    .filter((item) => item.isFile() && /\.[jt]sx$/.test(item.name))
+    .map((item) => prefix + item.name);
+  if (!entries.length) {
+    // The original flat layout kept blocks/ alongside the page directory.
+    for (const item of neighbors) {
+      if (!item.isDirectory() || item.name === 'blocks' || item.name.startsWith('.')) continue;
+      const sibling = prefix + item.name;
+      const names = await fs.readdir(await resolveWorkspacePath(workspace, sibling));
+      entries.push(
+        ...names
+          .filter((name) => /^(?:index|App|Page)\.[jt]sx$/i.test(name))
+          .map((name) => sibling + '/' + name),
+      );
+    }
+  }
+  if (!entries.length) return;
+  const conventional = entries.filter((name) => /(?:^|\/)(?:index|App|Page)\.[jt]sx$/i.test(name));
+  const candidates = conventional.length ? conventional : entries;
+  const isJsx = /sx$/.test(extension);
+  const blockDirectory = prefix + hierarchy.slice(0, -1);
+  const files = isJsx
+    ? [relative]
+    : (await fs.readdir(path.dirname(await resolveWorkspacePath(workspace, relative))))
+        .filter((name) => /^index\.[jt]sx$/.test(name))
+        .map((name) => prefix + hierarchy + name);
+  // Styles may be revised several times before their sibling JSX exists.
+  if (!files.length) return;
+  const blockSources = await Promise.all(files.map((file) => (isJsx ? previous : read(file))));
+  const trees = blockSources.map((text) => sourceTree(text, false));
+  const roots = trees.flatMap(returnedJsx);
+  const aliases = hierarchy.split('/').filter((_, i) => i % 2 === 1);
+  const marker = aliases.map((name) => 'sub-' + name).join(' > ');
+  for (const entry of candidates) {
+    const page = await read(entry);
+    const tree = sourceTree(page, false);
+    const imports = tree.statements.flatMap((node) =>
+      ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+        ? [node.moduleSpecifier.text]
+        : [],
+    );
+    const imported = imports
+      .filter((name) => name.startsWith('.'))
+      .map((name) => path.posix.join(path.posix.dirname(entry), name));
+    if (
+      imported.some((name) => {
+        if (!name.split('/').includes('blocks')) return false;
+        const directory = name.replace(/\/index(?:\.[jt]sx?)?$/, '');
+        return directory === blockDirectory || blockDirectory.startsWith(directory + '/');
+      }) ||
+      (!isJsx && imported.includes(relative))
+    )
+      continue;
+    let mismatchedLabel = false;
+    const candidatesInPage: Element[] = [];
+    function visit(node: ts.Node) {
+      if (element(node)) {
+        const siblings: readonly ts.JsxChild[] =
+          node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+            ? node.parent.children
+            : [];
+        const index = siblings.indexOf(node);
+        let i = index - 1;
+        while (i >= 0 && ts.isJsxText(siblings[i]) && !siblings[i].getText().trim()) i--;
+        const label =
+          i >= 0 && ts.isJsxExpression(siblings[i])
+            ? /^\{\/\*\s*---\s*block:\s*(.*?)\s*---\s*\*\/\}$/s
+                .exec(siblings[i].getText())?.[1]
+                ?.replace(/(?:\s+·\s+[^>]+|\s*[（(][^>()（）]*[）)])$/u, '')
+                .replace(/\s*>\s*/g, ' > ')
+            : undefined;
+        const alias = aliases[aliases.length - 1];
+        if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === '__SUBSLOT__') return;
+        const identified = roots.some((root) => {
+          const rootId = attribute(root, 'data-node-id');
+          const rootClass = attribute(root, 'className');
+          return rootId
+            ? attribute(node, 'data-node-id') === rootId
+            : rootClass
+                ?.split(/\s+/)
+                .some((name) => name === alias || name.startsWith(alias + '-')) &&
+                attribute(node, 'className') === rootClass;
+        });
+        if (identified && label && label !== marker) mismatchedLabel = true;
+        if (identified || label === marker) candidatesInPage.push(node);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+    // A path in the restored snapshot can still contain only a page shell. Require
+    // an anchor for historical files and an actual copied subtree for new files.
+    const previouslySynced = assembly?.syncedPaths.has(relative);
+    const historical =
+      !assembly ||
+      previouslySynced ||
+      (assembly.initialPaths.has(entry) && assembly.initialPaths.has(relative));
+    if (previouslySynced && candidates.length === 1 && !candidatesInPage.length)
+      return conflict(`${entry} 中已同步的区块根节点已变化`);
+    if (
+      !candidatesInPage.length ||
+      (!historical &&
+        !candidatesInPage.some((node) => roots.some((root) => equivalentJsx(node, root))))
+    )
+      continue;
+    if (candidates.length !== 1) return conflict('存在多个候选页面入口');
+    if (mismatchedLabel) return conflict(`${entry} 中区块标记与根节点归属不一致`);
+    if (files.length !== 1 || roots.length !== 1) return conflict('无法唯一定位区块返回的 JSX');
+    if (candidatesInPage.length !== 1)
+      return conflict(`${entry} 中区块根节点匹配 ${candidatesInPage.length} 次`);
+    assertParsed(tree);
+    assertParsed(trees[0]);
+    const root = roots[0],
+      block = blockSources[0],
+      target = candidatesInPage[0];
+    if (isJsx) {
+      const wrapsChange = changedRange(block, content);
+      const updatedTree = sourceTree(content);
+      const next = returnedJsx(updatedTree);
+      if (next.length !== 1) return conflict('无法唯一定位修改后的区块 JSX');
+      if (!wrapsChange(root, next[0])) {
+        const updatedPage = flatLiteralUpdate(
+          trees[0],
+          updatedTree,
+          tree,
+          root,
+          target,
+          wrapsChange,
+        );
+        if (updatedPage === undefined)
+          return conflict('改动超出 JSX，无法证明静态常量唯一、值一致且仅由目标子树引用');
+        return {
+          block: { path: relative, previous, content },
+          page: { path: entry, previous: page, content: updatedPage },
+        };
+      }
+      let original = root;
+      let replacement = next[0];
+      let destination = target;
+      // A nested flat slot or a separate hand edit elsewhere in this block may differ.
+      // Narrow only when the complete source delta lies inside one stable descendant.
+      const oldNodes = identifiedDescendants(root);
+      const nextNodes = identifiedDescendants(replacement);
+      const pageNodes = identifiedDescendants(target);
+      for (const [id, old] of oldNodes) {
+        const updated = nextNodes.get(id);
+        const copy = pageNodes.get(id);
+        if (old && updated && copy && wrapsChange(old, updated)) {
+          original = old;
+          replacement = updated;
+          destination = copy;
+        }
+      }
+      const after = replacement.getText();
+      // Do not introduce block-local bindings or unresolved child slots into the page scope.
+      if (!safeExpressions(original, replacement) || /<__SUBSLOT__\b/.test(after))
+        return conflict('新 JSX 依赖区块上下文或未展开的子区块');
+      if (!equivalentJsx(destination, original) && !equivalentJsx(destination, replacement))
+        return conflict('页面中的区块已有独立修改');
+      return {
+        block: { path: relative, previous, content },
+        page: {
+          path: entry,
+          previous: page,
+          content: page.slice(0, destination.getStart()) + after + page.slice(destination.end),
+        },
+      };
+    }
+    const styleImports = imports.filter(
+      (name) =>
+        name.startsWith('./') && !name.slice(2).includes('/') && name.endsWith('.' + extension),
+    );
+    if (!styleImports.length && assembly && !previouslySynced) return;
+    if (styleImports.length !== 1) return conflict(`${entry} 没有唯一匹配的同目录样式导入`);
+    const stylePath = path.posix.join(path.posix.dirname(entry), styleImports[0]);
+    let stylesheet: string;
+    try {
+      stylesheet = await read(stylePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && assembly && !previouslySynced)
+        return;
+      throw error;
+    }
+    const oldCss = injectFontFaces(relative, previous, []).trim();
+    const newCss = injectFontFaces(relative, content, []).trim();
+    const spans = styleSpans(stylesheet, oldCss);
+    if (spans && spans.length !== 1) {
+      let updated: string | undefined;
+      try {
+        updated = flatStyleValues(oldCss, newCss, stylesheet);
+      } catch {
+        return conflict('无法解析平铺样式声明');
+      }
+      if (updated !== undefined)
+        return {
+          block: { path: relative, previous, content },
+          page: { path: stylePath, previous: stylesheet, content: updated },
+        };
+    }
+    if (!previouslySynced && assembly && (spans === undefined || (!historical && !oldCss))) return;
+    if (!spans || spans.length !== 1)
+      return conflict(`${stylePath} 中旧样式段匹配 ${spans?.length ?? 0} 次`);
+    if (/@(?:import|use|forward)\b|url\(\s*(?!['"]?(?:https?:|data:|\/|#))[^\s]/i.test(newCss))
+      return conflict('区块样式含相对依赖，需要核对页面中的解析位置');
+    try {
+      parse(newCss);
+    } catch {
+      return conflict('新样式无法解析');
+    }
+    const [start, end] = spans[0];
+    return {
+      block: { path: relative, previous, content },
+      page: {
+        path: stylePath,
+        previous: stylesheet,
+        content: stylesheet.slice(0, start) + newCss + stylesheet.slice(end),
+      },
+    };
+  }
+}
+
+type Element = ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment;
+function element(node: ts.Node): node is Element {
+  return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
+}
+function sourceTree(source: string, strict = true) {
+  const tree = ts.createSourceFile(
+    'flat.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  if (strict) assertParsed(tree);
+  return tree;
+}
+function assertParsed(tree: ts.SourceFile) {
+  if ((tree as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length)
+    throw toolIssue(
+      'EDIT_MATCH_INVALID',
+      'VALIDATION_FAILED',
+      { stage: 'tool', tool: 'write_file' },
+      { detail: '平铺同步无法解析当前 JSX，请核对页面和区块。' },
+    );
+}
+/** Select a top-level component return, excluding JSX returned by nested callbacks. */
+function returnedJsx(tree: ts.SourceFile) {
+  const roots: Element[] = [];
+  function inspect(node: ts.Node) {
+    if (ts.isReturnStatement(node) || ts.isArrowFunction(node)) {
+      let value = ts.isReturnStatement(node) ? node.expression : node.body;
+      while (value && ts.isParenthesizedExpression(value)) value = value.expression;
+      if (value && element(value)) {
+        roots.push(value);
+        return;
+      }
+    }
+    if (!element(node)) ts.forEachChild(node, inspect);
+  }
+  inspect(tree);
+  return roots;
+}
+function identifiedDescendants(root: Element) {
+  const ids = new Map<string, Element | null>();
+  function visit(node: ts.Node) {
+    if (element(node)) {
+      const id = attribute(node, 'data-node-id');
+      if (id) ids.set(id, ids.has(id) ? null : node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  ts.forEachChild(root, visit);
+  return ids;
+}
+function attribute(node: Element, name: string) {
+  if (ts.isJsxFragment(node)) return;
+  const tag = ts.isJsxElement(node) ? node.openingElement : node;
+  for (const attr of tag.attributes.properties)
+    if (
+      ts.isJsxAttribute(attr) &&
+      attr.name.getText() === name &&
+      attr.initializer &&
+      ts.isStringLiteral(attr.initializer)
+    )
+      return attr.initializer.text;
+}
+/** Compare the unchanged prefix and suffix once, including imports and surrounding handlers. */
+function changedRange(before: string, after: string) {
+  const length = Math.min(before.length, after.length);
+  let prefix = 0,
+    suffix = 0;
+  while (prefix < length && before[prefix] === after[prefix]) prefix++;
+  while (suffix < length && before[before.length - 1 - suffix] === after[after.length - 1 - suffix])
+    suffix++;
+  return (old: ts.Node, next: ts.Node) =>
+    old.getStart() === next.getStart() &&
+    old.getStart() <= prefix &&
+    before.length - old.end === after.length - next.end &&
+    before.length - old.end <= suffix;
+}
+/** Disregard indentation only in whitespace-only, multiline JSX text nodes. */
+function comparable(node: Element) {
+  const source = node.getSourceFile();
+  let start = node.getStart();
+  let text = '';
+  function visit(child: ts.Node) {
+    if (ts.isJsxText(child) && /^\s*[\r\n]\s*$/.test(child.getFullText())) {
+      text += source.text.slice(start, child.pos) + '\n';
+      start = child.end;
+    } else ts.forEachChild(child, visit);
+  }
+  visit(node);
+  return text + source.text.slice(start, node.end);
+}
+function equivalentJsx(a: Element, b: Element) {
+  return comparable(a) === comparable(b);
+}
+/** Only reuse dynamic expressions and component names already present in the copied JSX. */
+function safeExpressions(oldRoot: Element, nextRoot: Element) {
+  function dependencies(root: Element) {
+    const values = new Set<string>();
+    function visit(node: ts.Node) {
+      if (ts.isJsxExpression(node) && node.expression) {
+        if (!ts.isLiteralExpression(node.expression)) values.add(node.expression.getText());
+        return;
+      }
+      if (ts.isJsxSpreadAttribute(node)) values.add(node.getText());
+      if (
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        !/^[a-z][\w-]*$/.test(node.tagName.getText())
+      )
+        values.add(node.tagName.getText());
+      ts.forEachChild(node, visit);
+    }
+    visit(root);
+    return values;
+  }
+  const existing = dependencies(oldRoot);
+  return [...dependencies(nextRoot)].every((value) => existing.has(value));
+}
+/** Match whole top-level rules, never a substring inside a comment, selector or nested rule. */
+function styleSpans(page: string, oldCss: string) {
+  if (!oldCss) return [];
+  try {
+    const nodes = parse(page).nodes;
+    const blockNodes = parse(oldCss).nodes;
+    const count = blockNodes.length;
+    const selectors = new Set(
+      blockNodes.filter((node) => node.type === 'rule').map((node) => node.selector),
+    );
+    const shared = nodes.filter((node) => node.type === 'rule' && selectors.has(node.selector));
+    if (!shared.length && !page.includes(oldCss)) return undefined;
+    if (
+      !selectors.size ||
+      shared.length !== blockNodes.filter((node) => node.type === 'rule').length
+    )
+      return [];
+    const spans: [number, number][] = [];
+    for (let i = 0; count && i + count <= nodes.length; i++) {
+      const start = nodes[i].source!.start!.offset;
+      const end = nodes[i + count - 1].source!.end!.offset;
+      if (page.slice(start, end) === oldCss) spans.push([start, end]);
+    }
+    return spans;
+  } catch {
+    return [];
+  }
+}

@@ -318,6 +318,16 @@ export async function executeGenerationRun(input: {
           changed ||= !internal;
           if (!internal) preview?.changed();
         },
+        saveFlatPair: async (block, page) => {
+          await boundary(
+            'STORAGE_FAILED',
+            'storage',
+            () => persistence.writeFlatPair(block, page),
+            { operation: 'write_text', path: page.path, bytes: Buffer.byteLength(page.content) },
+          );
+          changed = true;
+          preview?.changed();
+        },
         saveBinary: async (relative, content) => {
           /** 上传在数据库事务外完成，前后核对租约；上传成功不代表文件定位已提交。 */
           if (!content.length || content.length > config.d2c.limits.uploadBytes)

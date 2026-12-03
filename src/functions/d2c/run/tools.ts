@@ -1,3 +1,4 @@
+import { planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
 import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
 import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
@@ -113,6 +114,7 @@ export async function createGenerationTools(input: {
   token: () => Promise<string>;
   redact: (value: string) => string;
   save: (relative: string, content: string, internal: boolean) => Promise<void>;
+  saveFlatPair?: (block: FlatSourceUpdate, page: FlatSourceUpdate) => Promise<void>;
   saveBinary: (relative: string, content: Buffer) => Promise<void>;
   remove: (relative: string) => Promise<void>;
   assertLease: () => Promise<void>;
@@ -1027,13 +1029,34 @@ export async function createGenerationTools(input: {
           { path: relative },
         );
       const filename = await resolveWorkspacePath(restored.workspace, relative);
-      await input.save(relative, content, internal);
-      await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
-      await fs.writeFile(filename, content, { mode: 0o600 });
-      synced.set(relative, createHash('sha256').update(content).digest('hex'));
-      if (/\.[cm]?[jt]sx?$/.test(relative) && !internal) changedSources.add(relative);
+      const pair =
+        input.target === 'h5' && (executionConfig.merge?.mode ?? 'flat') === 'flat'
+          ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
+          : undefined;
+      if (pair) {
+        pair.page.content = injectFontFaces(
+          pair.page.path,
+          pair.page.content,
+          input.fontFaces ?? defaultFontFaces,
+        );
+        if (!input.saveFlatPair) throw new Error('平铺同步缺少原子保存接口');
+        await input.saveFlatPair(pair.block, pair.page);
+        flatAssembly.syncedPaths.add(relative);
+      } else await input.save(relative, content, internal);
+      for (const file of [{ path: relative, content }, ...(pair ? [pair.page] : [])]) {
+        const destination =
+          file.path === relative
+            ? filename
+            : await resolveWorkspacePath(restored.workspace, file.path);
+        await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+        await fs.writeFile(destination, file.content, { mode: 0o600 });
+        synced.set(file.path, createHash('sha256').update(file.content).digest('hex'));
+        if (/\.[cm]?[jt]sx?$/.test(file.path) && !internal) changedSources.add(file.path);
+      }
       if (!document) mutation++;
-      return `已保存：${relative}`;
+      return pair
+        ? `已保存：${relative}，已同步平铺入口：${pair.page.path}`
+        : `已保存：${relative}`;
     },
     /** 精确替换与完整写入共用保存、修订及验收失效逻辑；整个过程由同一短队列保护。 */
     edit(relative, oldText, newText, expectedSha256) {
@@ -1082,13 +1105,13 @@ export async function createGenerationTools(input: {
         throw error;
       }
       const content = editFileFragments(relative, current, edits, expectedSha256);
-      await tools.write(relative, content);
+      const message = await tools.write(relative, content);
       const saved = await fs.readFile(filename, 'utf8');
       return JSON.stringify({
         ok: true,
         path: relative,
         sha256: createHash('sha256').update(saved).digest('hex'),
-        message: '片段已替换并保存',
+        message: message.includes('已同步平铺入口') ? message : '片段已替换并保存',
       });
     },
     /** 受保护图片先返回纠错；源码先提交删除再移除临时副本，存储异常仍终止。 */
@@ -1110,6 +1133,7 @@ export async function createGenerationTools(input: {
       await input.remove(relative);
       await fs.unlink(filename);
       synced.delete(relative);
+      flatAssembly.syncedPaths.delete(relative);
       mutation++;
       return `已删除：${relative}`;
     },
@@ -1954,6 +1978,7 @@ export async function createGenerationTools(input: {
     return sliceHash(JSON.stringify(entries));
   }
   const initialFiles = await list();
+  const flatAssembly = { initialPaths: new Set(initialFiles), syncedPaths: new Set<string>() };
   return {
     /** 只核对真实保存的文件；普通问答不会因为会话里有旧产物而被强制生成。 */
     async delivery(required: boolean) {

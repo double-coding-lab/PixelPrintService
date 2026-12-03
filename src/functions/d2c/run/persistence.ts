@@ -1,3 +1,4 @@
+import type { FlatSourceUpdate } from './flatEntry';
 import {
   FIRST_GENERATION_SOURCE,
   generationOrigin,
@@ -101,6 +102,159 @@ export function createRunPersistence(
   function current(session: D2cSession) {
     if (fileRevision === undefined || fileRevision !== session.fileRevision)
       throw new Error('稳定文件修订冲突');
+  }
+  /** Prepare content outside the final transaction, including the old-copy check for flat edits. */
+  async function prepareWrite(
+    relative: string,
+    content: string,
+    kind: 'source' | 'internal',
+    expected?: string,
+  ) {
+    if (
+      normalizeRelativePath(relative) !== relative ||
+      Buffer.byteLength(relative) > 1024 ||
+      (kind === 'source'
+        ? assertArtifactPath(relative) !== relative
+        : !relative.startsWith('.d2c-cache/') && !isExecutionDocument(relative))
+    )
+      throw new Error('文件路径无效');
+    if (
+      options.redact(relative) !== relative ||
+      options.redact(content) !== content ||
+      content.includes('\0') ||
+      Buffer.from(content).toString('utf8') !== content ||
+      Buffer.byteLength(content) > options.limits.textFileBytes
+    )
+      throw new Error('文件内容无效或含敏感材料');
+    /** 先短事务核验租约与基线，再在锁外准备对象；真正写入时再次检查租约。 */
+    const original = await commit(async (session, transaction) => {
+      current(session);
+      const prior = await files.findOne({
+        where: {
+          sessionId: lease.sessionId,
+          pathHash: createHash('sha256').update(relative).digest('hex'),
+        },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (prior && (prior.path !== relative || prior.kind !== kind || prior.objectLocator))
+        throw new Error('文件类型或路径冲突');
+      return prior
+        ? {
+            content: prior.content,
+            contentRef: prior.contentRef,
+            size: prior.size,
+            sha256: prior.sha256,
+            revision: prior.revision,
+            fileId: prior.fileId,
+          }
+        : null;
+    });
+    if (
+      expected !== undefined &&
+      original?.sha256 !== createHash('sha256').update(expected).digest('hex')
+    )
+      throw new Error('平铺同步的稳定文件基线已变化');
+    const unchanged =
+      original !== null &&
+      (await resolveTextContent(mysql, original, `session:${lease.sessionId}`)) === content;
+    const storage = unchanged
+      ? copyTextStorage(mysql, original!)
+      : await prepareTextContent(mysql, `session:${lease.sessionId}`, content);
+    return async (session: D2cSession, transaction: Transaction, firstSource: boolean) => {
+      const pathHash = createHash('sha256').update(relative).digest('hex');
+      /** hash 仅用于索引定位，命中后仍核对完整路径和存储类型，防止覆盖其他文件。 */
+      const prior = await files.findOne({
+        where: { sessionId: lease.sessionId, pathHash },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (prior && (prior.path !== relative || prior.kind !== kind || prior.objectLocator))
+        throw new Error('文件类型或路径冲突');
+      if (
+        prior &&
+        (await resolveTextContent(mysql, prior, `session:${lease.sessionId}`)) === content
+      )
+        return;
+      if (
+        (prior === null) !== (original === null) ||
+        (prior && (prior.revision !== original?.revision || prior.fileId !== original?.fileId))
+      )
+        throw new Error('稳定文件修订冲突');
+      if (
+        !prior &&
+        (await files.count({ where: { sessionId: lease.sessionId }, transaction })) >=
+          options.limits.filesPerSession
+      )
+        throw new Error('文件数量超限');
+      const revision = (prior?.revision ?? 0) + 1;
+      if (revision > 4294967294 || session.fileRevision >= 4294967294)
+        throw new Error('文件修订已耗尽');
+      const values = {
+        ...storage,
+        size: Buffer.byteLength(content),
+        sha256: createHash('sha256').update(content).digest('hex'),
+        revision,
+      };
+      const row = prior
+        ? await prior.update(values, { transaction })
+        : await files.create(
+            {
+              fileId: randomUUID(),
+              sessionId: lease.sessionId,
+              path: relative,
+              pathHash,
+              kind,
+              objectLocator: null,
+              mimeType: 'text/plain; charset=utf-8',
+              ...values,
+            },
+            { transaction },
+          );
+      /** 文件及会话修订、校验状态和事件共用事务，任何一步失败均不产生部分保存。 */
+      await session.update(
+        { fileRevision: session.fileRevision + 1, validationState: { status: 'stale' } },
+        { transaction },
+      );
+      if (kind === 'source')
+        await appendFileEvent(
+          mysql,
+          session,
+          transaction,
+          {
+            action: prior ? 'updated' : 'created',
+            fileId: row.fileId!,
+            path: relative,
+            revision,
+            fileRevision: session.fileRevision,
+          },
+          firstSource && isPageSource(relative)
+            ? { runId: lease.runId, messageId: FIRST_GENERATION_SOURCE }
+            : undefined,
+        );
+    };
+  }
+
+  /** Commit both sides of a flat edit before advancing the preview or the executor baseline. */
+  async function savePrepared(
+    writes: { path: string; content: string; kind: 'internal' | 'source'; previous?: string }[],
+  ) {
+    const prepared: Awaited<ReturnType<typeof prepareWrite>>[] = [];
+    for (const write of writes)
+      prepared.push(await prepareWrite(write.path, write.content, write.kind, write.previous));
+    fileRevision = await commit(async (session, transaction) => {
+      current(session);
+      const baseline = session.fileRevision;
+      let first = markFirstSource;
+      for (const [index, apply] of prepared.entries()) {
+        await apply(session, transaction, first);
+        if (writes[index].kind === 'source' && isPageSource(writes[index].path)) first = false;
+      }
+      if (session.fileRevision !== baseline) notify(session, transaction);
+      return session.fileRevision;
+    });
+    if (writes.some((write) => write.kind === 'source' && isPageSource(write.path)))
+      markFirstSource = false;
   }
   const persistence = {
     /** 完整读取成功后，按租约保存显式主稿选择；原绑定不被主题调用覆盖。 */
@@ -494,137 +648,15 @@ export function createRunPersistence(
       });
     },
 
-    /**
-     * 将源码或 .d2c-cache 内部文本保存到 MySQL；拒绝敏感材料、非法路径和超限内容。
-     * 相同内容不增加修订；实际变更同时使会话校验过期，源码额外追加 file_changed 事件。
-     * @param kind source 受产物路径规则约束，internal 允许执行缓存及 Skill 执行清单。
-     */
+    /** Text artifacts and internal cache files share the existing single-file save contract. */
     async write(relative: string, content: string, kind: 'source' | 'internal' = 'source') {
-      if (
-        normalizeRelativePath(relative) !== relative ||
-        Buffer.byteLength(relative) > 1024 ||
-        (kind === 'source'
-          ? assertArtifactPath(relative) !== relative
-          : !relative.startsWith('.d2c-cache/') && !isExecutionDocument(relative))
-      )
-        throw new Error('文件路径无效');
-      if (
-        options.redact(relative) !== relative ||
-        options.redact(content) !== content ||
-        content.includes('\0') ||
-        Buffer.from(content).toString('utf8') !== content ||
-        Buffer.byteLength(content) > options.limits.textFileBytes
-      )
-        throw new Error('文件内容无效或含敏感材料');
-      /** 先短事务核验租约与基线，再在锁外准备对象；真正写入时再次检查租约。 */
-      const original = await commit(async (session, transaction) => {
-        current(session);
-        const prior = await files.findOne({
-          where: {
-            sessionId: lease.sessionId,
-            pathHash: createHash('sha256').update(relative).digest('hex'),
-          },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (prior && (prior.path !== relative || prior.kind !== kind || prior.objectLocator))
-          throw new Error('文件类型或路径冲突');
-        return prior
-          ? {
-              content: prior.content,
-              contentRef: prior.contentRef,
-              size: prior.size,
-              sha256: prior.sha256,
-              revision: prior.revision,
-              fileId: prior.fileId,
-            }
-          : null;
-      });
-      const unchanged =
-        original !== null &&
-        (await resolveTextContent(mysql, original, `session:${lease.sessionId}`)) === content;
-      const storage = unchanged
-        ? copyTextStorage(mysql, original!)
-        : await prepareTextContent(mysql, `session:${lease.sessionId}`, content);
-      await commit(async (session, transaction) => {
-        current(session);
-        const pathHash = createHash('sha256').update(relative).digest('hex');
-        /** hash 仅用于索引定位，命中后仍核对完整路径和存储类型，防止覆盖其他文件。 */
-        const prior = await files.findOne({
-          where: { sessionId: lease.sessionId, pathHash },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (prior && (prior.path !== relative || prior.kind !== kind || prior.objectLocator))
-          throw new Error('文件类型或路径冲突');
-        if (
-          prior &&
-          (await resolveTextContent(mysql, prior, `session:${lease.sessionId}`)) === content
-        )
-          return session.fileRevision;
-        if (
-          (prior === null) !== (original === null) ||
-          (prior && (prior.revision !== original?.revision || prior.fileId !== original?.fileId))
-        )
-          throw new Error('稳定文件修订冲突');
-        if (
-          !prior &&
-          (await files.count({ where: { sessionId: lease.sessionId }, transaction })) >=
-            options.limits.filesPerSession
-        )
-          throw new Error('文件数量超限');
-        const revision = (prior?.revision ?? 0) + 1;
-        if (revision > 4294967294 || session.fileRevision >= 4294967294)
-          throw new Error('文件修订已耗尽');
-        const values = {
-          ...storage,
-          size: Buffer.byteLength(content),
-          sha256: createHash('sha256').update(content).digest('hex'),
-          revision,
-        };
-        const row = prior
-          ? await prior.update(values, { transaction })
-          : await files.create(
-              {
-                fileId: randomUUID(),
-                sessionId: lease.sessionId,
-                path: relative,
-                pathHash,
-                kind,
-                objectLocator: null,
-                mimeType: 'text/plain; charset=utf-8',
-                ...values,
-              },
-              { transaction },
-            );
-        /** 文件及会话修订、校验状态和事件共用事务，任何一步失败均不产生部分保存。 */
-        await session.update(
-          { fileRevision: session.fileRevision + 1, validationState: { status: 'stale' } },
-          { transaction },
-        );
-        if (kind === 'source')
-          await appendFileEvent(
-            mysql,
-            session,
-            transaction,
-            {
-              action: prior ? 'updated' : 'created',
-              fileId: row.fileId!,
-              path: relative,
-              revision,
-              fileRevision: session.fileRevision,
-            },
-            markFirstSource && isPageSource(relative)
-              ? { runId: lease.runId, messageId: FIRST_GENERATION_SOURCE }
-              : undefined,
-          );
-        notify(session, transaction);
-        return session.fileRevision;
-      }).then((revision) => {
-        if (kind === 'source' && isPageSource(relative)) markFirstSource = false;
-        /** 仅在事务已提交后推进本执行器的修订基线，回滚不能更新本地记账。 */
-        fileRevision = revision;
-      });
+      await savePrepared([{ path: relative, content, kind }]);
+    },
+    async writeFlatPair(block: FlatSourceUpdate, page: FlatSourceUpdate) {
+      await savePrepared([
+        { ...block, kind: 'source' },
+        { ...page, kind: 'source' },
+      ]);
     },
 
     /**
@@ -794,6 +826,7 @@ export function createRunPersistence(
     recordProgress: serial(persistence.recordProgress),
     recordSubagent: serial(persistence.recordSubagent),
     write: serial(persistence.write),
+    writeFlatPair: serial(persistence.writeFlatPair),
     writeBinary: serial(persistence.writeBinary),
     remove: serial(persistence.remove),
     complete: serial(persistence.complete),
