@@ -17,8 +17,16 @@ const maxCharacters = 8192;
 
 /** 仅在已有页面的局部修改上预读；固定资料、生成任务和问答沿用原流程。 */
 export function localSourceChange(userText: string, hasSourceFiles: boolean) {
+  // 整页截图和明确免做整页验收仍可属于局部改动。
+  userText = userText.replace(
+    /(?:无需|不用|不要|不必|不需要)(?:做|执行|进行)?(?:整页|全页|全量)(?:验收|校验|检查|扫描|复查|\s*merge)|(?:整页|全页|整个页面)(?:的)?(?:截图|预览)|(?:full|whole)[ -]page (?:screenshot|preview)/giu,
+    '',
+  );
   if (
     !hasSourceFiles ||
+    /整页|全页|整个页面|全页面|全量|所有组件|页面级|全局|整体验收|页面(?:整体|全部|完整)?(?:验收|校验|检查)|(?:验收|校验|检查)(?:当前|整个|整张)?页面|(?:验收|检查|校验)(?:整个|完整|全部)页面|(?:完整|全部)页面(?:验收|检查|校验)|\b(?:merge|(?:whole|entire|full)[ -]page|page[ -]wide)\b/iu.test(
+      followupScopeText(userText),
+    ) ||
     /(?:只(?:讨论|分析|解释)|不要(?:修改|执行)|先不(?:改|执行))/.test(followupScopeText(userText))
   )
     return false;
@@ -140,7 +148,12 @@ async function targetPath(tools: GenerationTools, text: string, messages: BaseMe
   if (links.size) {
     const block = await linkedEditBlock(tools, files, candidates, links);
     if (block && (!explicit || block.sources.includes(explicit)))
-      return { path: explicit ?? block.primary, candidate: false, guidance: block.guidance };
+      return {
+        path: explicit ?? block.primary,
+        candidate: false,
+        guidance: block.guidance,
+        directory: block.directory,
+      };
     return explicit ? { path: explicit, candidate: false } : undefined;
   }
   if (explicit) return { path: explicit, candidate: false };
@@ -159,12 +172,12 @@ export async function firstEditSource(
   tools: GenerationTools,
   text: string,
   messages: BaseMessage[],
-  rememberBlock?: (guidance: string) => void,
+  rememberBlock?: (guidance: string, directory: string) => void,
 ) {
   try {
     const target = await targetPath(tools, text, messages);
     // 路径依据独立于源码长度；正文需要分页时也应告知本轮的编辑和验收范围。
-    if (target?.guidance) rememberBlock?.(target.guidance);
+    if (target?.guidance) rememberBlock?.(target.guidance, target.directory);
     if (!target) return;
     const { path } = target;
     const receipt = await tools.read(path, false, 0, maxCharacters, maxCharacters * 4);

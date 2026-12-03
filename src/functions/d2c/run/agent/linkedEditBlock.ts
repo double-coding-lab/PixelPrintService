@@ -126,5 +126,18 @@ export async function linkedEditBlock(
       ') 并核对当前修订截图。',
     '局部要求已满足时即可交付，无需为此恢复整页根缓存、全页 rescan 或 merge。若实际修改页面公共区域、共享依赖或用户要求整页验收，按影响范围扩展编辑与校验。',
   ].join('');
-  return { primary, sources, guidance };
+  return { primary, sources, guidance, directory: dir };
+}
+
+/** 仅纠正本区块及其所属页面入口，其他路径或非法参数仍由正常工具处理。 */
+export function localRuleArguments(directory: string, args: Record<string, unknown>) {
+  if (typeof args.path !== 'string' || (args.mode !== 'merge' && args.mode !== 'block')) return;
+  const requested = args.path.replace(/\/$/u, '');
+  const page = directory.split('/').slice(0, -2).join('/');
+  if (
+    !(requested === directory && args.mode === 'merge') &&
+    !(page && [page, page + '/index.tsx', page + '/index.jsx'].includes(requested))
+  )
+    return;
+  return { path: directory, mode: 'block' as const };
 }

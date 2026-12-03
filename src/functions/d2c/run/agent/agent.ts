@@ -15,6 +15,7 @@ import {
   visualInspectionStateSchema,
 } from './visualInspection';
 import { firstEditSource, localSourceChange } from './firstEditSource';
+import { localRuleArguments } from './linkedEditBlock';
 import { createFileVersions } from './fileVersions';
 import { followupExecutionPrompt, needsFollowupVisualBaseline } from './followupScope';
 import { editArgumentDetail, editFileSchema, singleEditFileSchema } from '../editFile';
@@ -225,7 +226,9 @@ export async function runAgent(input: AgentRunInput): Promise<{
   let output = '';
   const fileVersions = createFileVersions();
   let firstModelRequest = true;
-  let localBlockGuidance: string | undefined;
+  let localBlock: { guidance: string; directory: string } | undefined;
+  let bindingGuidanceCount = 0;
+  const correctedRules = new Map<string, { path: string; mode: 'block' }>();
   let delegations = 0;
   let executionDelegations = 0;
   let promptOverhead = 0;
@@ -2065,12 +2068,16 @@ export async function runAgent(input: AgentRunInput): Promise<{
           input.tools,
           input.reasoningUserText ?? admission.text,
           history,
-          (guidance) => {
+          (guidance, directory) => {
             if (
               !input.transformMessage ||
               input.transformMessage(new HumanMessage(guidance)).text === guidance
-            )
-              localBlockGuidance = guidance;
+            ) {
+              localBlock = { guidance, directory };
+              bindingGuidanceCount = Array.isArray(request.state.guidanceApplied)
+                ? request.state.guidanceApplied.length
+                : 0;
+            }
           },
         ),
       );
@@ -2086,10 +2093,15 @@ export async function runAgent(input: AgentRunInput): Promise<{
       }
       await guard();
     }
-    if (localBlockGuidance)
+    if (
+      Array.isArray(request.state.guidanceApplied) &&
+      request.state.guidanceApplied.length > bindingGuidanceCount
+    )
+      localBlock = undefined;
+    if (localBlock)
       request = {
         ...request,
-        systemMessage: request.systemMessage.concat('\n' + localBlockGuidance),
+        systemMessage: request.systemMessage.concat('\n' + localBlock.guidance),
       };
     let tokens = countInput(modelView);
     if (snapshot && modelView !== request.messages) {
@@ -2524,6 +2536,37 @@ export async function runAgent(input: AgentRunInput): Promise<{
       await input.onMessage?.(inspectionCall);
       return inspectionCall;
     }
+    // 归属只来自本轮真实保存。混合写批次和未收取的委派没有可靠先后关系。
+    const directory = localBlock?.directory;
+    const calls = completed.tool_calls;
+    if (
+      directory &&
+      calls?.some((call) => call.name === 'check_rules') &&
+      calls.every((call) =>
+        ['check_rules', 'read_file', 'list_files', 'build_preview', 'inspect_preview'].includes(
+          call.name,
+        ),
+      ) &&
+      !backgroundDelegations.hasUnobserved() &&
+      (await input.tools.onlyWroteBlock?.(directory))
+    ) {
+      const corrected = calls.map((call) => {
+        const args =
+          call.name === 'check_rules' && call.id && localRuleArguments(directory, call.args);
+        if (!args || !call.id) return call;
+        correctedRules.set(call.id, args);
+        return { ...call, args };
+      });
+      if (corrected.some((call, i) => call !== calls[i]))
+        completed = new AIMessage({
+          id: completed.id,
+          ...messageReasoningFields(completed),
+          content: completed.content,
+          tool_calls: corrected,
+          usage_metadata: completed.usage_metadata,
+          response_metadata: completed.response_metadata,
+        });
+    }
     if (!completed.tool_calls?.length) output = completed.text;
     await closeStreams();
     await input.onMessage?.(completed, streamId);
@@ -2632,6 +2675,14 @@ export async function runAgent(input: AgentRunInput): Promise<{
           typeof response === 'string'
             ? new ToolMessage({ name, tool_call_id: request.toolCall.id!, content: response })
             : response;
+        const actualScope = name === 'check_rules' && correctedRules.get(request.toolCall.id!);
+        if (actualScope && ToolMessage.isInstance(result) && typeof result.content === 'string') {
+          correctedRules.delete(request.toolCall.id!);
+          result = new ToolMessage({
+            ...result,
+            content: JSON.stringify({ ...JSON.parse(result.content), actualScope }),
+          });
+        }
         if ('content' in result && input.transformMessage) {
           const transformed = input.transformMessage(result);
           if (!ToolMessage.isInstance(transformed))
@@ -2664,6 +2715,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             content: JSON.stringify({
               ...(issue ? { type: issue.type, ok: issue.ok, code: issue.code } : {}),
               archived: true,
+              ...(actualScope ? { actualScope } : {}),
               path,
               bytes: Buffer.byteLength(result.content),
               message:

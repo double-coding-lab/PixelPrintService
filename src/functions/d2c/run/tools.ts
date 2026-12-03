@@ -1,3 +1,4 @@
+import { subagentBlockDirectory } from './agent/subagentTools';
 import { flatEditTarget, planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
 import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
 import { injectFontFaces } from './fontFaces';
@@ -188,6 +189,13 @@ export async function createGenerationTools(input: {
   }
   let mutation = 0;
   const changedSources = new Set<string>();
+  // undefined 表示尚无产物写入，null 表示已涉及区块外或多个区块。
+  let writtenBlock: string | null | undefined;
+  function recordRuleWrite(relative: string) {
+    if (writtenBlock === null) return;
+    const directory = subagentBlockDirectory(relative);
+    writtenBlock = directory && (!writtenBlock || writtenBlock === directory) ? directory : null;
+  }
   let validationAttempted = false;
   let report: { path: string; mutation: number; passed: boolean; reportPath: string } | undefined;
   const synced = new Map((input.savedFiles ?? []).map((file) => [file.path, file.sha256]));
@@ -637,6 +645,7 @@ export async function createGenerationTools(input: {
             new TextDecoder('utf-8', { fatal: true }).decode(content),
             false,
           );
+        if (!relative.startsWith('design-reference/')) recordRuleWrite(relative);
       }
       synced.set(relative, digest);
     }
@@ -1058,6 +1067,8 @@ export async function createGenerationTools(input: {
         await input.saveFlatPair(pair.block, pair.page);
         flatAssembly.syncedPaths.add(relative);
       } else await input.save(relative, content, internal);
+      // 只有原子保存的 page 是区块派生物。直接写 page 即使有 flatEditTarget 提示也属于页面修改。
+      if (!internal) recordRuleWrite(relative);
       for (const file of [
         { path: relative, content },
         ...(pair && pageChanged ? [pair.page] : []),
@@ -1162,6 +1173,7 @@ export async function createGenerationTools(input: {
         );
       const filename = await resolveWorkspacePath(restored.workspace, relative);
       await input.remove(relative);
+      recordRuleWrite(relative);
       await fs.unlink(filename);
       synced.delete(relative);
       flatAssembly.syncedPaths.delete(relative);
@@ -1869,6 +1881,7 @@ export async function createGenerationTools(input: {
             await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
             await fs.writeFile(filename, content, { mode: 0o600 });
             const digest = sliceHash(content);
+            if (synced.get(relative) !== digest) recordRuleWrite(relative);
             synced.set(relative, digest);
             assetFiles.set(relative, {
               path: relative,
@@ -2057,6 +2070,8 @@ export async function createGenerationTools(input: {
       figma: guarded('figma', scriptTools.figma, (command) =>
         figmaCommands.find((value) => value === command),
       ),
+      onlyWroteBlock: (directory: string) =>
+        runScriptAction(async () => writtenBlock === directory),
       rules: guarded('check_rules', scriptTools.rules),
       scanRules: guarded('check_rules', (relative: string, nodeId?: string) =>
         runScriptAction(() => scanRules(relative, nodeId)),

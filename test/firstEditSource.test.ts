@@ -496,3 +496,16 @@ test('公开运行时只解析本仓支持的设计链接', () => {
   );
   assert.equal(messageDesignUrls(change).size, 2);
 });
+
+test('唯一设计链接的局部编辑区分整页截图与用户明确的页面验收', () => {
+  for (const extra of ['再给整页截图', '无需整页校验', 'full-page screenshot'])
+    assert.equal(localSourceChange(change + extra, true), true, extra);
+  for (const extra of [
+    '完成后对页面做全量验收',
+    '对当前页面级校验',
+    '验收整个页面',
+    'run a full-page check',
+    '执行 check_rules(merge)',
+  ])
+    assert.equal(localSourceChange(change + extra, true), false, extra);
+});
