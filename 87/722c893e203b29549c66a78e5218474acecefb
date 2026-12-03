@@ -1,0 +1,56 @@
+packages/figma-plugin/src/core/client.mjs
+  s_e16f52fd1de115::t_d608a84a325c76 1-44,46-87,89-90,92-102,104,106-109,111-127,129-152,154-183,185,187-197,199-202,204-205,207-214,216-237
+packages/figma-plugin/src/ui/index.html
+  s_e16f52fd1de115::t_931b32eb51bc80 1-3,6-27,29-32,34-84
+src/hooks/http/figmaPluginCors.ts
+  s_e16f52fd1de115::t_b2478758509709 3,58
+  s_e16f52fd1de115::t_58631a136517c8 1-2,4-6,8-10,12-25,27-31,33-35,37-57,59-60
+packages/figma-plugin/src/core/settings.mjs
+  s_e16f52fd1de115::t_931b32eb51bc80 1-15,18-23,25,30-37
+  s_e16f52fd1de115::t_e9f22438efe4dd 26-29
+packages/figma-plugin/src/ui/style.css
+  s_e16f52fd1de115::t_1917c23fc0f040 1-5,8-202
+src/functions/d2c/utils/request.ts
+  s_e16f52fd1de115::t_b2478758509709 2,17
+packages/figma-plugin/assets/pixelprint-mark.svg
+  s_e16f52fd1de115::t_1917c23fc0f040 1-5
+packages/figma-plugin/package-lock.json
+  s_e16f52fd1de115::t_b389b7e574d1d0 1-502
+packages/figma-plugin/src/ui/figma-entry.mjs
+  s_e16f52fd1de115::t_1917c23fc0f040 2-3,5-6,8,10-19,21-22,24-26,32-36
+packages/figma-plugin/package.json
+  s_e16f52fd1de115::t_1917c23fc0f040 1-20
+packages/figma-plugin/src/figma.mjs
+  s_e16f52fd1de115::t_1917c23fc0f040 3-4
+packages/figma-plugin/src/core/source.mjs
+  s_e16f52fd1de115::t_931b32eb51bc80 1-44,46,48-56,58
+packages/figma-plugin/src/hosts/figma.mjs
+  s_e16f52fd1de115::t_1917c23fc0f040 2-6,8-10,12-18,21-22,24-25,30,35-37,40-43
+src/app.ts
+  s_e16f52fd1de115::t_58631a136517c8 7,34
+src/hooks/http/pluginRequest.ts
+  s_e16f52fd1de115::t_b2478758509709 1-10
+packages/figma-plugin/scripts/build.mjs
+  s_e16f52fd1de115::t_931b32eb51bc80 1-14,16-21,23-28,30-45,48-49,52-53,55
+packages/figma-plugin/plugin.config.json
+  s_e16f52fd1de115::t_1917c23fc0f040 1-4
+packages/figma-plugin/src/ui/app.mjs
+  s_e16f52fd1de115::t_e9f22438efe4dd 22-26,29,208-209
+  s_e16f52fd1de115::t_d608a84a325c76 1-4,6-12,14-21,30-40,42-46,48-73,75-101,103-112,114-189,191-207,210-213,216-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "87722c893e203b29549c66a78e5218474acecefb",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
