@@ -26,3 +26,7 @@ CLI已迁入[独立仓库PixelPrintCLI](https://github.com/double-coding-lab/Pix
 会话列表默认查询所有有权工作区中的进行中会话，`sessions --all` 包含全部状态。聊天过程使用 `progress <会话ID> --verbose`，可加 `--watch` 跟随；完整子 Agent 记录和截图沿会话在线地址查看。
 
 默认工作区映射为 h5 → WEB CLI 工作区、rn → RN CLI 工作区。默认请求传 target，身份和目标共同决定稳定工作区；省略 target 兼容原工作区。历史会话保留，显式工作区参数沿原规则覆盖。服务端先发布，CLI 后升级；无需迁移表结构。
+
+## Figma 插件包
+
+`packages/figma-plugin` 提供 Figma 选区到社区版 H5/RN 生成与进度入口。与 CLI 共用浏览器确认授权和本人凭据，使用限定路径的无 Cookie 跨源适配；安装、独立构建、自部署来源、导入及商店发布边界见[插件使用说明](../../packages/figma-plugin/README.md)。CI 另外检查插件依赖、测试和构建；Figma 插件 ID 由账号所有者填写。

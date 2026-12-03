@@ -167,7 +167,7 @@
       "topics": [
         "community-cli"
       ],
-      "summary": "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
+      "summary": "社区客户端授权、独立CLI与Figma插件包"
     }
   ],
   "projectRev": 3,

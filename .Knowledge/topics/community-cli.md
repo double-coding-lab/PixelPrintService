@@ -1,7 +1,7 @@
 ---
 id: community-cli
-revision: 6
-summary: "CLI独立仓库、发布流水线、浏览器授权、个人凭据与D2C"
+revision: 8
+summary: "社区客户端授权、独立CLI与Figma插件包"
 primary: feature
 confidence: inferred
 ---
@@ -47,3 +47,12 @@ CLI发布版本、标签校验及npm配置见[独立仓库发布管理](https://
 - 服务端按规范化身份与目标派生稳定 ID，唯一索引仲裁并发；重命名继续复用。新旧 CLI 工作区均保持个人归属、禁止删除，显式 workspace/new-workspace 沿原权限选择。
 - 省略 target 的旧客户端沿用原 CLI 工作区；历史工作区及会话保留，不按目标迁移。新 CLI 在创建会话前核对响应 cliTarget，缺失或不符即中止并提示升级。全部服务实例先升级，再发布 CLI；服务端回滚也须保留目标协议。
 - 公仓只开放 h5/rn，xtaro 请求由接口及 CLI 拒绝。
+
+## Figma 社区插件包
+
+- `packages/figma-plugin` 是公仓内可独立安装和构建的 Figma 包，默认连接公开实例，支持 H5/RN。当前文件标识不可读取时由用户确认稿件链接，始终以实际选区覆盖节点参数。
+- 登录复用 CLI 的 challenge/verifier 浏览器授权，GitHub、访客和本地身份沿平台现有开关；插件只在内存保留 Bearer。本人模型连接及 Figma Token 在平台设置，插件只读取配置状态。
+- `figmaPluginCors.ts` 为 Figma 的 opaque origin 和官方来源开放准确路径及 GET/POST 预检；真实业务请求必须无 Cookie 且携带有效浏览器授权客户端令牌。服务端请求级标记只为该范围放行写标记检查，其他修改、凭据正文、删除与审批保持原边界。
+- 生成沿已有个人目标工作区和会话接口，首条消息同事务入队，写入不自动重发；进度按时间线游标补读并排空终态分页。关闭插件不停止任务，偏好只保存平台来源、稿件链接、目标和上次会话标识，来源变化时忽略旧偏好。
+- 包内构建只生成 Figma 清单、宿主脚本和内联 UI；网络清单按配置限定为单一 HTTPS 平台。依赖锁定公开 npm 源，CI 独立安装、测试和构建。导入需维护者填写真实 Figma 插件 ID，构建验证不代表商店发布。
+- 使用与配置见 `packages/figma-plugin/README.md`；回归入口 `test/figmaPluginCors.test.ts` 与包内测试，真实付费模型及商店安装验收由账号所有者执行。

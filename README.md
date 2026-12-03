@@ -20,6 +20,10 @@
 
 提供可独立安装的[社区版 CLI](https://github.com/double-coding-lab/PixelPrintCLI)，支持浏览器登录授权、个人模型与 Figma 凭据配置、H5/RN生成、续聊、进度查看和源码下载。CLI与网页使用同一账号及个人凭据，任务仍在服务端执行。 默认生成复用个人「CLI 工作区」，该工作区不可删除，其中会话仍可删除；可显式指定其他工作区。
 
+## Figma 插件
+
+[独立 Figma 插件包](packages/figma-plugin/README.md)位于 `packages/figma-plugin`，支持选择设计节点、浏览器登录、使用本人模型与 Figma 凭据生成代码、查看进度和打开会话。按包内说明构建并导入 Figma 开发插件。
+
 ## 自己部署
 
 一台服务器即可运行完整应用。默认 Compose 同时启动 **应用、MySQL、Redis**，文件保存在本地持久卷；也支持接入自己的数据库、缓存和 S3 兼容对象存储。
