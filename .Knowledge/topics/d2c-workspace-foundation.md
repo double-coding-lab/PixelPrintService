@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 36
+revision: 37
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -180,3 +180,9 @@ confidence: inferred
 - 上拉补读只更新轻量列表，显示本次补读数量并锁定正在加载的按钮；定位新增记录时保持用户折叠选择，点击详情才展开。相同正文复用Markdown渲染，折叠过程不格式化内部事件或创建尺寸观察器。
 - 前后端配套发布，无新增表、数据迁移或模型调用。旧内联思考仍可按需显示，历史记录与模型执行上下文保持完整；浏览器验证不等于已取得线上端到端提速数据。
 - 回归入口：test/conversationLazyDetails.test.ts、conversationLazyDetails.browser.test.ts和timelineSummary.test.ts；覆盖请求合并、关闭取消、身份/游标匹配、轻量投影、公开权限及实际DOM释放。
+
+## 受控导出失败原因公开展示
+
+- 固定scriptReason与scriptPhase通过共享白名单进入Run失败、时间线、错误诊断及复制信息；页面显示原因与失败环节。未知枚举、原始响应、警告正文、资源地址与凭据不进入公开投影；历史缺失字段保持未知。
+- run/errors与共享failureDetails复用相同枚举，前后端使用同一固定标签，原有错误类别、次数、恢复判断和权限规则保留。无需新增表或配置；发布后仅对新采集到的原因生效。
+- 回归scriptFailureDisplay核对真实失败分类到时间线、诊断展开及复制，覆盖旧事件与恶意字段过滤。公仓沿Figma工具链，内部Pencil导出边界单独适配。
