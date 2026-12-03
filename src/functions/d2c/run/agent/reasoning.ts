@@ -393,17 +393,6 @@ export function createReasoningMiddleware(input: ReasoningInput) {
     wrapModelCall: (request, handler) => {
       const policy = policySchema.safeParse(request.state._pixelprintReasoning);
       if (
-        policy.success &&
-        policy.data.scope === 'root' &&
-        policy.data.decision.task === 'local_design'
-      )
-        return handler({
-          ...request,
-          systemMessage: request.systemMessage.concat(
-            '\n已有区块设计修改：复用已有入口、源码、切图与有效规则。按用户给出的节点分别核对目标与参考状态；按需读取相关子树。可变背景核对固定边缘、拉伸区域和内容数量变化，多状态按设计逐项核对。以最新修订的入口截图验收，说明实际看到的状态、未覆盖项和失败。',
-          ),
-        });
-      if (
         !input.specialist &&
         policy.success &&
         policy.data.scope === 'root' &&
@@ -417,6 +406,17 @@ export function createReasoningMiddleware(input: ReasoningInput) {
         return handler({
           ...request,
           systemMessage: request.systemMessage.concat(`\n${generationFinishingPrompt}`),
+        });
+      if (
+        policy.success &&
+        policy.data.scope === 'root' &&
+        policy.data.decision.task === 'local_design'
+      )
+        return handler({
+          ...request,
+          systemMessage: request.systemMessage.concat(
+            `\n${followupExecutionPrompt}\n已有区块设计修改：先从目标区块源码确认已有状态、切图和样式。现有证据足够时直接编辑；只对缺少的细节读取对应设计节点。平铺页面优先一次改完区块内的关联项，保存回执显示入口已同步时直接复用。出现副本冲突时按回执定位具体差异。用最新页面入口截图核对可变背景的固定边缘、拉伸区间及各状态，说明实际看到的结果与未覆盖项。`,
+          ),
         });
       if (
         policy.success &&
