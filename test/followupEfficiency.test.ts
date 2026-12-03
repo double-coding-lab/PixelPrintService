@@ -475,7 +475,7 @@ test('局部多节点还原按实际证据选模，保留当前节点、旧失�
   assert.equal(inspections, 1);
 });
 
-test('局部设计的高思考可随参数纠正回落，规则失败保持升级', () => {
+test('局部设计只对新证据和当批规则失败升档，处置和恢复后回落', () => {
   const input = { userText: couponEdit.text, hasSourceFiles: true, admissionId: couponEdit.id };
   const messages: BaseMessage[] = [couponEdit];
   const append = (id: string, name: string, args: Record<string, unknown>, content: string) => {
@@ -497,14 +497,254 @@ test('局部设计的高思考可随参数纠正回落，规则失败保持升�
   assert.equal(correction.decision.effort, 'low');
   append('check', 'check_rules', {}, JSON.stringify(toolFeedback('RULES_FAILED')));
   const failure = updateReasoningState(input, { messages, _pixelprintReasoning: correction });
-  append('list', 'list_files', {}, '[]');
-  assert.equal(
-    updateReasoningState(input, { messages, _pixelprintReasoning: failure }).decision.reason,
-    'rules_failed',
+  assert.deepEqual(failure.decision, {
+    effort: 'high',
+    task: 'local_design',
+    reason: 'rules_failed',
+    escalated: true,
+  });
+  const checkpoint = JSON.parse(JSON.stringify(failure));
+  const resume = { ...input, admissionId: undefined, userText: '继续' };
+  assert.deepEqual(
+    updateReasoningState(resume, { messages, _pixelprintReasoning: checkpoint }).decision,
+    failure.decision,
+  );
+  const low = initialReasoningDecision(input);
+  for (const history of [[], [new AIMessage('历史已摘要')], messages.slice(-2)]) {
+    assert.deepEqual(
+      updateReasoningState(resume, { messages: history, _pixelprintReasoning: checkpoint })
+        .decision,
+      low,
+    );
+  }
+  for (const [name, args, content] of [
+    ['read_file', { path: 'page/index.tsx' }, '组件源码'],
+    ['edit_file', { path: 'page/index.tsx' }, '已修改'],
+    ['write_file', { path: 'page/index.scss' }, '已写入'],
+    ['list_files', {}, '[]'],
+    ['check_rules', {}, '{"ok":true}'],
+    ['inspect_preview', {}, '{"ok":false,"status":"capture_unavailable"}'],
+    ['read_file', { path: 'absent.png' }, JSON.stringify(toolFeedback('FILE_NOT_FOUND'))],
+  ] as const) {
+    append('ordinary-' + messages.length, name, args, content);
+    assert.deepEqual(
+      updateReasoningState(resume, { messages, _pixelprintReasoning: checkpoint }).decision,
+      low,
+      name,
+    );
+  }
+  append('new-check', 'check_rules', {}, JSON.stringify(toolFeedback('RULES_FAILED')));
+  assert.deepEqual(
+    updateReasoningState(resume, { messages, _pixelprintReasoning: checkpoint }).decision,
+    failure.decision,
   );
   for (const userText of ['整页重构并支持四态按钮', '按节点还原优惠券按钮四态并接入支付接口'])
     assert.equal(initialReasoningDecision({ ...input, userText }).effort, 'high');
   assert.equal(initialReasoningDecision({ ...input, hasSourceFiles: false }).effort, 'high');
+});
+
+test('局部设计验证完整唯一配对与授权图片，隔离旧回执、平台消息及新 guidance', () => {
+  const input = { userText: couponEdit.text, hasSourceFiles: true, admissionId: couponEdit.id };
+  const decision = (messages: BaseMessage[], guidanceApplied: string[] = []) =>
+    updateReasoningState(input, { messages, guidanceApplied }).decision;
+  const failed = JSON.stringify(toolFeedback('RULES_FAILED'));
+  const call = (id: string, name: string) => ({ id, name, args: {} });
+  const check = call('rule', 'check_rules');
+  const list = call('list', 'list_files');
+  const request = new AIMessage({ content: '', tool_calls: [check] });
+  const result = new ToolMessage({ tool_call_id: check.id, name: check.name, content: failed });
+  const image = [{ type: 'image_url' as const, image_url: { url: 'attachment://sample' } }];
+  const injected = new HumanMessage({ id: 'platform', content: image });
+  for (const messages of [
+    [request, result, couponEdit],
+    [couponEdit, request, injected, result],
+    [couponEdit, request, result, injected],
+    [couponEdit, result, request],
+    [couponEdit, request, result, result],
+    [couponEdit, request, result, request, result],
+    [request, result, couponEdit, request, result],
+    [couponEdit, new AIMessage({ content: '', tool_calls: [check, list] }), result],
+    [couponEdit, new AIMessage({ content: '', tool_calls: [call('rule', 'read_file')] }), result],
+    [
+      couponEdit,
+      new AIMessage({ content: '', tool_calls: [call('rule', 'read_file')] }),
+      new ToolMessage({ tool_call_id: 'rule', name: 'read_file', content: failed }),
+    ],
+    [couponEdit, new HumanMessage(failed)],
+    [couponEdit, couponEdit, request, result],
+    [couponEdit, result],
+  ])
+    assert.equal(decision(messages).effort, 'low');
+  const parallel = [
+    couponEdit,
+    new AIMessage({ content: '', tool_calls: [check, list] }),
+    new ToolMessage({ tool_call_id: list.id, content: '[]' }),
+    result,
+  ];
+  assert.equal(decision(parallel).reason, 'rules_failed');
+  assert.equal(decision([new HumanMessage({ id: couponEdit.id, content: image })]).effort, 'high');
+  for (const image_url of [{}, { url: 123 }, 'https://example.invalid/picture']) {
+    const invalid = new HumanMessage({
+      id: couponEdit.id,
+      content: [{ type: 'image_url', image_url }],
+    });
+    assert.equal(decision([invalid]).effort, 'low');
+  }
+  const guidance = new HumanMessage({
+    id: 'guidance',
+    content: [{ type: 'text', text: couponEdit.text }, ...image],
+  });
+  assert.equal(decision([...parallel, guidance]).effort, 'low');
+  assert.deepEqual(decision([...parallel, guidance], ['guidance']), {
+    effort: 'high',
+    reason: 'local_design',
+    task: 'local_design',
+    escalated: false,
+  });
+  const broad = new HumanMessage({ id: 'broad', content: '跨模块重构整个页面' });
+  assert.equal(decision([...parallel, broad], ['broad']).reason, 'complex_change');
+  const guidanceApplied = ['broad', 'guidance'];
+  const current = updateReasoningState(input, {
+    messages: [...parallel, broad, guidance],
+    guidanceApplied,
+  });
+  const resumed = updateReasoningState(
+    { ...input, admissionId: undefined, userText: '继续' },
+    {
+      messages: [couponEdit, broad],
+      guidanceApplied,
+      _pixelprintReasoning: JSON.parse(JSON.stringify(current)),
+    },
+  );
+  assert.equal(resumed.admissionId, guidance.id);
+  assert.deepEqual(resumed.decision, initialReasoningDecision(input));
+});
+
+test('局部设计按工具内容区分新截图、重复证据、空回执和编译诊断', () => {
+  const input = { userText: couponEdit.text, hasSourceFiles: true, admissionId: couponEdit.id };
+  const messages: BaseMessage[] = [couponEdit];
+  const step = (name: string, args: Record<string, unknown>, data: unknown) => {
+    const id = String(messages.length);
+    messages.push(
+      new AIMessage({ content: '', tool_calls: [{ id, name, args }] }),
+      new ToolMessage({ tool_call_id: id, name, content: JSON.stringify(data) }),
+    );
+    return updateReasoningState(input, { messages }).decision.effort;
+  };
+  const imageRef = 'preview://' + 'a'.repeat(64);
+  const photo = { ok: true, imageRef, fileRevision: 3, entryPath: 'pages/home.tsx' };
+  assert.equal(step('inspect_preview', {}, photo), 'high');
+  assert.equal(step('inspect_preview', {}, photo), 'low');
+  assert.equal(
+    step('inspect_preview', {}, { ...photo, imageRef: 'preview://' + 'b'.repeat(64) }),
+    'high',
+  );
+  assert.equal(step('inspect_preview', {}, { ok: true }), 'low');
+  assert.equal(step('inspect_preview', {}, { ...photo, ok: false }), 'low');
+  const path = 'static/coupon.png';
+  assert.equal(
+    step('read_file', { path }, { ok: true, path, imageRef: 'artifact://' + 'a'.repeat(64) }),
+    'high',
+  );
+  assert.equal(
+    step('figma', { command: 'inspect-node' }, { ok: true, data: { nodes: [] } }),
+    'low',
+  );
+  const nodes = { ok: true, data: { nodes: [{ attributes: { id: '1:2' }, childIds: [] }] } };
+  assert.equal(step('figma', { command: 'inspect-node' }, nodes), 'high');
+  assert.equal(step('figma', { command: 'inspect-node' }, nodes), 'low');
+  assert.equal(
+    step(
+      'build_preview',
+      {},
+      {
+        ok: false,
+        status: 'failed',
+        previewId: 'p1',
+        diagnostic: { code: 'SYNTAX_ERROR', line: 7 },
+      },
+    ),
+    'high',
+  );
+  assert.equal(
+    step(
+      'build_preview',
+      {},
+      { ok: false, status: 'failed', previewId: 'p2', diagnostic: { code: 'BUILD_TIMEOUT' } },
+    ),
+    'low',
+  );
+});
+
+test('大节点历史只按候选范围读取，普通读写和新截图不解析旧树', (t) => {
+  const input = { userText: couponEdit.text, hasSourceFiles: true, admissionId: couponEdit.id };
+  const messages: BaseMessage[] = [couponEdit];
+  const append = (name: string, args: Record<string, unknown>, content: string) => {
+    const id = 'perf-' + messages.length;
+    messages.push(
+      new AIMessage({ content: '', tool_calls: [{ id, name, args }] }),
+      new ToolMessage({ name, tool_call_id: id, content }),
+    );
+  };
+  const largeText = '大节点测量'.repeat(16000);
+  const body = (id: string, version?: string, cached = false) =>
+    JSON.stringify({
+      ok: true,
+      data: {
+        cached,
+        cachePath: 'nodes/root.json',
+        sha256: version,
+        node: { id, type: 'FRAME', children: [{ id: 'child', description: largeText }] },
+      },
+    });
+  for (let i = 0; i < 32; i++)
+    append('figma', { command: 'fetch-node', nodeId: 'old-' + i }, body('old-' + i));
+  const target = { command: 'fetch-node', nodeId: 'target' };
+  const version = 'a'.repeat(64);
+  const first = body('target', version);
+  const repeat = body('target', version, true);
+  const changed = body('target', 'b'.repeat(64));
+  const unversioned = body('target');
+  const newChild = unversioned.replace('大节点测量', '新视觉细节');
+  const parse = JSON.parse;
+  const stringify = JSON.stringify;
+  let parsedTrees = 0;
+  let serializedTrees = 0;
+  t.mock.method(JSON, 'parse', (...args: Parameters<typeof parse>) => {
+    const [text] = args;
+    if (typeof text === 'string' && text.length >= largeText.length) parsedTrees++;
+    return parse(...args);
+  });
+  t.mock.method(JSON, 'stringify', (...args: Parameters<typeof stringify>) => {
+    const value = stringify(...args);
+    if (value?.length >= largeText.length) serializedTrees++;
+    return value;
+  });
+  const effort = () => updateReasoningState(input, { messages }).decision.effort;
+  for (const name of ['list_files', 'read_file', 'write_file', 'edit_file']) {
+    append(name, { path: 'index.tsx' }, '{}');
+    assert.equal(effort(), 'low');
+  }
+  append('inspect_preview', {}, '{"ok":true,"imageRef":"preview://' + 'c'.repeat(64) + '"}');
+  assert.equal(effort(), 'high');
+  assert.equal(parsedTrees, 0);
+  append('figma', target, first);
+  assert.equal(effort(), 'high');
+  assert.equal(parsedTrees, 1);
+  append('figma', target, repeat);
+  assert.equal(effort(), 'low');
+  assert.equal(parsedTrees, 2);
+  append('figma', target, changed);
+  assert.equal(effort(), 'high');
+  assert.equal(parsedTrees, 3);
+  append('figma', target, unversioned);
+  assert.equal(effort(), 'high');
+  append('figma', target, unversioned);
+  assert.equal(effort(), 'low');
+  append('figma', target, newChild);
+  assert.equal(effort(), 'high');
+  assert.equal(parsedTrees, 6);
+  assert.equal(serializedTrees, 0);
 });
 
 test('浅层树、截断、资源告警、未知结果保持完整，并可从归档回读同稿的每个原始节点', async () => {

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { createMiddleware } from 'langchain';
 import {
   AIMessage,
   AIMessageChunk,
   HumanMessage,
+  HumanMessageChunk,
   ToolMessage,
   ToolMessageChunk,
   type BaseMessage,
@@ -247,60 +249,219 @@ export function hasPairedRulesFailure(
   return false;
 }
 
-/** 根据当前授权内最近一批真实回执选档。读取新设计、相关源码或截图后的判断需要高思考。 */
-function localDesignEffort(
-  messages: BaseMessage[],
-  admissionId?: string,
-): ReasoningEffort | undefined {
-  if (!admissionId) return;
-  const boundary = messages.findIndex(
-    (message) => HumanMessage.isInstance(message) && message.id === admissionId,
-  );
-  if (boundary < 0) return;
-  const receipts = new Map<string, ToolMessage>();
-  let index = messages.length - 1;
-  for (; index > boundary && ToolMessage.isInstance(messages[index]); index--) {
-    const result = messages[index] as ToolMessage;
-    if (ToolMessageChunk.isInstance(result) || receipts.has(result.tool_call_id)) return;
-    receipts.set(result.tool_call_id, result);
-  }
-  const request = messages[index];
+type DesignCall = NonNullable<AIMessage['tool_calls']>[number];
+
+/** 按调用元数据缩小候选范围；普通源码读写无需读取任何回执正文。 */
+function designEvidenceGroup(call: DesignCall): string | undefined {
+  if (call.name === 'inspect_preview' || call.name === 'build_preview') return 'preview';
   if (
-    index === boundary &&
-    Array.isArray(request.content) &&
-    request.content.some((block) => block.type === 'image_url')
+    call.name === 'read_file' &&
+    !call.args.resource &&
+    typeof call.args.path === 'string' &&
+    /\.(?:png|jpe?g|webp)$/i.test(call.args.path)
   )
-    return 'high';
-  if (index <= boundary || !AIMessage.isInstance(request) || AIMessageChunk.isInstance(request))
-    return;
-  const calls = request.tool_calls ?? [];
-  if (
-    !calls.length ||
-    new Set(calls.map((call) => call.id)).size !== calls.length ||
-    calls.length !== receipts.size
-  )
-    return;
-  let effort: ReasoningEffort = 'low';
-  for (const call of calls) {
-    const result = call.id && receipts.get(call.id);
-    if (!result || (result.name && result.name !== call.name)) return;
-    const feedback = readToolFeedback(result.content);
-    if (feedback?.action === 'adjust' && feedback.code !== 'RULES_FAILED') continue;
+    return 'image';
+  if (call.name === 'figma' && ['fetch-node', 'inspect-node'].includes(call.args.command)) {
+    const { command, figmaUrl, fileKey, nodeId, depth, subtree, offset, limit } = call.args;
+    const fields = [command, figmaUrl, fileKey, nodeId, depth, subtree, offset, limit];
     if (
-      feedback ||
-      result.status === 'error' ||
-      call.name === 'inspect_preview' ||
-      (call.name === 'figma' &&
-        ['fetch-node', 'inspect-node', 'screenshot'].includes(call.args.command)) ||
-      (call.name === 'read_file' &&
-        !call.args.resource &&
-        /(?:\.(?:[jt]sx?|s?css|png|jpe?g|webp)$|^\/history\/design_[a-f0-9]{64}\.json$)/iu.test(
-          String(call.args.path),
-        ))
+      fields.every(
+        (field) =>
+          field == null ||
+          typeof field === 'boolean' ||
+          typeof field === 'number' ||
+          (typeof field === 'string' && field.length <= 2048),
+      )
     )
-      effort = 'high';
+      return JSON.stringify(fields);
   }
-  return effort;
+}
+
+// 仅缓存不可变回执的短指纹；配对、授权和调用 ID 每次独立验证。恢复后可从同范围回执重建。
+const designReceiptKeys = new WeakMap<ToolMessage, { group: string; key?: string }>();
+
+/** 只从工具自身的结构化结果提取证据，缓存路径不能单独证明节点内容相同。 */
+function localDesignEvidence(
+  call: DesignCall,
+  receipt: ToolMessage,
+  group: string,
+): string | undefined {
+  if (receipt.status === 'error') return;
+  const cached = call.name === 'figma' ? designReceiptKeys.get(receipt) : undefined;
+  if (cached?.group === group) return cached.key;
+  const block = Array.isArray(receipt.content)
+    ? receipt.content.length === 1 && receipt.content[0]
+    : receipt.content;
+  const text = typeof block === 'string' ? block : block && block.type === 'text' && block.text;
+  if (typeof text !== 'string') return;
+  let key: string | undefined;
+  try {
+    const value = JSON.parse(text);
+    if (
+      group === 'preview' &&
+      value?.ok === false &&
+      value.status === 'failed' &&
+      typeof value.previewId === 'string' &&
+      value.previewId.length <= 200 &&
+      [
+        'MODULE_NOT_FOUND',
+        'UNSUPPORTED_IMPORT',
+        'MODULE_NOT_ALLOWED',
+        'SYNTAX_ERROR',
+        'STYLE_UNDEFINED_VARIABLE',
+      ].includes(value.diagnostic?.code)
+    )
+      key = createHash('sha256').update(text).digest('hex');
+    else if (value?.ok === true) {
+      if (
+        call.name === 'inspect_preview' &&
+        typeof value.imageRef === 'string' &&
+        /^(?:preview|attachment):\/\/[a-f0-9]{64}$/.test(value.imageRef)
+      )
+        key = value.imageRef;
+      if (
+        group === 'image' &&
+        value.path === call.args.path &&
+        typeof value.imageRef === 'string' &&
+        /^artifact:\/\/[a-f0-9]{64}$/.test(value.imageRef)
+      )
+        key = value.imageRef;
+      if (call.name === 'figma') {
+        const data = value.data;
+        if (call.args.command === 'inspect-node' && !Array.isArray(data?.nodes)) return;
+        const nodeId =
+          call.args.command === 'fetch-node' ? data?.node?.id : data?.nodes?.[0]?.attributes?.id;
+        if (typeof nodeId === 'string' && nodeId.length > 0 && nodeId.length <= 256) {
+          // 有版本哈希时使用缓存、节点与版本。无版本时直接哈希工具原文，不再序列化节点树。
+          const digest =
+            typeof data.sha256 === 'string' && /^[a-f0-9]{64}$/.test(data.sha256)
+              ? data.sha256
+              : createHash('sha256').update(text).digest('hex');
+          const path =
+            typeof data.cachePath === 'string' && data.cachePath.length <= 1024
+              ? data.cachePath
+              : undefined;
+          key = JSON.stringify([path, nodeId, digest]);
+        }
+      }
+    }
+  } catch {
+    // 无法解析的回执不能升级模型。
+  }
+  if (call.name === 'figma') designReceiptKeys.set(receipt, { group, key });
+  return key;
+}
+
+/** 检查点中的 high 只描述上一次选档。重试同一批次可复现决策，后续批次重新判断。 */
+function localDesignDecision(
+  messages: BaseMessage[],
+  current: ReasoningPolicyState,
+): ReasoningDecision {
+  const low: ReasoningDecision = {
+    task: 'local_design',
+    effort: 'low',
+    reason: 'local_design',
+    escalated: false,
+  };
+  const authorized = messages.filter(
+    (message) =>
+      current.admissionId && HumanMessage.isInstance(message) && message.id === current.admissionId,
+  );
+  if (authorized.length !== 1 || HumanMessageChunk.isInstance(authorized[0])) return low;
+  const boundary = messages.indexOf(authorized[0]);
+  if (boundary === messages.length - 1) {
+    const content = authorized[0].content;
+    const image =
+      Array.isArray(content) &&
+      content.some((block) => {
+        if (block.type !== 'image_url') return false;
+        const image = block.image_url;
+        const url = image && typeof image === 'object' && 'url' in image ? image.url : image;
+        return (
+          typeof url === 'string' &&
+          /^(?:attachment|capture|preview):\/\/[a-zA-Z0-9_-]{1,128}$/.test(url)
+        );
+      });
+    return image ? { ...low, effort: 'high' } : low;
+  }
+  if (!ToolMessage.isInstance(messages.at(-1))) return low;
+  let requestIndex = messages.length - 1;
+  while (requestIndex > boundary && ToolMessage.isInstance(messages[requestIndex])) requestIndex--;
+  const latestRequest = messages[requestIndex];
+  if (
+    !AIMessage.isInstance(latestRequest) ||
+    AIMessageChunk.isInstance(latestRequest) ||
+    !latestRequest.tool_calls?.some(
+      (call) => call.name === 'check_rules' || designEvidenceGroup(call),
+    )
+  )
+    return low;
+  // 跨工具批次重复的 ID 也不能作为证据，包括被摘要移走的旧授权 ID。
+  const calls = new Set<string>();
+  const results = new Set<string>();
+  const invalid = new Set(current.ignoredCallIds);
+  for (const message of messages) {
+    if (AIMessage.isInstance(message))
+      for (const call of message.tool_calls ?? []) {
+        if (!call.id) continue;
+        if (calls.has(call.id)) invalid.add(call.id);
+        calls.add(call.id);
+      }
+    if (ToolMessage.isInstance(message)) {
+      if (results.has(message.tool_call_id)) invalid.add(message.tool_call_id);
+      results.add(message.tool_call_id);
+    }
+  }
+  // 从最新批次往前查，旧回执只用于识别同一张图或同一份缓存，不能升级当前请求。
+  const fresh = new Map<string, Set<string>>();
+  for (let end = messages.length - 1; end > boundary; end--) {
+    if (!ToolMessage.isInstance(messages[end])) continue;
+    const latest = end === messages.length - 1;
+    const receipts = new Map<string, ToolMessage>();
+    while (end > boundary && ToolMessage.isInstance(messages[end])) {
+      const result = messages[end--] as ToolMessage;
+      receipts.set(result.tool_call_id, result);
+    }
+    const request = messages[end];
+    const batch =
+      AIMessage.isInstance(request) && !AIMessageChunk.isInstance(request)
+        ? request.tool_calls
+        : undefined;
+    if (
+      !batch?.length ||
+      receipts.size !== batch.length ||
+      !batch.every((call) => {
+        if (!call.id || invalid.has(call.id)) return false;
+        const receipt = receipts.get(call.id);
+        return (
+          receipt &&
+          !ToolMessageChunk.isInstance(receipt) &&
+          (receipt.name === undefined || receipt.name === call.name)
+        );
+      })
+    ) {
+      if (latest) return low;
+      continue;
+    }
+    for (const call of batch) {
+      const receipt = receipts.get(call.id!)!;
+      if (
+        latest &&
+        call.name === 'check_rules' &&
+        readToolFeedback(receipt.content)?.code === 'RULES_FAILED'
+      )
+        return { ...low, effort: 'high', reason: 'rules_failed', escalated: true };
+      const group = designEvidenceGroup(call);
+      if (!group || (!latest && !fresh.has(group))) continue;
+      const key = localDesignEvidence(call, receipt, group);
+      if (!key) continue;
+      const keys = fresh.get(group) ?? new Set<string>();
+      if (latest) fresh.set(group, keys.add(key));
+      else if (keys.delete(key) && !keys.size) fresh.delete(group);
+    }
+    if (!fresh.size) return low;
+  }
+  return fresh.size ? { ...low, effort: 'high' } : low;
 }
 
 /** 安全读取守卫所需的四个固定决策字段，不返回恢复水位或任意检查点附加数据。 */
@@ -310,7 +471,7 @@ export function readReasoningDecision(state: unknown): ReasoningDecision | undef
   return parsed.success ? parsed.data.decision : undefined;
 }
 
-/** 新 admission 隔离旧证据；无 admission 的恢复保留原 scope 的 high 锁存。 */
+/** 新 admission 隔离旧证据；恢复沿用原任务，局部设计按当前批次重算。 */
 export function updateReasoningState(input: ReasoningInput, state: unknown): ReasoningPolicyState {
   const value = state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
   const messages = Array.isArray(value.messages) ? (value.messages as BaseMessage[]) : [];
@@ -329,6 +490,15 @@ export function updateReasoningState(input: ReasoningInput, state: unknown): Rea
       const matching = messages.filter(
         (message) => HumanMessage.isInstance(message) && message.id === id,
       );
+      // 恢复时当前 guidance 正文已移出历史，不能回滚到更早的 guidance。
+      if (
+        input.admissionId === undefined &&
+        previous?.scope === 'root' &&
+        previous.decision.task === 'local_design' &&
+        id === previous.admissionId &&
+        matching.length !== 1
+      )
+        break;
       if (matching.length !== 1 || messages.indexOf(matching[0]) <= initialBoundary) continue;
       input = {
         ...input,
@@ -367,20 +537,17 @@ export function updateReasoningState(input: ReasoningInput, state: unknown): Rea
       ignoredCallIds: [...ignoredCallIds],
     };
   }
+  if (current.decision.task === 'local_design')
+    return { ...current, decision: localDesignDecision(messages, current) };
   if (
     !current.decision.escalated &&
-    (current.decision.effort === 'low' || current.decision.task === 'local_design') &&
+    current.decision.effort === 'low' &&
     hasPairedRulesFailure(messages, current.ignoredCallIds)
   )
     return {
       ...current,
       decision: { ...current.decision, effort: 'high', reason: 'rules_failed', escalated: true },
     };
-  if (current.decision.task === 'local_design' && !current.decision.escalated) {
-    const effort = localDesignEffort(messages, current.admissionId);
-    if (effort && effort !== current.decision.effort)
-      return { ...current, decision: { ...current.decision, effort } };
-  }
   return current;
 }
 
@@ -415,7 +582,7 @@ export function createReasoningMiddleware(input: ReasoningInput) {
         return handler({
           ...request,
           systemMessage: request.systemMessage.concat(
-            `\n${followupExecutionPrompt}\n已有区块设计修改：先从目标区块源码确认已有状态、切图和样式。现有证据足够时直接编辑；只对缺少的细节读取对应设计节点。平铺页面优先一次改完区块内的关联项，保存回执显示入口已同步时直接复用。出现副本冲突时按回执定位具体差异。用最新页面入口截图核对可变背景的固定边缘、拉伸区间及各状态，说明实际看到的结果与未覆盖项。`,
+            `\n${followupExecutionPrompt}\n已有区块设计修改：先从目标区块源码确认已有状态、切图和样式。现有证据足够时直接编辑；只对缺少的细节读取对应设计节点。平铺页面优先一次改完区块内的关联项，保存回执显示入口已同步时直接复用。出现副本冲突时按回执定位具体差异。用最新页面入口截图核对可变背景的固定边缘、拉伸区间及各状态，说明实际看到的结果与未覆盖项。拿到真实截图时，一次核对本轮各项要求并说明具体依据；同一入口、修订和状态可沿用已记录的观察。出现新图、新需求、具体反证或源码变更时复核受影响项。若边缘在整页截图中看不清，可定点截图或用尺寸检查确认。最终真实页面截图核对通过、其他必要检查完成后直接交付，避免为了重复说明而改动源码或资源清单。`,
           ),
         });
       if (
