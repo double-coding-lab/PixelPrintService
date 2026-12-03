@@ -6,7 +6,11 @@ import type {
   ErrorDiagnosticsQuery,
 } from '../../../shared/errorDiagnostics';
 import { data, id } from './api';
-import { readFailureDetails, type FailureDetails } from '../../../src/shared/failureDetails';
+import {
+  readFailureDetails,
+  scriptFailureFacts,
+  type FailureDetails,
+} from '../../../src/shared/failureDetails';
 
 const categories: Record<DiagnosticErrorCategory, string> = {
   model: '模型调用异常',
@@ -278,6 +282,7 @@ export function errorDiagnosticText(sessionId: string, item: ErrorItem): string 
     ['错误类型', item.failureDetails?.errorType],
     ['系统错误码', item.failureDetails?.causeCode],
     ...databaseDiagnosticFacts(item.failureDetails),
+    ...scriptFailureFacts(item.failureDetails),
     ['框架错误码', item.failureDetails?.frameworkCode],
     ['响应状态码', item.failureDetails?.statusCode],
     ['子任务阶段', item.failureDetails?.subagentPhase],
@@ -344,6 +349,7 @@ function ErrorRecord({
             ['错误类型', item.failureDetails?.errorType ?? '未记录'],
             ['系统错误码', item.failureDetails?.causeCode ?? '未记录'],
             ...databaseDiagnosticFacts(item.failureDetails),
+            ...scriptFailureFacts(item.failureDetails),
             ['框架错误码', item.failureDetails?.frameworkCode ?? '未记录'],
             ['响应状态码', item.failureDetails?.statusCode ?? '未记录'],
             ['子任务阶段', item.failureDetails?.subagentPhase ?? '未记录'],

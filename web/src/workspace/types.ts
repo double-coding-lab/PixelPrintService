@@ -128,6 +128,8 @@ export type FailureCode =
   | 'WORKER_INTERRUPTED';
 /** 公开诊断仅用于展示；历史接口数据仍须经过运行时字段校验。 */
 export type RunFailure = {
+  scriptReason?: import('../../../src/shared/failureDetails').FailureDetails['scriptReason'];
+  scriptPhase?: import('../../../src/shared/failureDetails').FailureDetails['scriptPhase'];
   requiresUser?: boolean;
   databaseCode?: string;
   databaseErrno?: number;

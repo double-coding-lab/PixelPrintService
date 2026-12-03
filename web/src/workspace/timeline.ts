@@ -1,3 +1,4 @@
+import { readFailureDetails } from '../../../src/shared/failureDetails';
 import { databaseFailureSchema } from '../../../src/shared/failureDetails';
 import type { FailureCode, PendingQuestion, Session, TimelineEntry } from './types';
 
@@ -115,6 +116,7 @@ export function getEventFailure(entry: TimelineEntry) {
   const runId = text(entry.runId);
   return {
     ...databaseFailureSchema.parse(failure),
+    ...readFailureDetails(failure),
     requiresUser: failure.requiresUser === true,
     stage: knownKey(failureStages, failure.stage) ? failureStages[failure.stage] : '未知阶段',
     message,

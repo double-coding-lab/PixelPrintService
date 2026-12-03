@@ -3,7 +3,13 @@ import {
   requestEncodingFailure,
   type RequestEncodingDiagnostic,
 } from './agent/requestEncoding';
-import { databaseFailureSchema, frameworkErrorCodes } from '../../../shared/failureDetails';
+import {
+  databaseFailureSchema,
+  frameworkErrorCodes,
+  publicScriptFailureFields,
+  scriptReasonSchema,
+  scriptPhaseSchema,
+} from '../../../shared/failureDetails';
 import { TextContentError } from '../content/store';
 import { databaseDiagnostics } from '@/common/databaseDiagnostics';
 import {
@@ -176,6 +182,7 @@ const contextSchema = z.object({
 export const runFailureSchema = contextSchema
   .extend({
     ...databaseFailureSchema.shape,
+    ...publicScriptFailureFields,
     errorId: z.string().uuid(),
     code: z.enum(Object.keys(reasons) as [FailureCode, ...FailureCode[]]),
     statusCode: z.number().int().min(100).max(599).optional(),
@@ -240,23 +247,8 @@ export class SubagentExecutionError extends Error {
 }
 
 const scriptDiagnosticSchema = z.object({
-  scriptReason: z.enum([
-    'NODE_NOT_FOUND',
-    'IMAGE_NOT_FOUND',
-    'INVALID_ARGUMENT',
-    'CREDENTIAL_MISSING',
-    'HTTP_ERROR',
-    'NETWORK_ERROR',
-    'HOST_NOT_ALLOWED',
-    'RESPONSE_TOO_LARGE',
-    'REDIRECT_BLOCKED',
-    'INVALID_JSON',
-    'FILE_SYSTEM_ERROR',
-    'REPORTED_ERROR',
-    'INVALID_OUTPUT',
-    'PROCESS_FAILED',
-  ]),
-  scriptPhase: z.enum(['request', 'response', 'body', 'node_lookup', 'cache', 'output', 'process']),
+  scriptReason: scriptReasonSchema,
+  scriptPhase: scriptPhaseSchema,
   nodeId: z
     .string()
     .regex(/^\d{1,20}:\d{1,20}$/)
@@ -658,6 +650,8 @@ export function diagnoseRunFailure(
   }
   const failure = runFailureSchema.parse({
     errorId: failureOccurrenceId(error),
+    ...(diagnostics.scriptReason ? { scriptReason: diagnostics.scriptReason } : {}),
+    ...(diagnostics.scriptPhase ? { scriptPhase: diagnostics.scriptPhase } : {}),
     code: selectedCode,
     ...databaseDiagnostics(error),
     ...selectedContext,

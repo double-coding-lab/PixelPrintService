@@ -111,8 +111,66 @@ export const frameworkErrorCodes = [
   'DEEP_UNREGISTERED_TOOL',
 ] as const;
 
+/** 受控脚本诊断统一使用固定枚举，禁止回显上游响应或任意异常文本。 */
+export const scriptReasonLabels = {
+  NODE_NOT_FOUND: '目标节点不存在',
+  IMAGE_NOT_FOUND: '未返回节点导出图片地址',
+  INVALID_ARGUMENT: '导出参数不符合约定',
+  CREDENTIAL_MISSING: '设计平台凭据缺失',
+  HTTP_ERROR: '上游请求失败',
+  NETWORK_ERROR: '上游网络异常',
+  HOST_NOT_ALLOWED: '资源主机未获允许',
+  RESPONSE_TOO_LARGE: '图片或响应超过大小上限',
+  REDIRECT_BLOCKED: '资源重定向被阻止',
+  INVALID_JSON: '上游返回的内容不是有效 JSON',
+  FILE_SYSTEM_ERROR: '导出文件读写失败',
+  REPORTED_ERROR: '上游报告错误或渲染资源告警',
+  INVALID_OUTPUT: '导出响应或图片内容无效',
+  PROCESS_FAILED: '受控脚本进程失败',
+} as const;
+export const scriptPhaseLabels = {
+  request: '发送请求',
+  response: '校验响应',
+  body: '读取响应正文或图片',
+  node_lookup: '定位节点导出图片',
+  cache: '读取或更新缓存',
+  output: '保存导出结果',
+  process: '执行受控脚本',
+} as const;
+export const scriptReasonSchema = z.enum(
+  Object.keys(scriptReasonLabels) as [
+    keyof typeof scriptReasonLabels,
+    ...Array<keyof typeof scriptReasonLabels>,
+  ],
+);
+export const scriptPhaseSchema = z.enum(
+  Object.keys(scriptPhaseLabels) as [
+    keyof typeof scriptPhaseLabels,
+    ...Array<keyof typeof scriptPhaseLabels>,
+  ],
+);
+export const publicScriptFailureFields = {
+  scriptReason: scriptReasonSchema.optional().catch(undefined),
+  scriptPhase: scriptPhaseSchema.optional().catch(undefined),
+};
+
+/** 展示及复制共用安全投影；旧记录缺失时不补造原因。 */
+export function scriptFailureFacts(value: unknown): [string, string][] {
+  const details = readFailureDetails(value);
+  const facts: [string, string][] = [];
+  if (details?.scriptReason)
+    facts.push([
+      '导出/脚本原因',
+      `${scriptReasonLabels[details.scriptReason]}（${details.scriptReason}）`,
+    ]);
+  if (details?.scriptPhase)
+    facts.push(['失败环节', `${scriptPhaseLabels[details.scriptPhase]}（${details.scriptPhase}）`]);
+  return facts;
+}
+
 /** 公开诊断仅含固定错误类型、系统码和执行阶段，不接受异常正文、源码或堆栈。 */
 export const failureDetailsSchema = z.object({
+  ...publicScriptFailureFields,
   ...databaseFailureSchema.shape,
   errorType: z
     .enum([
