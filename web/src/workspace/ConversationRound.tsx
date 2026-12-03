@@ -1,6 +1,7 @@
 import { formatTime } from './time';
 import React, { type ReactNode } from 'react';
 import TimelineActivity from './TimelineActivity';
+import LazyDetails from './LazyDetails';
 import { formatRoundDuration, projectConversationRound } from './roundProjection';
 import type { TimelineEntry } from './types';
 import { currentActivity } from './currentActivity';
@@ -107,10 +108,9 @@ export default function ConversationRound({
     older = [];
     messages.push(
       <li className="event-reply-history" key={`history:${group[0].entryId}`}>
-        <details onToggle={onLayoutChange}>
-          <summary>较早回复 · {group.length} 条</summary>
-          <ol>{group.map(message)}</ol>
-        </details>
+        <LazyDetails summary={<>较早回复 · {group.length} 条</>} onOpenChange={onLayoutChange}>
+          {() => <ol>{group.map(message)}</ol>}
+        </LazyDetails>
       </li>,
     );
   }

@@ -11,6 +11,12 @@
   overflow-wrap: anywhere;
 }
 
+.conversation-process .activity-count {
+  margin-inline-start: 8px;
+  color: #929baa;
+  font-size: 12px;
+}
+
 .conversation-process > summary:focus-visible,
 .conversation-process .activity-entries:focus-visible {
   outline: 2px solid #648bd3;

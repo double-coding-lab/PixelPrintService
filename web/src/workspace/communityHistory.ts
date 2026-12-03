@@ -11,9 +11,12 @@ export async function readPublicHistory(
 ): Promise<void> {
   let cursor = beforeSeq;
   while (!signal.aborted) {
-    const page = await request<TimelinePage>(`${root}/timeline?beforeSeq=${cursor}&limit=500`, {
-      signal,
-    });
+    const page = await request<TimelinePage>(
+      `${root}/timeline?view=summary&beforeSeq=${cursor}&limit=500`,
+      {
+        signal,
+      },
+    );
     if (signal.aborted) return;
     if (!Array.isArray(page.entries) || typeof page.hasMore !== 'boolean')
       throw new Error('历史记录响应无效');

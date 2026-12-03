@@ -86,7 +86,7 @@ const markdownComponents: Components = {
 };
 
 /** Markdown 将 HTML 作为文本转义；图片原尺寸内缩略展示并分组预览，布局回调可选。 */
-export default function MarkdownMessage({
+function MarkdownMessage({
   text,
   onLayoutChange,
 }: {
@@ -106,3 +106,6 @@ export default function MarkdownMessage({
     </div>
   );
 }
+
+/** Stable text avoids reparsing Markdown during unrelated pagination and status updates. */
+export default React.memo(MarkdownMessage);

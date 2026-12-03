@@ -30,3 +30,23 @@ export function findPagedEntry(viewport: HTMLElement, seq: number): HTMLElement 
   );
   return group?.querySelector<HTMLElement>('.activity-entries > li') ?? group ?? null;
 }
+
+/** History pagination reveals the nearest visible summary without expanding any nested details. */
+export function revealPagedOverview(viewport: HTMLElement, target: HTMLElement) {
+  if (!viewport.contains(target)) return;
+  let visible = target;
+  for (
+    let parent = target.parentElement;
+    parent && parent !== viewport;
+    parent = parent.parentElement
+  ) {
+    if (parent.tagName === 'DETAILS' && !(parent as HTMLDetailsElement).open)
+      visible = parent.querySelector<HTMLElement>('summary') ?? parent;
+  }
+  for (let parent = visible.parentElement; parent; parent = parent.parentElement) {
+    if (parent === viewport || /auto|scroll/.test(getComputedStyle(parent).overflowY))
+      parent.scrollTop +=
+        visible.getBoundingClientRect().top - parent.getBoundingClientRect().top - 12;
+    if (parent === viewport) break;
+  }
+}

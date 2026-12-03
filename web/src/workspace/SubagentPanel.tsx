@@ -1,7 +1,9 @@
 import { useContext } from 'react';
 import { SessionReadRoot } from './sharing';
 import { formatTime } from './time';
-import { revealPagedContent } from './pagedContent';
+import { revealPagedContent, revealPagedOverview } from './pagedContent';
+import LazyDetails from './LazyDetails';
+import ReasoningDetails from './ReasoningDetails';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Spin } from 'antd';
 import MarkdownMessage from '../components/MarkdownMessage';
@@ -177,23 +179,31 @@ function SubagentTool({ entry, hasMore }: { entry: SubagentEntry; hasMore: boole
             ? '结果待加载'
             : '未记录结果';
   return (
-    <details className="subagent-tool" data-status={status} data-entry-seq={entry.seq}>
-      <summary>
-        <code>{String(entry.data.tool ?? '工具')}</code>
-        <span className="subagent-tool-detail" title={formatToolDetail(entry.data.detail)}>
-          {formatToolDetail(entry.data.detail)}
-        </span>
-        <span className="subagent-tool-state">{label}</span>
-      </summary>
-      <div className="subagent-tool-meta">
-        <time dateTime={entry.at}>{eventTime(entry.at)}</time>
-        {typeof entry.data.detail === 'string' && <p>{entry.data.detail}</p>}
-        {typeof entry.data.callId === 'string' && <code>调用 {entry.data.callId}</code>}
-        {typeof entry.data.feedback?.message === 'string' && (
-          <p className="subagent-feedback">{entry.data.feedback.message}</p>
-        )}
-      </div>
-    </details>
+    <LazyDetails
+      className="subagent-tool"
+      data-status={status}
+      data-entry-seq={entry.seq}
+      summary={
+        <>
+          <code>{String(entry.data.tool ?? '工具')}</code>
+          <span className="subagent-tool-detail" title={formatToolDetail(entry.data.detail)}>
+            {formatToolDetail(entry.data.detail)}
+          </span>
+          <span className="subagent-tool-state">{label}</span>
+        </>
+      }
+    >
+      {() => (
+        <div className="subagent-tool-meta">
+          <time dateTime={entry.at}>{eventTime(entry.at)}</time>
+          {typeof entry.data.detail === 'string' && <p>{entry.data.detail}</p>}
+          {typeof entry.data.callId === 'string' && <code>调用 {entry.data.callId}</code>}
+          {typeof entry.data.feedback?.message === 'string' && (
+            <p className="subagent-feedback">{entry.data.feedback.message}</p>
+          )}
+        </div>
+      )}
+    </LazyDetails>
   );
 }
 
@@ -234,10 +244,11 @@ export function SubagentTranscript({
     );
     const target =
       root.current.querySelector<HTMLElement>(`[data-entry-seq="${tool?.seq ?? added.seq}"]`) ??
+      root.current.querySelector<HTMLElement>('.subagent-processing > summary') ??
       root.current.querySelector<HTMLElement>('.subagent-overview');
     if (target) {
       follow.current = false;
-      revealPagedContent(viewport, target);
+      revealPagedOverview(viewport, target);
     }
     revealed.current = revealAfterSeq;
   }, [entries, revealAfterSeq]);
@@ -315,19 +326,28 @@ export function SubagentTranscript({
           <Alert type="error" showIcon title={terminal.data.feedback.message} />
         )}
       {(paths.length > 0 || typeof started?.data.nodeId === 'string') && (
-        <details className="subagent-scope" open>
-          <summary>
-            写入范围 <span>{paths.length} 个文件</span>
-          </summary>
-          {typeof started?.data.nodeId === 'string' && <p>节点：{started.data.nodeId}</p>}
-          <ul>
-            {paths.map((path) => (
-              <li key={path}>
-                <code>{path}</code>
-              </li>
-            ))}
-          </ul>
-        </details>
+        <LazyDetails
+          className="subagent-scope"
+          defaultOpen
+          summary={
+            <>
+              写入范围 <span>{paths.length} 个文件</span>
+            </>
+          }
+        >
+          {() => (
+            <>
+              {typeof started?.data.nodeId === 'string' && <p>节点：{started.data.nodeId}</p>}
+              <ul>
+                {paths.map((path) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </LazyDetails>
       )}
       {!hasMessages && (
         <p className="subagent-empty">
@@ -347,43 +367,57 @@ export function SubagentTranscript({
                   onToggle={(event) => setProcessExpanded(event.currentTarget.open)}
                 >
                   <summary>处理过程</summary>
-                  <div className="subagent-processing-list">
-                    {processRows.map((item) =>
-                      item.kind === 'tools' ? (
-                        item.entries.map((entry) => (
-                          <SubagentTool key={`tool:${entry.seq}`} entry={entry} hasMore={hasMore} />
-                        ))
-                      ) : (
-                        <section
-                          className="subagent-reasoning"
-                          key={`reasoning:${item.entry.data.reasoning!.streamId ?? item.entry.seq}`}
-                          data-entry-seq={item.entry.seq}
-                        >
-                          <div className="subagent-entry-heading">
-                            <span>
-                              {item.entry.data.reasoning!.status === 'streaming'
-                                ? '思考中'
-                                : '思考'}
-                            </span>
-                            <time dateTime={item.entry.at}>{eventTime(item.entry.at)}</time>
-                          </div>
-                          <MarkdownMessage text={item.entry.data.reasoning!.text} />
-                        </section>
-                      ),
-                    )}
-                  </div>
+                  {processExpanded && (
+                    <div className="subagent-processing-list">
+                      {processRows.map((item) =>
+                        item.kind === 'tools' ? (
+                          item.entries.map((entry) => (
+                            <SubagentTool
+                              key={`tool:${entry.seq}`}
+                              entry={entry}
+                              hasMore={hasMore}
+                            />
+                          ))
+                        ) : (
+                          <section
+                            className="subagent-reasoning"
+                            key={`reasoning:${item.entry.data.reasoning!.streamId ?? item.entry.seq}`}
+                            data-entry-seq={item.entry.seq}
+                          >
+                            <div className="subagent-entry-heading">
+                              <span>
+                                {item.entry.data.reasoning!.status === 'streaming'
+                                  ? '思考中'
+                                  : '思考'}
+                              </span>
+                              <time dateTime={item.entry.at}>{eventTime(item.entry.at)}</time>
+                            </div>
+                            <ReasoningDetails
+                              text={item.entry.data.reasoning!.text}
+                              status={item.entry.data.reasoning!.status}
+                            />
+                          </section>
+                        ),
+                      )}
+                    </div>
+                  )}
                 </details>
               </li>
             ) : null
           ) : (
             <li key={row.entry.seq} className="subagent-message" data-entry-seq={row.entry.seq}>
               {row.message.role === 'user' ? (
-                <details className="subagent-task" open>
-                  <summary>
-                    委派任务 <time dateTime={row.entry.at}>{eventTime(row.entry.at)}</time>
-                  </summary>
-                  <MarkdownMessage text={row.message.text} />
-                </details>
+                <LazyDetails
+                  className="subagent-task"
+                  defaultOpen
+                  summary={
+                    <>
+                      委派任务 <time dateTime={row.entry.at}>{eventTime(row.entry.at)}</time>
+                    </>
+                  }
+                >
+                  {() => <MarkdownMessage text={row.message.text} />}
+                </LazyDetails>
               ) : (
                 <>
                   <div className="subagent-entry-heading">
@@ -454,6 +488,7 @@ export default function SubagentPanel({
       }
       rootClassName="subagent-drawer"
       open={open}
+      destroyOnHidden
       onClose={onClose}
       size={640}
       styles={{ wrapper: { maxWidth: '100vw' } }}

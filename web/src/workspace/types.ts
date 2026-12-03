@@ -175,6 +175,8 @@ export type TimelineEntry = {
     role?: string;
     authorUserId?: string;
     text?: string;
+    /** Lightweight history locator; the full thought is fetched only while expanded. */
+    detailSeq?: number;
     attachments?: MessageAttachment[];
     /** 同轮助手正文的累计快照与最终消息共用标识。 */
     streamId?: string;

@@ -1,8 +1,15 @@
 import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
 import SessionSharing from './SessionSharing';
-import { findPagedEntry, revealPagedContent } from './pagedContent';
-import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { findPagedEntry, revealPagedOverview } from './pagedContent';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Alert, Button, Input, Skeleton } from 'antd';
 import { data, errorMessage, id } from './api';
 import {
@@ -24,6 +31,7 @@ import Icon from '../components/Icon';
 import ConversationView, { ConversationDivider } from './ConversationView';
 import { useConfirm } from '../components/useConfirm';
 import MarkdownMessage from '../components/MarkdownMessage';
+import LazyDetails from './LazyDetails';
 import ConversationRound from './ConversationRound';
 import { groupConversationRounds } from './roundProjection';
 import MessageQueue from './MessageQueue';
@@ -82,13 +90,14 @@ export function TimelineEvent({
           </div>
         )}
         {failure && (
-          <details>
-            <summary>查看详情</summary>
-            <div className="failure-details">
-              <div>{failure.suggestion}</div>
-              <div>排查编号：{failure.errorId ?? '未提供'}</div>
-            </div>
-          </details>
+          <LazyDetails summary="查看详情" onOpenChange={onLayoutChange}>
+            {() => (
+              <div className="failure-details">
+                <div>{failure.suggestion}</div>
+                <div>排查编号：{failure.errorId ?? '未提供'}</div>
+              </div>
+            )}
+          </LazyDetails>
         )}
       </div>
     );
@@ -323,12 +332,12 @@ export default function SessionPanel({
     return () => draft.dispose();
   }, [sessionId]);
   /** 缩放、全屏与列宽变化后仍尊重用户是否正在阅读历史。 */
-  function followLayout() {
+  const followLayout = useCallback(() => {
     requestAnimationFrame(() => {
       if (timeline.current && followLatest.current)
         timeline.current.scrollTop = timeline.current.scrollHeight;
     });
-  }
+  }, []);
   /** 首次展示历史时定位最新消息；实时更新仅在用户仍靠近底部时跟随。 */
   useLayoutEffect(() => {
     const list = timeline.current;
@@ -338,7 +347,7 @@ export default function SessionPanel({
       historyAnchor.current = null;
       if (anchor.revealSeq !== undefined) {
         const target = findPagedEntry(list, anchor.revealSeq);
-        if (target) revealPagedContent(list, target);
+        if (target) revealPagedOverview(list, target);
       }
     } else if (list && followLatest.current) list.scrollTop = list.scrollHeight;
   }, [entries, loadedSessionId]);
@@ -420,7 +429,9 @@ export default function SessionPanel({
     async function connect() {
       const [snapshot, page] = await Promise.all([
         data<Session>(path, { signal: controller.signal }),
-        data<TimelinePage>(`${path}/timeline?beforeSeq=0&limit=200`, { signal: controller.signal }),
+        data<TimelinePage>(`${path}/timeline?view=summary&beforeSeq=0&limit=200`, {
+          signal: controller.signal,
+        }),
       ]);
       if (controller.signal.aborted) return;
       if (snapshot.workspaceId !== workspaceId) throw new Error('会话不属于当前工作区');
@@ -441,7 +452,7 @@ export default function SessionPanel({
       setVersionRefresh((value) => value + 1);
       setConnection('连接中');
       setLoadedSessionId(sessionId);
-      source = new EventSource(`/api/d2c${path}/events?afterSeq=${cursor}`);
+      source = new EventSource(`/api/d2c${path}/events?view=summary&afterSeq=${cursor}`);
       source.onopen = () => {
         if (!controller.signal.aborted) setConnection('实时连接正常');
       };
@@ -537,18 +548,18 @@ export default function SessionPanel({
     if (reveal) setHistoryNotice('');
     try {
       const page = await data<TimelinePage>(
-        `${path}/timeline?beforeSeq=${earlierCursor.current}&limit=500`,
+        `${path}/timeline?view=summary&beforeSeq=${earlierCursor.current}&limit=500`,
         { signal: controller.signal },
       );
       if (controller.signal.aborted || currentSessionId.current !== sessionId) return;
       const next = page.previousSeq ?? page.entries[0]?.seq ?? 0;
       if (page.hasMore && (!next || next >= earlierCursor.current))
         throw new Error('历史分页游标无效');
-      const added = page.entries.filter(
-        (entry) => !entries.some((current) => current.seq === entry.seq),
+      const loaded = new Set(entries.map((entry) => entry.seq));
+      const added = page.entries.filter((entry) => !loaded.has(entry.seq));
+      setHistoryNotice(
+        added.length ? `已加载 ${added.length} 条更早记录，详情点击展开` : '暂无更早记录',
       );
-      if (reveal)
-        setHistoryNotice(added.length ? `已加载 ${added.length} 条更早记录` : '暂无更早记录');
       const list = timeline.current;
       if (list) {
         followLatest.current = false;
@@ -756,12 +767,13 @@ export default function SessionPanel({
                 }}
               >
                 {(hasEarlier || historyNotice) && (
-                  <li className="timeline-history-control">
+                  <li className="timeline-history-control" aria-busy={loadingEarlier}>
                     {hasEarlier && (
                       <Button
                         type="text"
                         size="small"
                         loading={loadingEarlier}
+                        disabled={loadingEarlier}
                         onClick={() => void loadEarlier(true)}
                       >
                         {loadingEarlier

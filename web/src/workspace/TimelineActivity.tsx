@@ -102,8 +102,8 @@ export default function TimelineActivity({
   summaryTitle?: string;
   current?: CurrentActivity;
 }) {
-  const visibleEntries = compactActivityEntries(entries);
   const [expanded, setExpanded] = useState(false);
+  const visibleEntries = expanded ? compactActivityEntries(entries) : [];
   const root = useRef<HTMLDetailsElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [selected, setSelected] = useState<{ sessionId: string; agentId: string } | null>(null);
@@ -124,7 +124,7 @@ export default function TimelineActivity({
   useEffect(() => {
     const element = root.current;
     const viewport = element?.closest('ol');
-    if (!element || !viewport) return;
+    if (!expanded || !element || !viewport) return;
     /** 以实际对话滚动窗口为上限，兼容分栏、缩放和全屏后的尺寸变化。 */
     function resize() {
       const header = element!.querySelector('summary')?.getBoundingClientRect().height ?? 32;
@@ -140,7 +140,7 @@ export default function TimelineActivity({
     const header = element.querySelector('summary');
     if (header) observer.observe(header);
     return () => observer.disconnect();
-  }, []);
+  }, [expanded]);
   return (
     <>
       <details
@@ -155,42 +155,50 @@ export default function TimelineActivity({
         <summary title={summaryTitle}>
           <span className="activity-marker" aria-hidden="true" />
           <span>{summary ?? (active ? '正在处理' : '执行过程')}</span>
+          <span className="activity-count">{entries.length} 条记录</span>
         </summary>
-        <ul ref={list} className="activity-entries" aria-label="执行过程详情" tabIndex={0}>
-          {visibleEntries.map((entry) => (
-            <li
-              data-entry-seq={entry.seq}
-              key={
-                entry.kind === 'reasoning_delta'
-                  ? JSON.stringify([entry.sessionId, entry.runId, 'reasoning', entry.data.streamId])
-                  : entry.seq
-              }
-            >
-              <time>{formatTime(entry.at)}</time>
-              {entry.kind === 'reasoning_delta' ? (
-                <ReasoningDetails text={entry.data.text ?? ''} status={entry.data.status} />
-              ) : (
-                <span className="subagent-activity-description">{describeEvent(entry)}</span>
-              )}
-              {entry.kind === 'stage' &&
-                entry.data.stage === 'subagent' &&
-                typeof entry.data.agentId === 'string' &&
-                entry.data.agentId && (
-                  <button
-                    type="button"
-                    className="subagent-view"
-                    aria-label={`查看子 Agent ${entry.data.agentId} 会话`}
-                    onClick={() =>
-                      setSelected({ sessionId: entry.sessionId, agentId: entry.data.agentId! })
-                    }
-                  >
-                    查看会话
-                  </button>
+        {expanded && (
+          <ul ref={list} className="activity-entries" aria-label="执行过程详情" tabIndex={0}>
+            {visibleEntries.map((entry) => (
+              <li
+                data-entry-seq={entry.seq}
+                key={
+                  entry.kind === 'reasoning_delta'
+                    ? JSON.stringify([
+                        entry.sessionId,
+                        entry.runId,
+                        'reasoning',
+                        entry.data.streamId,
+                      ])
+                    : entry.seq
+                }
+              >
+                <time>{formatTime(entry.at)}</time>
+                {entry.kind === 'reasoning_delta' ? (
+                  <ReasoningDetails entry={entry} onLayoutChange={onLayoutChange} />
+                ) : (
+                  <span className="subagent-activity-description">{describeEvent(entry)}</span>
                 )}
-            </li>
-          ))}
-          {!entries.length && <li>没有保存执行过程记录</li>}
-        </ul>
+                {entry.kind === 'stage' &&
+                  entry.data.stage === 'subagent' &&
+                  typeof entry.data.agentId === 'string' &&
+                  entry.data.agentId && (
+                    <button
+                      type="button"
+                      className="subagent-view"
+                      aria-label={`查看子 Agent ${entry.data.agentId} 会话`}
+                      onClick={() =>
+                        setSelected({ sessionId: entry.sessionId, agentId: entry.data.agentId! })
+                      }
+                    >
+                      查看会话
+                    </button>
+                  )}
+              </li>
+            ))}
+            {!entries.length && <li>没有保存执行过程记录</li>}
+          </ul>
+        )}
       </details>
       {active && current && (
         <div className="conversation-current-activity" role="status" aria-live="polite">
@@ -213,13 +221,15 @@ export default function TimelineActivity({
           ))}
         </div>
       )}
-      <SubagentPanel
-        sessionId={sessionId}
-        agentId={selected?.agentId ?? ''}
-        open={selected?.sessionId === sessionId}
-        revision={refreshRevision}
-        onClose={() => setSelected(null)}
-      />
+      {selected && (
+        <SubagentPanel
+          sessionId={sessionId}
+          agentId={selected?.agentId ?? ''}
+          open={selected?.sessionId === sessionId}
+          revision={refreshRevision}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </>
   );
 }

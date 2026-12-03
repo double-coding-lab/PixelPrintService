@@ -201,7 +201,8 @@ export function isReasoningSnapshot(entry: TimelineEntry): boolean {
   return (
     entry.kind === 'reasoning_delta' &&
     streamKey(entry) !== null &&
-    typeof entry.data.text === 'string' &&
+    (typeof entry.data.text === 'string' ||
+      (Number.isSafeInteger(entry.data.detailSeq) && entry.data.detailSeq === entry.seq)) &&
     ['streaming', 'completed', 'interrupted'].includes(entry.data.status ?? '')
   );
 }
