@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { scryptSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import Fastify from 'fastify';
 import { registerPublicHome } from '../src/hooks/http/publicHome';
@@ -251,3 +260,77 @@ test('local and guest login defaults reach workbench, while explicit home and le
     }
   }
 });
+
+const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const playwright = fileURLToPath(
+  new URL('../preview-browser/node_modules/playwright-core/index.mjs', import.meta.url),
+);
+test(
+  '首页桌面与手机无横向溢出，CSP下图标/样式加载成功且不请求业务API',
+  {
+    skip:
+      process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
+      !existsSync(chrome) ||
+      !existsSync(playwright),
+    timeout: 60000,
+  },
+  async (t) => {
+    const { app, root } = await makeApp(t);
+    cpSync(fileURLToPath(new URL('../web/public', import.meta.url)), root, { recursive: true });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const { chromium } = await import(pathToFileURL(playwright).href);
+    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    const failures: string[] = [];
+    const requests: string[] = [];
+    page.on('console', (message: { type(): string; text(): string }) => {
+      if (message.type() === 'error') failures.push(message.text());
+    });
+    page.on('request', (request: { url(): string }) =>
+      requests.push(new URL(request.url()).pathname),
+    );
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(address, { waitUntil: 'networkidle' });
+      assert.equal(await page.title(), 'PixelPrint · 让设计成为可运行的代码');
+      if (width >= 640) await page.getByRole('link', { name: '接入方式', exact: true }).click();
+      else await page.locator('#access').scrollIntoViewIfNeeded();
+      await page.getByRole('heading', { name: '从你习惯的地方开始。', exact: true }).waitFor();
+      assert.equal(await page.locator('.access-card').count(), 3);
+      const cliGuide = page.getByRole('link', { name: '查看 CLI 指南' });
+      const pluginGuide = page.getByRole('link', { name: '查看插件指南' });
+      assert.equal(await cliGuide.getAttribute('target'), '_blank');
+      assert.equal(await pluginGuide.getAttribute('target'), '_blank');
+      assert.match(await cliGuide.getAttribute('href'), /docs\//);
+      assert.match(await pluginGuide.getAttribute('href'), /docs\//);
+      mkdirSync('.runtime/homepage-client-entry', { recursive: true });
+      await page.locator('#access').screenshot({
+        path: `.runtime/homepage-client-entry/access-${width}.png`,
+      });
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        true,
+      );
+      assert.equal(
+        await page
+          .locator('.brand img')
+          .first()
+          .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0),
+        true,
+      );
+      assert.equal(
+        await page
+          .locator('.version-grid')
+          .evaluate((element: HTMLElement) => getComputedStyle(element).display),
+        'grid',
+      );
+    }
+    assert.deepEqual(failures, []);
+    assert.equal(
+      requests.some((url) => /^\/(?:api|login)(?:\/|$)/.test(url)),
+      false,
+    );
+  },
+);
