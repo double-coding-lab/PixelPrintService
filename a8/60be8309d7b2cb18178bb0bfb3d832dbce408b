@@ -1,0 +1,39 @@
+src/functions/d2c/run/agent/agent.ts
+  s_e16f52fd1de115::t_073b0c5176c8f3 2064-2068,2074-2075,2090-2093
+  s_e16f52fd1de115::t_7923350675a77a 2073
+  s_e16f52fd1de115::t_3096485ce29194 2069-2072
+  s_e16f52fd1de115::t_62445607b665fb 228,2089
+src/functions/d2c/run/agent/firstEditSource.ts
+  s_e16f52fd1de115::t_62445607b665fb 10-11,117-118,128,135-136,139-144,146,162,165-167
+  s_e16f52fd1de115::t_86e7221938b788 31-33,38
+  s_e16f52fd1de115::t_3096485ce29194 34-37
+  s_e16f52fd1de115::t_c2a14b3a64e4ea 137
+  s_e16f52fd1de115::t_5c61a4436ef5c0 138
+src/functions/d2c/run/agent/linkedEditBlock.ts
+  s_e16f52fd1de115::t_073b0c5176c8f3 1-44,49-65,71-84,86-95,97-106,109-130
+  s_e16f52fd1de115::t_6b8cc9a4aa22b3 45-48,66-70,107-108
+  s_e16f52fd1de115::t_c3b3ce037052c0 85,96
+src/functions/d2c/run/designContext.ts
+  s_e16f52fd1de115::t_62445607b665fb 11-20,22-34,49
+  s_e16f52fd1de115::t_8299ca8acd30b8 21
+test/firstEditSource.test.ts
+  s_e16f52fd1de115::t_3096485ce29194 13-14,353-455,476-478
+  s_e16f52fd1de115::t_f5df2d186a2269 460
+  s_e16f52fd1de115::t_78b37277b2b5b5 456-459,461-475,479-498
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "a860be8309d7b2cb18178bb0bfb3d832dbce408b",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
