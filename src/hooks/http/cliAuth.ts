@@ -140,7 +140,7 @@ export function registerCliAuth(app: FastifyInstance) {
         .header('X-Frame-Options', 'DENY')
         .type('text/html; charset=utf-8')
         .send(
-          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>授权 CLI · PixelPrint</title><style>body{font:16px/1.7 system-ui;background:#f5f7fb;color:#263247;padding:32px}main{max-width:520px;margin:8vh auto;padding:32px;border-radius:16px;background:white}button{font:inherit;padding:10px 24px;cursor:pointer}</style></head><body><main><h1>授权 PixelPrint CLI</h1><p>当前账号：<strong>${escapeHtml(profile.name)}（${escapeHtml(profile.id)}）</strong> · ${escapeHtml(profile.provider)}</p><p>确认后，CLI 可访问此账号有权使用的工作区，并使用本人已保存的模型与 Figma 凭据。有效期不超过当前浏览器登录；访客不会因此续期。</p><p>仅在你刚刚运行 CLI 登录命令时确认；没有发起登录请关闭此页。</p><form method="post" action="/auth/cli"><input type="hidden" name="request" value="${input.request}"><input type="hidden" name="nonce" value="${nonce}"><button type="submit">确认授权当前账号</button></form></main></body></html>`,
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>授权 CLI · PixelPrint</title><style>body{font:16px/1.7 system-ui;background:#f5f7fb;color:#263247;padding:32px}main{max-width:520px;margin:8vh auto;padding:32px;border-radius:16px;background:white}button{font:inherit;padding:10px 24px;cursor:pointer}</style></head><body><main><h1>授权 PixelPrint CLI / Figma 插件</h1><p>当前账号：<strong>${escapeHtml(profile.name)}（${escapeHtml(profile.id)}）</strong> · ${escapeHtml(profile.provider)}</p><p>确认后，此客户端可访问此账号有权使用的工作区，并使用本人已保存的模型与 Figma 凭据。有效期不超过当前浏览器登录；访客不会因此续期。</p><p>仅在你刚刚从 CLI 或 Figma 插件发起登录时确认；没有发起登录请关闭此页。</p><form method="post" action="/auth/cli"><input type="hidden" name="request" value="${input.request}"><input type="hidden" name="nonce" value="${nonce}"><button type="submit">确认授权当前账号</button></form></main></body></html>`,
         );
     });
     routes.post('/auth/cli', options, async (request, reply) => {
@@ -161,7 +161,7 @@ export function registerCliAuth(app: FastifyInstance) {
         ? reply
             .type('text/html; charset=utf-8')
             .send(
-              '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>CLI 已授权</title><p>已确认授权，请返回终端。此页面可以关闭。</p></html>',
+              '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>CLI 已授权</title><p>已确认授权，请返回终端或 Figma 插件。此页面可以关闭。</p></html>',
             )
         : reply.code(403).send('授权请求已失效、已处理或与当前浏览器不一致。');
     });

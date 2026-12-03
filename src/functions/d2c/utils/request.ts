@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import { figmaPluginAuthorization } from '@/hooks/http/pluginRequest';
 
 /** 根据已验证的代理主机构造来源，拒绝认证信息、路径或多值主机。 */
 function requestOrigin(protocol: string, host: string) {
@@ -13,6 +14,7 @@ function requestOrigin(protocol: string, host: string) {
 /** 同源 JSON 写入要求显式标记；浏览器来源元数据兼容代理终止 TLS，不信任任意转发头。 */
 export function checkWriteRequest(request: FastifyRequest) {
   if (request.headers['x-requested-with'] !== 'PixelPrint') return false;
+  if (request[figmaPluginAuthorization]) return true;
   const site = request.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') return false;
   const origin = request.headers.origin;

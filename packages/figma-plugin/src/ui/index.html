@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PixelPrint · Figma</title>
+    <!-- STYLE -->
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="brand"
+          ><span class="brand-logo" role="img" aria-label="PixelPrint"><!-- LOGO --></span
+          ><strong class="badge">PixelPrint</strong></span
+        ><span>Figma · 社区版</span>
+      </header>
+      <section class="card">
+        <div class="row">
+          <strong>设计选区</strong><button id="refresh" class="text">刷新</button>
+        </div>
+        <p id="selection">正在读取选区…</p>
+        <label
+          >当前稿件链接<input
+            id="link"
+            type="url"
+            maxlength="2048"
+            placeholder="https://www.figma.com/design/…"
+        /></label>
+        <p class="hint">
+          自动读取文件标识时无需填写；无法读取时粘贴当前稿件链接。生成使用当前选中节点。
+        </p>
+        <label id="confirm-row" class="confirm" hidden
+          ><input id="confirm" type="checkbox" />确认链接属于当前稿件</label
+        >
+      </section>
+      <section class="card">
+        <div class="row">
+          <strong>连接平台</strong><button id="login">登录 PixelPrint</button
+          ><button id="logout" class="text" hidden>退出</button>
+        </div>
+        <p id="platform" class="hint"></p>
+        <p id="account" role="status">尚未登录</p>
+        <a id="authorize" class="authorize" hidden>在浏览器登录并确认授权 ↗</a>
+        <p class="hint">
+          支持平台启用的 GitHub、访客或本地账号；使用本人模型和 Figma
+          凭据。登录授权仅保留在本次插件内存。
+        </p>
+        <div class="row">
+          <a id="credentials">打开平台配置凭据 ↗</a
+          ><button id="check" class="text" disabled>刷新凭据状态</button>
+        </div>
+        <p id="credentials-status" class="hint" role="status"></p>
+      </section>
+      <section class="card">
+        <label
+          >生成目标<select id="target">
+            <option value="h5">H5 页面</option>
+            <option value="rn">React Native</option>
+          </select></label
+        >
+        <p class="hint">保存到对应目标的个人 CLI 工作区，可在平台继续管理。</p>
+        <label
+          >补充需求<textarea
+            id="requirement"
+            rows="3"
+            maxlength="10000"
+            placeholder="例如：实现按钮点击切换"
+          ></textarea></label
+        ><button id="generate" class="primary" disabled>生成代码</button>
+      </section>
+      <section id="task" class="card" hidden>
+        <div class="row">
+          <strong id="status"></strong><button id="reconnect" class="text">重新连接</button>
+        </div>
+        <p id="session-id" class="hint"></p>
+        <a id="session-link">在 PixelPrint 打开会话 ↗</a>
+        <ul id="events" aria-live="polite"></ul>
+        <p class="hint">关闭插件只停止查看进度，后台任务继续。重新打开后可登录并连接上次会话。</p>
+      </section>
+      <p id="notice" role="status" aria-live="polite"></p>
+    </main>
+    <!-- SCRIPT -->
+  </body>
+</html>

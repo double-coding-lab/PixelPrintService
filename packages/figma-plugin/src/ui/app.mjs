@@ -1,0 +1,221 @@
+import { PlatformClient, delay, followProgress } from '../core/client.mjs';
+import { designSource, sessionLink, stateLabel } from '../core/source.mjs';
+import { cleanSettings } from '../core/settings.mjs';
+export async function mount(host) {
+  const $ = (id) => document.getElementById(id);
+  const client = new PlatformClient(__PLUGIN_CONFIG__);
+  let selected,
+    lastSession,
+    operation,
+    tracking,
+    busy = false,
+    authorized = false;
+  const notice = (message) => {
+    $('notice').textContent = message;
+  };
+  const controller = () => {
+    operation?.abort();
+    operation = new AbortController();
+    return operation;
+  };
+  const preferences = () =>
+    host.save(
+      cleanSettings({
+        platformOrigin: client.origin,
+        link: $('link').value,
+        target: $('target').value,
+        lastSession,
+      }),
+    );
+  const update = () => {
+    $('generate').disabled = busy || !client.loggedIn || !authorized;
+    $('login').disabled = busy || client.loggedIn;
+    $('logout').hidden = !client.loggedIn && !busy;
+    $('logout').disabled = false;
+    $('check').disabled = busy || !client.loggedIn;
+    for (const id of ['link', 'target', 'requirement', 'confirm', 'refresh', 'reconnect'])
+      $(id).disabled = busy;
+  };
+  function openLink(element, url) {
+    element.href = url;
+    element.onclick = (event) => {
+      event.preventDefault();
+      host.open(url).catch(() => notice('无法打开浏览器，请复制链接后手动打开'));
+    };
+  }
+  async function selection(value) {
+    selected = value || (await host.selection());
+    $('selection').textContent =
+      selected?.ids?.length === 1
+        ? `${selected.name || '选中节点'} · ${selected.ids[0]}`
+        : '请选择一个页面画板或节点';
+    if (selected.fileKey)
+      $('link').value = `https://www.figma.com/design/${encodeURIComponent(selected.fileKey)}`;
+    $('confirm-row').hidden = Boolean(selected.fileKey);
+    $('confirm').checked = false;
+  }
+  async function credentials(signal) {
+    const result = await client.credentialStatus(signal);
+    signal.throwIfAborted();
+    authorized = result.model && result.figma;
+    $('credentials-status').textContent =
+      `模型：${result.model ? '已配置' : '未配置'} · Figma：${result.figma ? '已配置' : '未配置'}`;
+  }
+  function showSession(session) {
+    lastSession = session;
+    $('task').hidden = false;
+    $('session-id').textContent = `会话 ${session.sessionId}`;
+    $('session-id').title = session.sessionId;
+    openLink($('session-link'), sessionLink(client.origin, session));
+  }
+  async function follow() {
+    if (!lastSession || !client.loggedIn) return notice('请先登录后重新连接');
+    tracking?.abort();
+    const active = (tracking = new AbortController());
+    $('events').replaceChildren();
+    const failures = new Set();
+    try {
+      await followProgress(client, lastSession.sessionId, {
+        signal: active.signal,
+        onUpdate(page) {
+          $('status').textContent = stateLabel(page.status);
+          for (const entry of page.entries) {
+            const d = entry.data || {};
+            let text = '';
+            if (entry.kind === 'run_status') {
+              const failure = d.failure;
+              if (failure?.errorId && failures.has(failure.errorId)) continue;
+              if (failure?.errorId) failures.add(failure.errorId);
+              text =
+                stateLabel(d.status) +
+                (failure?.message ? ` · ${failure.message}` : '') +
+                (failure?.errorId ? ` · 排查编号 ${failure.errorId}` : '');
+            } else if (entry.kind === 'stage') text = `阶段：${d.stage || d.name || ''}`;
+            else if (entry.kind === 'tool_result') text = `工具 ${d.name || ''}：${d.status || ''}`;
+            else if (entry.kind === 'user_question') text = '需要回答，请打开会话继续';
+            if (!text) continue;
+            const li = document.createElement('li');
+            li.textContent = String(text).slice(0, 600);
+            $('events').append(li);
+            while ($('events').children.length > 40) $('events').firstElementChild.remove();
+          }
+        },
+      });
+    } catch (e) {
+      if (!active.signal.aborted) {
+        notice(e.message);
+        update();
+      }
+    }
+  }
+  $('platform').textContent = client.origin;
+  openLink($('credentials'), client.origin + '/workbench');
+  $('refresh').onclick = () => selection().catch((e) => notice(e.message));
+  for (const id of ['link', 'target'])
+    $(id).onchange = () => {
+      $('confirm').checked = false;
+      preferences().catch(() => notice('偏好保存失败'));
+    };
+  $('logout').onclick = () => {
+    operation?.abort();
+    tracking?.abort();
+    client.logout();
+    busy = false;
+    authorized = false;
+    $('authorize').hidden = true;
+    $('authorize').removeAttribute('href');
+    $('account').textContent = '尚未登录';
+    $('credentials-status').textContent = '';
+    update();
+  };
+  $('login').onclick = async () => {
+    const active = controller();
+    busy = true;
+    update();
+    notice('');
+    try {
+      const login = await client.startLogin(active.signal);
+      active.signal.throwIfAborted();
+      openLink($('authorize'), login.url);
+      $('authorize').hidden = false;
+      $('account').textContent = '请在浏览器登录并确认本人账号（五分钟内有效）';
+      await host.open(login.url).catch(() => {});
+      const start = Date.now();
+      while (!(await client.pollLogin(login, active.signal))) {
+        if (Date.now() - start > 300000) throw Error('登录等待超时，请重新授权');
+        await delay(2000, active.signal);
+      }
+      $('authorize').hidden = true;
+      $('authorize').removeAttribute('href');
+      $('account').textContent = '已登录 · 使用本人凭据';
+      await credentials(active.signal);
+    } catch (e) {
+      if (!active.signal.aborted) notice(e.message);
+    } finally {
+      if (operation === active) {
+        $('authorize').hidden = true;
+        $('authorize').removeAttribute('href');
+        busy = false;
+        update();
+      }
+    }
+  };
+  $('check').onclick = async () => {
+    const active = controller();
+    busy = true;
+    update();
+    try {
+      await credentials(active.signal);
+      notice('凭据状态已刷新');
+    } catch (e) {
+      if (!active.signal.aborted) notice(e.message);
+    } finally {
+      if (operation === active) {
+        busy = false;
+        update();
+      }
+    }
+  };
+  $('generate').onclick = async () => {
+    if (busy) return;
+    const active = controller();
+    busy = true;
+    update();
+    notice('正在提交生成任务…');
+    try {
+      if (!selected?.fileKey && !$('confirm').checked) throw Error('请确认稿件链接属于当前文件');
+      const source = designSource($('link').value, selected);
+      const session = await client.generate(
+        { source, target: $('target').value, requirement: $('requirement').value },
+        active.signal,
+      );
+      active.signal.throwIfAborted();
+      showSession(session);
+      await preferences().catch(() => notice('任务已创建，但上次会话入口未保存，请保留在线链接'));
+      notice('任务已创建，关闭插件不会停止生成');
+      void follow();
+    } catch (e) {
+      if (!active.signal.aborted) notice(e.message);
+    } finally {
+      if (operation === active) {
+        busy = false;
+        update();
+      }
+    }
+  };
+  $('reconnect').onclick = follow;
+  try {
+    const stored = cleanSettings(await host.load());
+    const prefs = stored.platformOrigin === client.origin ? stored : cleanSettings();
+    $('link').value = prefs.link;
+    $('target').value = prefs.target;
+    if (prefs.lastSession) showSession(prefs.lastSession);
+    await selection();
+    host.subscribe((value) => {
+      selection(value).catch((e) => notice(e.message));
+    });
+    update();
+  } catch (e) {
+    notice(e.message);
+  }
+}

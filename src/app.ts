@@ -4,6 +4,7 @@ import { registerHttpHooks } from '@/hooks/http/index';
 import { registerTools } from '@/hooks/tools/index';
 import { registerLoginRoute } from '@/hooks/http/auth';
 import { registerCliAuth } from '@/hooks/http/cliAuth';
+import { registerFigmaPluginCors } from '@/hooks/http/figmaPluginCors';
 import { registerPublicHome } from '@/hooks/http/publicHome';
 import { projectConfig } from '@/config/project';
 import fastifyStatic from '@fastify/static';
@@ -30,6 +31,7 @@ export async function createApp(): Promise<FastifyInstance> {
   });
   await registerTools(app);
   registerHttpHooks(app);
+  registerFigmaPluginCors(app);
   registerLoginRoute(app);
   registerCliAuth(app);
   app.get('/health', async () => ({ status: 'ok' }));

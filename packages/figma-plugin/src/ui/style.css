@@ -1,0 +1,202 @@
+:root {
+  font:
+    13px/1.55 Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--figma-color-text, #243047);
+  background: var(--figma-color-bg, #f5f7fb);
+  color-scheme: light dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+main {
+  width: 100%;
+  min-width: 0;
+  padding: 18px;
+  max-width: 840px;
+  margin: auto;
+}
+header,
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+header {
+  margin-bottom: 16px;
+}
+.badge {
+  color: #4673da;
+  font-size: 18px;
+  font-weight: 750;
+}
+.card {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 15px;
+  margin: 12px 0;
+  border: 1px solid var(--figma-color-border, #dfe5ef);
+  border-radius: 12px;
+  background: var(--figma-color-bg-secondary, transparent);
+}
+strong {
+  font-size: 14px;
+}
+.hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--figma-color-text-secondary, #748198);
+  font-size: 12px;
+  margin: 8px 0;
+}
+label {
+  display: block;
+  margin: 10px 0 12px;
+  font-weight: 550;
+}
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  border: 1px solid var(--figma-color-border, #cfd7e7);
+  border-radius: 7px;
+  color: inherit;
+  background: var(--figma-color-bg, transparent);
+}
+input,
+select,
+textarea {
+  display: block;
+  width: 100%;
+  padding: 9px;
+  margin-top: 6px;
+}
+textarea {
+  resize: vertical;
+}
+button {
+  padding: 7px 12px;
+  cursor: pointer;
+}
+button.text {
+  border: 0;
+  color: #4977da;
+  padding: 4px 6px;
+}
+button.primary {
+  width: 100%;
+  padding: 11px;
+  background: #416bc8;
+  color: white;
+  border: 0;
+  font-weight: 650;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+a {
+  color: #4c7ada;
+  overflow-wrap: anywhere;
+}
+#selection {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+#notice {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+#events {
+  padding-left: 17px;
+  max-height: 200px;
+  overflow: auto;
+}
+#events li {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.row strong {
+  min-width: 0;
+}
+[hidden] {
+  display: none !important;
+}
+:focus-visible {
+  outline: 2px solid #708fe0;
+  outline-offset: 2px;
+}
+@media (max-width: 340px) {
+  main {
+    padding: 10px;
+  }
+  .card {
+    padding: 11px;
+  }
+  .row {
+    flex-wrap: wrap;
+  }
+}
+
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.confirm input {
+  width: auto;
+  margin: 0;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.brand-logo {
+  display: inline-flex;
+  flex: none;
+}
+.brand-logo svg {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+#connection-status,
+#platform-address {
+  overflow-wrap: anywhere;
+}
+#connection-status {
+  margin: 8px 0;
+}
+a.authorize {
+  display: block;
+  padding: 10px;
+  border-radius: 7px;
+  background: #416bc8;
+  color: white;
+  text-align: center;
+  text-decoration: none;
+}
+
+#session-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row {
+  flex-wrap: wrap;
+}
