@@ -24,7 +24,8 @@ const declarations = import.meta.glob(
     '../../../node_modules/react-native/**/*.d.ts',
     '../../../node_modules/@react-native/virtualized-lists/**/*.d.ts',
   ],
-  { query: '?raw', import: 'default', eager: true },
+  // Vite 默认忽略 node_modules；这里显式包含依赖中的真实类型声明。
+  { query: '?raw', import: 'default', eager: true, exhaustive: true },
 ) as Record<string, string>;
 const libraries = Object.entries(declarations).map(([filename, content]) => ({
   filePath: `file://${filename.slice(filename.indexOf('/node_modules/'))}`,
