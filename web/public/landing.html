@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="PixelPrint，让 Figma 设计稿成为可运行的页面代码。选择本地 Skill，或使用开源工作台，在浏览器中生成、预览并持续迭代 H5 与 React Native 页面。"
+      content="PixelPrint，将 Figma 设计稿转为页面源码。通过网页、CLI 或 Figma 插件发起生成，在工作区预览、持续修改并下载 H5 与 React Native 源码。"
     />
     <meta name="theme-color" content="#f7f8fc" />
     <meta property="og:title" content="PixelPrint · 从设计到实现" />
@@ -26,7 +26,7 @@
         ><span class="brand-label">DESIGN TO CODE</span></a
       >
       <nav aria-label="主导航">
-        <a href="#workflow">怎么使用</a
+        <a href="#access">接入方式</a><a href="#workflow">怎么使用</a
         ><a
           href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/使用指南.md"
           target="_blank"
@@ -49,9 +49,8 @@
           <p class="eyebrow"><span class="status-dot"></span> Figma 设计稿 → 页面源码</p>
           <h1 id="hero-title">把设计稿，<br />做成能用的<span class="ink-blue">页面。</span></h1>
           <p class="hero-description">
-            贴入 Figma 链接，生成页面并查看运行效果。<br
-              class="desktop-break"
-            />继续对话改交互，也能直接编辑、保存版本、下载源码。
+            从网页、终端或设计插件发起生成。<br class="desktop-break" />
+            在同一工作区预览、继续修改，或把源码带回自己的项目。
           </p>
           <div class="hero-actions">
             <a class="button button-blue" href="/workbench"
@@ -138,6 +137,75 @@
         <span class="strip-line"></span>
         <div><span class="strip-symbol">↗</span> 持续迭代</div>
       </div>
+      <section class="access-section section wrap" id="access" aria-labelledby="access-title">
+        <div class="section-heading">
+          <p class="eyebrow text-blue">网页 · CLI · 设计插件</p>
+          <h2 id="access-title">从你习惯的地方开始。</h2>
+          <p>在浏览器里创作，在终端里调用，或直接从设计画板发起。</p>
+        </div>
+        <div class="access-grid">
+          <article class="access-card">
+            <div class="access-label">
+              <span class="access-symbol" aria-hidden="true">▣</span> WEB WORKSPACE
+            </div>
+            <h3>打开网页，直接开始。</h3>
+            <p>
+              贴入设计稿链接，用对话完善页面。在线查看源码、编译预览，与团队共同迭代和保存版本。
+            </p>
+            <a href="/workbench">进入在线工作台 <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="access-card">
+            <div class="access-label">
+              <span class="access-symbol" aria-hidden="true">&gt;_</span> COMMAND LINE
+            </div>
+            <h3>在终端调用，源码落地。</h3>
+            <p>
+              用命令提交设计稿和补充需求，跟随生成进度、继续原会话；完成后把源码下载到本地项目目录。
+            </p>
+            <a
+              href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/CLI与Figma插件.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >查看 CLI 指南 <span aria-hidden="true">↗</span></a
+            >
+          </article>
+          <article class="access-card">
+            <div class="access-label">
+              <span class="access-symbol" aria-hidden="true">◇</span> Figma
+            </div>
+            <h3>选中画板，发起生成。</h3>
+            <p>
+              在 Figma 中选中画板，补充需求并提交生成。在插件里查看进度，再打开网页会话核对效果。
+            </p>
+            <a
+              href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/CLI与Figma插件.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >查看插件指南 <span aria-hidden="true">↗</span></a
+            >
+          </article>
+        </div>
+        <div class="access-continuity">
+          <div class="access-terminal" aria-label="CLI 安装与生成命令示例">
+            <div class="access-terminal-label">终端调用 · 命令示例</div>
+            <pre><code><span class="shell-prompt">$</span> npm install -g @double-coding/pixelprint-cli
+<span class="shell-prompt">$</span> pixelprint login
+<span class="shell-prompt">$</span> pixelprint generate '&lt;Figma链接&gt;' \
+    --target h5 --out ./generated-page
+<span class="shell-prompt">$</span> pixelprint chat '&lt;会话ID&gt;' '调整按钮交互'</code></pre>
+          </div>
+          <div class="access-connection">
+            <h3>换个入口，<br />同一个任务接着做。</h3>
+            <p>
+              CLI
+              和插件把任务提交到平台执行。用同一账号打开对应工作区，就能继续对话、检查预览和下载源码。关闭终端或插件，后台任务仍会继续。
+            </p>
+            <p class="access-setup">
+              登录同一个平台账号，先配置本人的模型连接与 Figma 凭据；CLI 和插件可直接复用。
+            </p>
+          </div>
+        </div>
+      </section>
       <section class="workflow section wrap" id="workflow" aria-labelledby="workflow-title">
         <div class="section-heading">
           <p class="eyebrow text-blue">从设计到实现</p>
@@ -205,9 +273,9 @@
       <section class="versions-section" id="versions" aria-labelledby="versions-title">
         <div class="wrap section">
           <div class="section-heading">
-            <p class="eyebrow text-blue">同一个 PixelPrint，两种工作方式</p>
-            <h2 id="versions-title">选择适合你的起点。</h2>
-            <p>喜欢在本地开发，还是希望打开浏览器就能开始？</p>
+            <p class="eyebrow text-blue">本地 Skill 与平台服务</p>
+            <h2 id="versions-title">选择适合你的执行方式。</h2>
+            <p>在自己的编码工具中使用 Skill，或通过网页、CLI、插件把任务交给平台。</p>
           </div>
           <div class="version-grid">
             <article class="version-card local-card">
@@ -240,7 +308,7 @@
                 ><span class="version-kicker">COMMUNITY · SELF-HOST</span>
               </div>
               <h3>开源服务版</h3>
-              <p class="version-lead">在浏览器里，<br />生成、预览和修改。</p>
+              <p class="version-lead">通过多个入口，<br />连接同一工作区。</p>
               <p class="version-description">
                 用工作区与会话组织创作，在线预览、编辑和保存作品；也可以部署到自己的服务器。
               </p>
@@ -272,6 +340,19 @@
           <p>先选一种方式，<br />让第一个页面跑起来。</p>
         </div>
         <div class="faq-list">
+          <details>
+            <summary>CLI 和设计插件怎样开始使用？<span aria-hidden="true">+</span></summary>
+            <p>
+              CLI 按指南安装并登录后即可提交任务。Figma
+              插件按开发插件方式构建和导入；安装与个人凭据配置步骤见<a
+                href="https://github.com/double-coding-lab/PixelPrintService/blob/main/docs/CLI与Figma插件.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                >插件使用指南</a
+              >。
+            </p>
+          </details>
+
           <details>
             <summary>需要自己提供模型吗？<span aria-hidden="true">+</span></summary>
             <p>
