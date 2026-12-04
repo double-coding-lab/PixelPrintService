@@ -1,3 +1,4 @@
+import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import fs from 'node:fs/promises';
