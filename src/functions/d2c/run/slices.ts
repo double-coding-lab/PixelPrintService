@@ -26,13 +26,25 @@ const entrySchema = z.object({
   sizeWarning: z.string().nullable(),
   sharedFrom: z.string().optional(),
   sharedFromReason: z.string().optional(),
+  supplemental: z.boolean().optional(),
+  fingerprint: z.string().optional(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  size: z.number().int().positive().optional(),
 });
 type Entry = z.infer<typeof entrySchema>;
 const checkpointSchema = z.object({
   scope: z.string(),
   design: sliceDesignSchema.optional(),
   entries: z.array(
-    z.object({ entry: entrySchema, sha256: z.string(), size: z.number().positive() }),
+    z.object({
+      entry: entrySchema,
+      sha256: z.string(),
+      size: z.number().positive(),
+      fingerprint: z.string().optional(),
+    }),
   ),
 });
 
@@ -122,7 +134,7 @@ export async function prepareSlices(options: {
     );
     const root = response?.nodes?.[node]?.document as FigmaSliceNode | undefined;
     if (!root || root.id !== node) throw invalid('fetch_node', 'NODE_MISSING', node, bytes);
-    return { root, revision: response.lastModified ?? response.version ?? null };
+    return { root, revision: [response.version ?? null, response.lastModified ?? null] };
   }
   await progress('fetching');
   const current = await fetchTree(fileKey, nodeId);
@@ -176,10 +188,40 @@ export async function prepareSlices(options: {
       'server-slices-v1',
       options.scope,
       design,
-      current,
+      { root: current.root, revision: current.revision[1] ?? current.revision[0] },
       baseline ?? null,
       plan,
       outDir,
+    ]),
+  );
+  // Ancestor properties may affect rendering; sibling subtrees do not invalidate an export.
+  const nodeInputs = new Map<string, unknown>();
+  /** Include rendering ancestors and the full exported subtree, excluding sibling subtrees. */
+  function indexNodes(node: FigmaSliceNode, ancestors: unknown[] = []) {
+    const { children: _children, ...properties } = node;
+    nodeInputs.set(node.id, [ancestors, node]);
+    for (const child of node.children ?? []) indexNodes(child, [...ancestors, properties]);
+  }
+  indexNodes(current.root);
+  const hasRevision = current.revision.some(
+    (value) => typeof value === 'string' && value.length > 0,
+  );
+  const fingerprints = new Map(
+    plan.items.map((item) => [
+      item.nodeId,
+      hash(
+        JSON.stringify([
+          'server-slice-v2',
+          options.scope,
+          design,
+          target,
+          current.revision,
+          outDir,
+          item,
+          nodeInputs.get(item.nodeId),
+          { format: 'png', scale: 2, use_absolute_bounds: true },
+        ]),
+      ),
     ]),
   );
   let previous: z.infer<typeof checkpointSchema>['entries'] = [];
@@ -189,7 +231,12 @@ export async function prepareSlices(options: {
         await fs.readFile(await resolveWorkspacePath(options.workspace, partialPath), 'utf8'),
       ),
     );
-    if (parsed.scope === scope) previous = parsed.entries;
+    // Legacy checkpoints remain usable only for the exact full-tree scope.
+    previous = parsed.entries.filter((item) =>
+      item.fingerprint
+        ? hasRevision && item.fingerprint === fingerprints.get(item.entry.nodeId)
+        : hasRevision && parsed.scope === scope,
+    );
   } catch (error) {
     options.signal.throwIfAborted();
     if (
@@ -199,6 +246,117 @@ export async function prepareSlices(options: {
     )
       throw error;
   }
+  const manifestPath = `${prefix}/slice-manifest-${options.slug}.json`;
+  // Preserve materialized history separately. Bytes prove integrity, not that an
+  // old export still represents the current design or export recipe.
+  const retained: Entry[] = [];
+  const historical: Entry[] = [];
+  try {
+    const old = JSON.parse(
+      await fs.readFile(await resolveWorkspacePath(options.workspace, manifestPath), 'utf8'),
+    );
+    {
+      const sameDesign =
+        !old.design || designTarget(old.design.figmaUrl).figmaUrl === target.figmaUrl;
+      const theme = old.themes?.find((theme: { slug: string }) => theme.slug === options.slug);
+      for (const { raw, history } of [
+        ...(theme?.entries ?? []).map((raw: unknown) => ({ raw, history: false })),
+        ...(old.history?.entries ?? []).map((raw: unknown) => ({ raw, history: true })),
+      ]) {
+        // Supplemental exports and legacy manifests may have no geometry fields.
+        const entry = entrySchema.parse({
+          parentName: null,
+          renderWidth: null,
+          renderHeight: null,
+          bboxWidth: null,
+          bboxHeight: null,
+          sizeWarning: null,
+          ...(raw as Record<string, unknown>),
+        });
+        const relative = assertArtifactPath(entry.filepath);
+        if (path.posix.basename(relative) !== entry.filename) continue;
+        try {
+          const bytes = await fs.readFile(await resolveWorkspacePath(options.workspace, relative));
+          if (
+            bytes.length > 0 &&
+            (old.design || nodeInputs.has(entry.nodeId)) &&
+            (!entry.sha256 || entry.sha256 === hash(bytes)) &&
+            (!entry.size || entry.size === bytes.length)
+          )
+            (history || !sameDesign ? historical : retained).push({
+              ...entry,
+              sha256: hash(bytes),
+              size: bytes.length,
+            });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+    }
+  } catch (error) {
+    if (
+      !(error instanceof z.ZodError) &&
+      !(error instanceof SyntaxError) &&
+      (error as NodeJS.ErrnoException).code !== 'ENOENT'
+    )
+      throw error;
+  }
+  try {
+    const exports = JSON.parse(
+      await fs.readFile(
+        await resolveWorkspacePath(options.workspace, `${prefix}/image-exports.json`),
+        'utf8',
+      ),
+    );
+    for (const exported of exports.images ?? []) {
+      if (typeof exported.nodeId !== 'string' || !nodeInputs.has(exported.nodeId)) continue;
+      const relative = assertArtifactPath(exported.path);
+      if (
+        path.posix.dirname(relative) !== outDir ||
+        retained.some((entry) => entry.filepath === relative)
+      )
+        continue;
+      try {
+        const bytes = await fs.readFile(await resolveWorkspacePath(options.workspace, relative));
+        if (!bytes.length) continue;
+        retained.push({
+          nodeId: exported.nodeId,
+          name: exported.nodeId,
+          filename: path.posix.basename(relative),
+          filepath: relative,
+          supplemental: true,
+          parentName: null,
+          renderWidth: null,
+          renderHeight: null,
+          bboxWidth: null,
+          bboxHeight: null,
+          sizeWarning: null,
+          sha256: hash(bytes),
+          size: bytes.length,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw error;
+  }
+  for (const entry of retained) {
+    if (
+      entry.fingerprint &&
+      entry.fingerprint === fingerprints.get(entry.nodeId) &&
+      hasRevision &&
+      !previous.some((old) => old.entry.nodeId === entry.nodeId)
+    ) {
+      previous.push({
+        entry,
+        sha256: entry.sha256!,
+        size: entry.size!,
+        fingerprint: entry.fingerprint,
+      });
+    }
+  }
   const entries: Entry[] = [];
   const saved: typeof previous = [];
   const contents = new Map<string, Entry>();
@@ -206,8 +364,19 @@ export async function prepareSlices(options: {
   let failure: unknown;
   /** 成功项已持久化后才记录断点；重启恢复时逐项复核图片摘要。 */
   async function checkpoint(entry: Entry, bytes: Buffer) {
+    entry = {
+      ...entry,
+      sha256: hash(bytes),
+      size: bytes.length,
+      fingerprint: fingerprints.get(entry.nodeId),
+    };
     entries.push(entry);
-    saved.push({ entry, sha256: hash(bytes), size: bytes.length });
+    saved.push({
+      entry,
+      sha256: hash(bytes),
+      size: bytes.length,
+      fingerprint: fingerprints.get(entry.nodeId),
+    });
     const processed = new Set(saved.map((item) => item.entry.nodeId));
     await options.saveText(
       partialPath,
@@ -222,12 +391,24 @@ export async function prepareSlices(options: {
   }
   /** 即使第一张导出失败，恢复时也保留 slug 的设计归属，避免另一主题覆盖同目录。 */
   await options.saveText(partialPath, JSON.stringify({ scope, design, entries: previous }));
+  // Revoke the previous current ledger before network/export work. If interrupted,
+  // its paths remain historical and cannot pass IMG reconciliation as current.
+  await options.saveText(
+    manifestPath,
+    JSON.stringify({
+      design,
+      currentEntriesVersion: 2,
+      history: { entries: [...retained, ...historical] },
+      themes: [{ slug: options.slug, outDir, hit: 0, miss: total, confirmed: true, entries: [] }],
+    }),
+  );
   await progress('exporting');
   for (const item of plan.items) {
     await guard();
     const destination = assertArtifactPath(`${outDir}/${item.filename}.png`);
     const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null;
     const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null;
+    // Keep HEAD's existing within-batch list-isomorphic optimization unchanged.
     const group =
       item.listAncestor && item.imageRefKey && bbW !== null
         ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}`
@@ -326,8 +507,21 @@ export async function prepareSlices(options: {
     if (group) groups.set(group, entry);
   }
   await progress('saving');
+  const completedCount = entries.length;
+  const paths = new Set(entries.map((entry) => entry.filepath));
+  // History is not consumed by reconcile, inspectSliceManifest, or storeSliceCache.
+  // Drop records whose path has just been replaced; keep the rest for auditing.
+  const history = [
+    ...new Map(
+      [...retained, ...historical]
+        .filter((entry) => !paths.has(entry.filepath))
+        .map((entry) => [JSON.stringify([entry.nodeId, entry.filepath, entry.sha256]), entry]),
+    ).values(),
+  ];
   const manifest = {
     design,
+    currentEntriesVersion: 2,
+    history: { entries: history },
     generatedAt: new Date().toISOString(),
     mode: baseline ? 'aligned-to-base' : 'standalone',
     compression,
@@ -336,14 +530,14 @@ export async function prepareSlices(options: {
         slug: options.slug,
         outDir,
         hit: entries.length,
-        miss: total - entries.length,
+        miss: total - completedCount,
         confirmed: true,
         entries,
       },
     ],
   };
-  await options.saveText(`${prefix}/slice-manifest-${options.slug}.json`, JSON.stringify(manifest));
+  await options.saveText(manifestPath, JSON.stringify(manifest));
   if (failure) throw failure;
-  if (entries.length !== total) throw invalid('manifest', 'MANIFEST_INCOMPLETE');
-  return { reused: previous.length > 0, total, manifest };
+  if (completedCount !== total) throw invalid('manifest', 'MANIFEST_INCOMPLETE');
+  return { reused: reused > 0, total: entries.length, manifest };
 }
