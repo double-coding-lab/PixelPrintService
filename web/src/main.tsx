@@ -29,6 +29,7 @@ import './workspace/designReference.css';
 import './workspace/messageQueue.css';
 import './workspace/conversationRound.css';
 import './workspace/previewPanel.css';
+import './workspace/failureNotice.css';
 import './workspace/phonePreview.css';
 import './workspace/previewInspector.css';
 import './workspace/subagents.css';

@@ -1,0 +1,62 @@
+.failure-notice {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e8e9ed;
+  border-left: 3px solid #c98c88;
+  border-radius: 8px;
+  background: #fafafa;
+  color: #4c5563;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.failure-notice-warning {
+  border-left-color: #c4a267;
+}
+.failure-notice-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.failure-notice-heading > .icon {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  color: #a56662;
+}
+.failure-notice-warning .failure-notice-heading > .icon {
+  color: #94743c;
+}
+.failure-notice-heading strong {
+  font-weight: 500;
+}
+.failure-notice-suggestion {
+  margin: 3px 0 0 23px;
+  color: #687281;
+  font-size: 12px;
+}
+.failure-notice-details {
+  margin: 5px 0 0 23px;
+  font-size: 12px;
+}
+.failure-notice-details > summary {
+  width: fit-content;
+  color: #687281;
+  cursor: pointer;
+}
+.failure-notice-details > summary:hover {
+  color: #385ca0;
+}
+.failure-notice-details > summary:focus-visible {
+  outline: 2px solid #4a70c5;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+.failure-notice-details .failure-details {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #e8e9ed;
+  color: #687281;
+  font-size: 12px;
+}

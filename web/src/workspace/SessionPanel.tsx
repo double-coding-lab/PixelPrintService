@@ -1,4 +1,4 @@
-import { scriptFailureFacts } from '../../../src/shared/failureDetails';
+import FailureNotice from './FailureNotice';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
@@ -105,25 +105,11 @@ export function TimelineEvent({
     );
   if (!failure) return <span className="event-content">{describeEvent(entry)}</span>;
   return (
-    <Alert
-      type={failure.requiresUser ? 'warning' : 'error'}
-      showIcon
+    <FailureNotice
+      failure={failure}
       title={describeEvent(entry)}
-      description={
-        <div className="failure-details">
-          {failure.tool && <div>工具：{failure.tool}</div>}
-          {failure.command && <div>命令：{failure.command}</div>}
-          {failure.statusCode !== undefined && <div>状态码：{failure.statusCode}</div>}
-          {scriptFailureFacts(failure).map(([label, value]) => (
-            <div key={label}>
-              {label}：{value}
-            </div>
-          ))}
-          <div>建议：{failure.suggestion}</div>
-          <div>排查编号：{failure.errorId ?? '未提供'}</div>
-          {failure.runId && <div>runId：{failure.runId}</div>}
-        </div>
-      }
+      toolLabel={failure.tool ? failure.tool : undefined}
+      onLayoutChange={onLayoutChange}
     />
   );
 }
