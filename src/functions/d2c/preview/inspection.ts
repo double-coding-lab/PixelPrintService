@@ -1,3 +1,4 @@
+import { participates } from './sourcePaths';
 import { defaultFontFaces, fontFacesSchema } from '@/config/fontFaces';
 import { previewCaptureFingerprint, previewCaptureRevision } from './fingerprint';
 import type { FontFace } from '@/config/fontFaces';
@@ -67,13 +68,26 @@ export function createPreviewInspection(input: {
       if (blocked.has(check.selector) || (check.container && blocked.has(check.container)))
         continue;
       for (const [property, code] of [
+        ['color', 'color_mismatch'],
         ['width', 'width_mismatch'],
         ['height', 'height_mismatch'],
         ['centerX', 'center_x_mismatch'],
         ['centerY', 'center_y_mismatch'],
         ['overflow', 'overflow'],
       ] as const) {
-        if (check[property] !== undefined && check[property] !== false && !layout.truncated)
+        if (
+          check[property] !== undefined &&
+          check[property] !== false &&
+          !layout.truncated &&
+          (property !== 'color' ||
+            layout.colors?.some(
+              (value) =>
+                value.selector === check.selector &&
+                value.expected === check.color?.toLowerCase() &&
+                value.matched &&
+                value.actual === value.expected,
+            ))
+        )
           layoutProblems.delete(`${entry}:${check.selector}:${code}`);
       }
     }
@@ -83,7 +97,7 @@ export function createPreviewInspection(input: {
       if (layoutProblems.size < 40 || layoutProblems.has(key))
         layoutProblems.set(
           key,
-          `实际布局未通过：${entry} ${issue.selector} ${issue.code}，预期 ${issue.expected}，实际 ${issue.actual} CSS px；定点修复后复验，不重扫设计稿。`,
+          `实际布局未通过：${entry} ${issue.selector} ${issue.code}，预期 ${issue.expected}，实际 ${issue.actual}${issue.code === 'color_mismatch' ? '' : ' CSS px'}；定点修复后复验，不重扫设计稿。`,
         );
     }
   }
@@ -183,7 +197,8 @@ export function createPreviewInspection(input: {
 
   return {
     /** 文件提交后合并唤醒；客户端关闭也不影响当前 Run 的后台预览。 */
-    changed() {
+    changed(file?: { path: string; kind: 'source' | 'asset' | 'internal' | 'attachment' }) {
+      if (file && !participates(file)) return;
       changeCount++;
       dirty = true;
       layoutProblems.clear();

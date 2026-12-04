@@ -199,13 +199,14 @@ function checkImageReconciliation(projectRoot, cacheKey, product) {
 }
 
 function parseArgv(argv) {
-  const args = { mode: null, dir: null, cacheKey: null, root: null, referenceText: new Set(), forceSkip: [] };
+  const args = { mode: null, dir: null, cacheKey: null, root: null, mainRoot: null, referenceText: new Set(), forceSkip: [] };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--block') { args.mode = 'block'; args.dir = argv[++i]; }
     else if (a === '--merge') { args.mode = 'merge'; args.dir = argv[++i]; }
     else if (a === '--cache-key') { args.cacheKey = argv[++i]; }
     else if (a === '--r21-reference-text') { args.referenceText.add(argv[++i]); }
+    else if (a === '--main-root') { args.mainRoot = argv[++i]; }
     else if (a === '--root') { args.root = argv[++i]; }
     else if (a === '--force-skip') {
       args.forceSkip = (argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -225,6 +226,7 @@ Usage:
   node check-rules.mjs --merge <pageDir>  --cache-key <fileKey>
   node check-rules.mjs --block <blockDir> --cache-key <fileKey> --force-skip R19,R20
 
+--main-root: 当前绑定主稿根(整页正向覆盖，参考缓存不扩展页面)
 --root: block 子树根 nodeId(局部化对账范围);缺省时 --block 模式自动从产物 data-node-id 推断(LCA)
 
 Rules (21 exit-1): R01-R06 R08 R09 R12 R14 R16-R21 R23 + RN01-RN04
@@ -243,6 +245,7 @@ function main() {
   const args = parseArgv(process.argv);
   if (!args.mode || !args.dir) fatal('missing --block <dir> or --merge <dir>');
   if (!args.cacheKey) fatal('missing --cache-key <fileKey>');
+  if (args.mode === 'merge' && args.root) fatal('--root is only valid for block');
 
   const productDir = path.resolve(args.dir);
   const product = loadProduct(productDir);
@@ -263,12 +266,28 @@ function main() {
   const cache = loadCache(projectRoot, args.cacheKey);
   if (cache.error) fatal(cache.error);
 
-  // 仅为有显式单根的区块保留反向核实结果；其他规则始终使用原子树。
+  // 参考仅提供已逐字核实的真实 TEXT 证据；保存完整对象供样式规则溯源。
+  // 裁剪后的主根/区块负责正向覆盖，不把参考根的未使用图片或文字变成必画。
   const referenceText = new Set();
-  if (args.mode === 'block' && args.root) {
-    for (const id of args.referenceText) {
-      if (Object.hasOwn(cache.nodes, id) && cache.nodes[id].type === 'TEXT') referenceText.add(id);
+  const referenceNodes = {};
+  for (const id of args.referenceText) {
+    if (Object.hasOwn(cache.nodes, id) && cache.nodes[id].type === 'TEXT') {
+      referenceText.add(id);
+      referenceNodes[id] = cache.nodes[id];
     }
+  }
+  if (args.mainRoot) {
+    if (!Object.hasOwn(cache.nodes, args.mainRoot)) fatal(`--main-root ${args.mainRoot} not found in cache`);
+    // 完整主树自带的后代才是正向事实源；单独 fetch 的区块分片可能覆盖全局
+    // _parentId，不能据此把真实主稿后代裁掉。
+    const primaryNodes = {};
+    const pending = [cache.nodes[args.mainRoot]];
+    while (pending.length) {
+      const node = pending.pop();
+      primaryNodes[node.id] = node;
+      if (Array.isArray(node.children)) pending.push(...node.children);
+    }
+    cache.nodes = primaryNodes;
   }
   const classMap = buildNodeIdToStyleKey(product.jsx);
 
@@ -327,7 +346,8 @@ function main() {
       continue;
     }
     try {
-      const hits = rule.check({ cache, product, config, classMap, referenceText: rule === R21 ? referenceText : undefined, mode: args.mode });
+      const evidenceCache = rule === R21 ? cache : { ...cache, nodes: { ...referenceNodes, ...cache.nodes } };
+      const hits = rule.check({ cache: evidenceCache, product, config, classMap, referenceText: rule === R21 ? referenceText : undefined, mode: args.mode });
       // severity=warning 的命中进 warnings 不阻断;其余进 violations
       for (const h of hits) {
         if (h.severity === 'warning') warnings.push({ rule: h.rule, reason: `${h.name}(${h.nodeId}): ${h.actual}`, detail: h });

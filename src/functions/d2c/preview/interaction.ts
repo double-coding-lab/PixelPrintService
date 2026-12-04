@@ -62,10 +62,31 @@ const expectations = [
     .strict(),
 ] as const;
 
-/** Bounded geometry assertions use CSS pixels in the existing screenshot viewport. */
+/** Only opaque six-digit sRGB expectations are accepted; no CSS expressions or property names. */
+const expectedColor = z
+  .string()
+  .length(7)
+  .regex(/^#[0-9a-fA-F]{6}$/);
+const channel = '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])';
+const actualColor = z.union([
+  z
+    .string()
+    .length(7)
+    .regex(/^#[0-9a-f]{6}$/),
+  z
+    .string()
+    .max(48)
+    .regex(
+      new RegExp(`^rgba\\(${channel}, ${channel}, ${channel}, (?:0(?:\\.[0-9]{1,16})?|1)\\)$`),
+    ),
+  z.literal('unsupported'),
+]);
+
+/** Bounded geometry and color assertions run in the existing screenshot viewport. */
 export const previewLayoutCheckSchema = z
   .object({
     selector,
+    color: expectedColor.optional(),
     width: z.number().finite().positive().max(24000).optional(),
     height: z.number().finite().positive().max(24000).optional(),
     container: selector.optional(),
@@ -77,7 +98,8 @@ export const previewLayoutCheckSchema = z
   .strict()
   .refine(
     (value) =>
-      (value.width !== undefined ||
+      (value.color !== undefined ||
+        value.width !== undefined ||
         value.height !== undefined ||
         value.centerX ||
         value.centerY ||
@@ -86,17 +108,35 @@ export const previewLayoutCheckSchema = z
   );
 export type PreviewLayoutCheck = z.infer<typeof previewLayoutCheckSchema>;
 
-/** Browser diagnostics expose bounded geometry only, never page text or stylesheets. */
+/** Fixed geometry and color evidence only; never page text or arbitrary CSS properties. */
 export const previewLayoutResultSchema = z
   .object({
     durationMs: z.number().finite().nonnegative().max(75000),
     checked: z.number().int().min(0).max(300),
     truncated: z.boolean(),
+    colors: z
+      .array(
+        z
+          .object({
+            selector,
+            expected: z
+              .string()
+              .length(7)
+              .regex(/^#[0-9a-f]{6}$/),
+            actual: actualColor,
+            matched: z.boolean(),
+          })
+          .strict()
+          .refine((value) => value.matched === (value.expected === value.actual)),
+      )
+      .max(32)
+      .optional(),
     issues: z
       .array(
         z
           .object({
             code: z.enum([
+              'color_mismatch',
               'width_mismatch',
               'height_mismatch',
               'center_x_mismatch',
@@ -107,10 +147,18 @@ export const previewLayoutResultSchema = z
               'overflow',
             ]),
             selector,
-            expected: z.number().finite().optional(),
-            actual: z.number().finite().optional(),
+            expected: z.union([z.number().finite(), expectedColor]).optional(),
+            actual: z.union([z.number().finite(), actualColor]).optional(),
           })
-          .strict(),
+          .strict()
+          .refine((value) =>
+            value.code === 'color_mismatch'
+              ? typeof value.expected === 'string' &&
+                typeof value.actual === 'string' &&
+                value.expected.toLowerCase() !== value.actual
+              : (value.expected === undefined || typeof value.expected === 'number') &&
+                (value.actual === undefined || typeof value.actual === 'number'),
+          ),
       )
       .max(40),
   })

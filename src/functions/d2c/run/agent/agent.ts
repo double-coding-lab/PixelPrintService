@@ -615,7 +615,8 @@ export async function runAgent(input: AgentRunInput): Promise<{
       },
       {
         name: 'delete_file',
-        description: '仅删除源码，图片等资源受保护。',
+        description:
+          '仅删除 list_files 中的源码文件。禁止删除 .d2c-cache 节点缓存、配置、图片或附件；缓存补全使用设计工具 fetch-node，不得通过删除缓存改变规则校验范围。',
         schema: z.object({ path: z.string() }),
       },
     ),
@@ -650,6 +651,26 @@ export async function runAgent(input: AgentRunInput): Promise<{
                 message:
                   '本轮属于已有代码的局部修改，采用 Agent 自证与最终预览验收。请核对同一修订的实际效果；涉及交互时执行真实操作和结果断言。',
               });
+            // 局部请求沿实际写入边界验收；已通过的本轮截图与规则回执直接复用。
+            if (mayUseLocalSelfCheck) {
+              const capture = input.tools.preview?.latestPassingCapture?.();
+              const directory = await input.tools.localRuleDirectory?.();
+              const sameScope =
+                directory && (path === directory || path === directory.split('/blocks/')[0]);
+              if (sameScope && capture && (await input.tools.localRulesPassed?.(capture.entry)))
+                return JSON.stringify({
+                  ok: true,
+                  scope: 'local',
+                  reused: true,
+                  entryPath: capture.entry,
+                  message:
+                    '本轮修改范围已有当前修订的规则通过回执与最终截图。核对本次要求后交付；新的具体缺陷再定点修复。',
+                });
+              if (directory && mode === 'merge' && path === directory.split('/blocks/')[0]) {
+                path = directory;
+                mode = 'block';
+              }
+            }
             return ruleDesignUrls.length
               ? input.tools.rules(path, mode, {
                   userDesignUrls: ruleDesignUrls,
@@ -1864,7 +1885,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             {
               name: 'inspect_preview',
               description:
-                '在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；合并后在最新修订完成一次整体截图验收，复用有效局部证据，不新增全量扫描。截图和动作结果不等于整页规则或视觉通过。',
+                '字色存疑时，用layoutChecks的color指定目标元素的设计色，同一次截图返回实际计算颜色及匹配结果；匹配后复用该修订结论，不通过改绿、改红试探或仅凭截图反复判色。需要区分文字节点与含烘焙文字的图片，不能用图片容器的color证明图片文字颜色。 在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；合并后在最新修订完成一次整体截图验收，复用有效局部证据，不新增全量扫描。截图和动作结果不等于整页规则或视觉通过。',
               schema: previewInspectionOptionsSchema.extend({
                 entryPath: z.string().max(512).nullish(),
               }),
@@ -2111,7 +2132,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         !backgroundDelegations.hasUnobserved() &&
         (selfCheck || (await input.tools.localRulesPassed?.(capture.entry)));
       const verification = ready
-        ? '当前源码修订已有最终截图。只核对最后截图与用户要求；如果一致，立即给出最终答复。具体发现问题时才修改或补验，并且只验证受影响的内容。'
+        ? '当前源码修订已有最终截图及本轮必要验收证据。只核对最后截图与用户要求；如果一致，立即给出最终答复。已经通过的字色计算结果和同修订截图直接复用，不因主观疑似偏白再改色测试；只有新的实际不匹配、漏项或用户补充才修改或补验，并且只验证受影响内容。'
         : '在实际运行预览中核对改动目标；局部修改优先对准包含全部改动和相邻受影响区域的截图。需要整页、共享布局或交互验证时保留相应覆盖，首次通过后复用同一修订的证据。';
       const inspectDirectly =
         input.tools.preview &&

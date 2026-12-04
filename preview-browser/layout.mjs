@@ -12,6 +12,7 @@ export function validLayoutChecks(checks, css) {
       Object.keys(check).every((key) =>
         [
           'selector',
+          'color',
           'width',
           'height',
           'container',
@@ -22,11 +23,16 @@ export function validLayoutChecks(checks, css) {
         ].includes(key),
       ) &&
       css(check.selector) &&
-      (check.width !== undefined ||
+      (check.color !== undefined ||
+        check.width !== undefined ||
         check.height !== undefined ||
         check.centerX ||
         check.centerY ||
         check.overflow) &&
+      (check.color === undefined ||
+        (typeof check.color === 'string' &&
+          check.color.length === 7 &&
+          /^#[0-9a-fA-F]{6}$/.test(check.color))) &&
       (check.width === undefined || (number(check.width, 24000) && check.width > 0)) &&
       (check.height === undefined || (number(check.height, 24000) && check.height > 0)) &&
       (check.tolerance === undefined || number(check.tolerance, 20)) &&
@@ -40,11 +46,25 @@ export function validLayoutChecks(checks, css) {
 
 /**
  * Runs in the existing opaque renderer immediately before raster capture. No DOM mutations,
- * scrolling, extra browsers or guessed CSS intentions: only explicit border-box assertions.
+ * scrolling, extra browsers or guessed CSS intentions: only explicit geometry and text-color assertions.
  */
 function auditLayout(checks) {
   const start = performance.now();
   const issues = [];
+  const colors = [];
+  /** Canonicalize only fixed sRGB serializations; preserve alpha rather than discarding it. */
+  const color = (value) => {
+    const match = /^rgba?\((\d{1,3}), (\d{1,3}), (\d{1,3})(?:, (0(?:\.[0-9]{1,16})?|1))?\)$/.exec(
+      value,
+    );
+    if (!match) return 'unsupported';
+    const channels = match.slice(1, 4).map(Number);
+    if (channels.some((value) => value > 255)) return 'unsupported';
+    const alpha = Number(match[4] ?? 1);
+    return alpha === 1
+      ? `#${channels.map((value) => value.toString(16).padStart(2, '0')).join('')}`
+      : `rgba(${channels.join(', ')}, ${alpha})`;
+  };
   let truncated = false;
   const add = (code, selector, expected, actual) => {
     if (issues.length >= 40) {
@@ -54,7 +74,12 @@ function auditLayout(checks) {
     issues.push({
       code,
       selector,
-      ...(expected === undefined ? {} : { expected, actual: Math.round(actual * 100) / 100 }),
+      ...(expected === undefined
+        ? {}
+        : {
+            expected,
+            actual: typeof actual === 'number' ? Math.round(actual * 100) / 100 : actual,
+          }),
     });
   };
   let invalidInput = false;
@@ -97,14 +122,22 @@ function auditLayout(checks) {
         add('not_visible', selector);
         return;
       }
-      return rect;
+      return { rect, element: first };
     } catch {
       invalidInput = true;
     }
   };
   for (const check of checks) {
-    const rect = resolve(check.selector);
-    if (!rect) continue;
+    const target = resolve(check.selector);
+    if (!target) continue;
+    const { rect, element } = target;
+    if (check.color !== undefined) {
+      const expected = check.color.toLowerCase();
+      const actual = color(getComputedStyle(element).color);
+      const matched = expected === actual;
+      colors.push({ selector: check.selector, expected, actual, matched });
+      if (!matched) add('color_mismatch', check.selector, expected, actual);
+    }
     const tolerance = check.tolerance ?? 3;
     const compare = (code, expected, actual) => {
       if (Math.abs(expected - actual) > tolerance) add(code, check.selector, expected, actual);
@@ -112,15 +145,15 @@ function auditLayout(checks) {
     if (check.width !== undefined) compare('width_mismatch', check.width, rect.width);
     if (check.height !== undefined) compare('height_mismatch', check.height, rect.height);
     if (check.overflow) {
-      const element = document.querySelector(check.selector);
       if (element.clientWidth > 0 && element.scrollWidth > element.clientWidth + tolerance)
         add('overflow', check.selector, element.clientWidth, element.scrollWidth);
       if (element.clientHeight > 0 && element.scrollHeight > element.clientHeight + tolerance)
         add('overflow', check.selector, element.clientHeight, element.scrollHeight);
     }
     if (check.centerX || check.centerY) {
-      const container = resolve(check.container);
-      if (!container) continue;
+      const parent = resolve(check.container);
+      if (!parent) continue;
+      const container = parent.rect;
       if (check.centerX)
         compare(
           'center_x_mismatch',
@@ -140,6 +173,7 @@ function auditLayout(checks) {
     durationMs: Math.round((performance.now() - start) * 100) / 100,
     checked: checks.length,
     issues,
+    ...(checks.some((check) => check.color !== undefined) ? { colors } : {}),
     truncated,
   };
 }

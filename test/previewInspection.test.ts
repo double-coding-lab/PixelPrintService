@@ -430,3 +430,148 @@ test('局部收尾证据来自改后的截图，源码再变更后失效', async
   assert.equal(inspection.tools.latestPassingCapture(), undefined);
   await inspection.close();
 });
+
+test('color failures clear only on measured matching color evidence; geometry remains independent', async () => {
+  let phase = 'mismatch';
+  const inspection = createPreviewInspection({
+    service: service(),
+    eid: 'employee',
+    sessionId: 'session',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async () => ({
+      image: Buffer.from('image'),
+      mimeType: 'image/png',
+      width: 375,
+      height: 900,
+      errors: [],
+      missingAssets: [],
+      truncated: false,
+      layout: {
+        checked: 1,
+        durationMs: 1,
+        truncated: phase === 'truncated',
+        colors:
+          phase === 'unmeasured'
+            ? []
+            : [
+                {
+                  selector: '#title',
+                  expected: '#17212b',
+                  actual: phase === 'mismatch' ? '#008000' : '#17212b',
+                  matched: phase !== 'mismatch',
+                },
+              ],
+        issues:
+          phase === 'mismatch'
+            ? [
+                {
+                  code: 'color_mismatch',
+                  selector: '#title',
+                  expected: '#17212b',
+                  actual: '#008000',
+                },
+                { code: 'width_mismatch', selector: '#title', expected: 100, actual: 40 },
+              ]
+            : phase === 'missing'
+              ? [{ code: 'not_found', selector: '#title' }]
+              : [],
+      },
+    }),
+  });
+  const options = { layoutChecks: [{ selector: '#title', color: '#17212B' }] };
+  const first = JSON.parse(await inspection.tools.inspect(undefined, options));
+  assert.equal(first.layout.colors[0].actual, '#008000');
+  assert.equal(inspection.problems().length, 2);
+  assert.ok(
+    inspection
+      .problems()
+      .find((value) => value.includes('color_mismatch') && !value.includes('CSS px')),
+  );
+  assert.ok(
+    inspection
+      .problems()
+      .find((value) => value.includes('width_mismatch') && value.includes('CSS px')),
+  );
+  phase = 'unmeasured';
+  await inspection.tools.inspect(undefined, options, { force: true });
+  assert.equal(inspection.problems().length, 2, 'no color measurement cannot clear a failure');
+  for (phase of ['truncated', 'missing']) {
+    await inspection.tools.inspect(undefined, options, { force: true });
+    assert.equal(inspection.problems().length, 2, phase);
+  }
+  phase = 'match';
+  const matched = JSON.parse(await inspection.tools.inspect(undefined, options, { force: true }));
+  assert.equal(matched.layout.colors[0].matched, true);
+  assert.equal(
+    inspection.problems().length,
+    1,
+    'measured color passes without clearing unchecked width',
+  );
+  assert.match(inspection.problems()[0], /width_mismatch/);
+  await inspection.tools.inspect(
+    undefined,
+    { layoutChecks: [{ selector: '#title', width: 100 }] },
+    { force: true },
+  );
+  assert.deepEqual(inspection.problems(), []);
+  await inspection.close();
+});
+
+/** 说明文档不参与构建，补充记录不应作废已取得的最终截图。 */
+test('最终截图后仅更新说明不触发重验，源码图片字体变动仍失效', async () => {
+  let captures = 0;
+  const inspection = createPreviewInspection({
+    service: service(),
+    userId: 'employee',
+    sessionId: 'session',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async () => {
+      captures++;
+      return {
+        image: Buffer.from('image'),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        errors: [],
+        missingAssets: [],
+        truncated: false,
+        coverage: {
+          mode: 'page',
+          documentHeight: 900,
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 900,
+          viewportHeight: 900,
+          nestedScroll: false,
+        },
+      };
+    },
+  });
+  inspection.changed({ path: 'pages/home/index.tsx', kind: 'source' });
+  await inspection.tools.inspect();
+  const pass = inspection.tools.latestPassingCapture?.();
+  assert.ok(pass);
+  for (const file of [
+    { path: 'pages/home/blocks/card/assets.txt', kind: 'source' as const },
+    { path: 'pages/home/README.md', kind: 'source' as const },
+    { path: '.d2c-cache/nodes/root.json', kind: 'internal' as const },
+  ]) {
+    inspection.changed(file);
+    assert.equal(await inspection.tools.needsInspection(), false);
+    assert.deepEqual(inspection.tools.latestPassingCapture?.(), pass);
+  }
+  assert.equal(captures, 1);
+  for (const file of [
+    { path: 'pages/home/styles.ts', kind: 'source' as const },
+    { path: 'assets/button.png', kind: 'asset' as const },
+    { path: 'assets/font.woff2', kind: 'asset' as const },
+  ]) {
+    inspection.changed(file);
+    assert.equal(await inspection.tools.needsInspection(), true);
+    assert.equal(inspection.tools.latestPassingCapture?.(), undefined);
+  }
+  await inspection.close();
+});

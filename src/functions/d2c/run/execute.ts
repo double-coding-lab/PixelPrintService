@@ -334,7 +334,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: relative, bytes: Buffer.byteLength(content) },
           );
           changed ||= !internal;
-          if (!internal) preview?.changed();
+          if (!internal) preview?.changed({ path: relative, kind: 'source' });
         },
         saveFlatPair: async (block, page) => {
           await boundary(
@@ -376,7 +376,7 @@ export async function executeGenerationRun(input: {
           );
           const url = assetUrl(locator);
           if (url) assetUrls[relative] = url;
-          preview?.changed();
+          preview?.changed({ path: relative, kind: 'asset' });
         },
         remove: async (relative) => {
           await boundary('STORAGE_FAILED', 'storage', async () => {
@@ -397,7 +397,7 @@ export async function executeGenerationRun(input: {
             }
           });
           changed = true;
-          preview?.changed();
+          preview?.changed({ path: relative, kind: 'source' });
         },
       }),
     );

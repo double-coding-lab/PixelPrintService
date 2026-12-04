@@ -31,7 +31,7 @@ type Report = {
 };
 
 /** 真实固定脚本只读合成设计缓存；可信切图清单从稳定文件恢复，不请求 Figma/Token/网络。 */
-async function fixture(t: TestContext, target: 'h5' | 'rn') {
+async function fixture(t: TestContext, target: 'h5' | 'rn', frozenChecker?: string) {
   const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'block-scope-')));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const workspace = path.join(directory, 'workspace');
@@ -46,7 +46,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
   );
   const script = path.join(bin, 'check-rules.mjs');
   const callsFile = path.join(directory, 'calls.ndjson');
-  const original = await fs.readFile(script, 'utf8');
+  const original = await fs.readFile(frozenChecker ?? script, 'utf8');
   // Observe both real script processes, including the temporary CDN view, without replacing checks.
   await fs.writeFile(
     script,
@@ -131,7 +131,11 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       throw error;
     }
   };
-  const check = async (mode: 'block' | 'merge', scoped = false): Promise<Report> => {
+  const check = async (
+    mode: 'block' | 'merge',
+    scoped = false,
+    extraArgs: string[] = [],
+  ): Promise<Report> => {
     const args = [
       script,
       `--${mode}`,
@@ -140,6 +144,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       'design',
     ];
     if (scoped) args.push('--root', rootNodeId);
+    args.push(...extraArgs);
     let output: string;
     try {
       output = (await execute(process.execPath, args, { cwd: workspace })).stdout;
@@ -687,7 +692,7 @@ for (const target of ['h5', 'rn'] as const) {
           .filter((v) => ids.includes(v.nodeId))
           .map((v) => v.nodeId)
           .sort(),
-        variant === 'real-block' ? ids : [],
+        ids,
         JSON.stringify(before),
       );
       const user = new HumanMessage({
@@ -778,7 +783,7 @@ for (const target of ['h5', 'rn'] as const) {
         `const bad=<${Tag} data-node-id="8:11">wrong</${Tag}>;`,
       );
       const bad = report(await tools.rules(product, mode, { userDesignUrls: [reference] }));
-      if (variant === 'real-block') assert.ok(bad.violations.some((v) => v.nodeId === '8:11'));
+      assert.ok(bad.violations.some((v) => v.nodeId === '8:11'));
       for (const call of (await f.calls()).slice(-2)) {
         const admitted = call.args.flatMap((arg, i) =>
           arg === '--r21-reference-text' ? [call.args[i + 1]] : [],
@@ -842,4 +847,179 @@ test('局部改动回执包含实际同步后的入口摘要，新资源引用�
   assert.equal(await tools.localSelfCheckEligible?.(), true);
   await tools.write(blockFile, blockCode.replace('2:1', '2:2'));
   assert.equal(await tools.localSelfCheckEligible?.(), false);
+});
+
+for (const target of ['h5', 'rn'] as const) {
+  test(`${target}: primary page coverage and explicit reference styles use separate node sets`, async (t) => {
+    const f = await fixture(t, target);
+    // A standalone fetched block overwrites the merged cache's parent pointer.
+    // It must not disconnect main-page descendants from positive coverage.
+    await f.write(
+      '.d2c-cache/design/nodes/2_1.json',
+      JSON.stringify({ _depth: null, node: f.design.children[0] }),
+    );
+    const refPath = '.d2c-cache/design/nodes/8_1.json';
+    const cache = JSON.stringify({
+      _depth: null,
+      node: {
+        id: '8:1',
+        type: 'FRAME',
+        name: 'reference',
+        children: [
+          {
+            id: '8:11',
+            type: 'TEXT',
+            name: 'reference label',
+            characters: 'Claim',
+            fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 } }],
+          },
+          { id: '8:12', type: 'TEXT', name: 'unused reference text', characters: 'Unused' },
+          { id: '8:13', type: 'RECTANGLE', name: 'img-unused', fills: [{ type: 'IMAGE' }] },
+        ],
+      },
+    });
+    await f.write(refPath, cache);
+    const tag =
+      target === 'h5'
+        ? '<span className="reference" data-node-id="8:11">Claim</span>'
+        : '<Text style={styles.reference} data-node-id="8:11">Claim</Text>';
+    await f.write(
+      block + '/index.tsx',
+      f.source.replace(/<(?:div|View) data-node-id="3:1"\/>/, tag),
+    );
+    const stylePath = block + (target === 'h5' ? '/index.scss' : '/styles.ts');
+    const style =
+      target === 'h5'
+        ? '.reference { color: #000000; }'
+        : "import { StyleSheet } from 'react-native'; export const styles = StyleSheet.create({ reference: { color: '#000000' } });";
+    await f.write(stylePath, style);
+    await f.write('.d2c-cache/block-paths.json', mapping(rootNodeId));
+    const { tools } = await f.runtime(undefined, false, [
+      { path: refPath, kind: 'internal', sha256: sha(cache) },
+    ]);
+    const reference = 'https://www.figma.com/design/design/?node-id=8-1';
+    for (const mode of ['block', 'merge'] as const) {
+      const product = mode === 'block' ? block : 'page';
+      const checked = report(await tools.rules(product, mode, { userDesignUrls: [reference] }));
+      assert.ok(
+        checked.violations.some((v) => v.rule === 'R06' && v.nodeId === '8:11'),
+        JSON.stringify(checked),
+      );
+      assert.ok(
+        !checked.violations.some((v) => ['8:12', '8:13'].includes(v.nodeId)),
+        'unused reference nodes are not required',
+      );
+      assert.ok(
+        !checked.violations.some((v) => v.rule === 'R21' && v.nodeId === '8:11'),
+        'real literal provenance survives block pruning',
+      );
+      if (mode === 'merge') {
+        assert.ok(
+          checked.violations.some((v) => v.rule === 'R02' && v.nodeId === '3:3'),
+          'main page image remains required',
+        );
+        assert.ok(
+          checked.violations.some((v) => v.rule === 'R21' && v.nodeId === '3:2'),
+          'main page text remains required',
+        );
+      }
+      for (const call of (await f.calls()).slice(-2)) {
+        assert.equal(call.args[call.args.indexOf('--main-root') + 1], '1:2');
+        assert.equal(call.args.includes('--root'), mode === 'block');
+      }
+    }
+    await f.write(stylePath, style.replace('#000000', '#ff0000'));
+    const passed = report(await tools.rules(block, 'block', { userDesignUrls: [reference] }));
+    assert.equal(passed.ok, true, JSON.stringify(passed));
+    await f.write(
+      block + '/index.tsx',
+      f.source
+        .replace('data-node-id="2:2"', '')
+        .replace(/<(?:div|View) data-node-id="3:1"\/>/, tag),
+    );
+    const missingPrimary = report(
+      await tools.rules('page', 'merge', { userDesignUrls: [reference] }),
+    );
+    assert.ok(
+      missingPrimary.violations.some((v) => v.rule === 'R21' && v.nodeId === '2:2'),
+      'a standalone block cache must not erase main descendants',
+    );
+    await f.write(
+      block + '/index.tsx',
+      f.source.replace(/<(?:div|View) data-node-id="3:1"\/>/, tag.replace('Claim', 'Wrong')),
+    );
+    const wrong = report(await tools.rules(block, 'block', { userDesignUrls: [reference] }));
+    assert.ok(wrong.violations.some((v) => v.rule === 'R21' && v.nodeId === '8:11'));
+  });
+}
+
+/** 真实旧冻结入口快照，依赖仍使用包内真实 RN 规则；不依赖测试时的 git HEAD。 */
+test('rn: frozen parser ignores main-root without changing legacy scope or provenance', async (t) => {
+  const legacy = path.resolve('test/fixtures/check-rules-rn-before-main-root.mjs');
+  const f = await fixture(t, 'rn', legacy);
+  const referencePath = '.d2c-cache/design/nodes/8_1.json';
+  const reference = JSON.stringify({
+    _depth: null,
+    node: {
+      id: '8:1',
+      type: 'FRAME',
+      children: [
+        { id: '8:11', type: 'TEXT', characters: 'Claim' },
+        { id: '8:12', type: 'TEXT', characters: 'Unused' },
+        { id: '8:13', type: 'RECTANGLE', name: 'img-reference', fills: [{ type: 'IMAGE' }] },
+      ],
+    },
+  });
+  await f.write(referencePath, reference);
+  await f.write(
+    block + '/index.tsx',
+    f.source.replace(
+      '</View>;}',
+      '<Text data-node-id="8:11">Claim</Text><View data-node-id="99:1"/></View>;}',
+    ),
+  );
+  const { tools } = await f.runtime(undefined, false, [
+    { path: referencePath, kind: 'internal', sha256: sha(reference) },
+  ]);
+  for (const mode of ['block', 'merge'] as const) {
+    const scoped = mode === 'block';
+    // Existing reference arguments are identical on both sides. Only main-root is new.
+    const existing = ['--r21-reference-text', '8:11'];
+    const baseline = await f.check(mode, scoped, existing);
+    const candidate = await f.check(mode, scoped, ['--main-root', '1:2', ...existing]);
+    assert.deepEqual(candidate, baseline, 'unknown option must not change any old rule evidence');
+    assert.equal(candidate.ok, false);
+    assert.ok(
+      candidate.violations.some((v) => v.rule === 'R21' && v.nodeId === '99:1'),
+      'fabricated ID remains rejected',
+    );
+    const checked = report(
+      await tools.rules(scoped ? block : 'page', mode, {
+        ...(scoped ? { rootNodeId } : {}),
+        userDesignUrls: ['https://www.figma.com/design/design/?node-id=8-1'],
+      }),
+    );
+    assert.equal(checked.ok, false, 'restored old package must not manufacture a passing report');
+    assert.deepEqual(
+      checked.violations.filter((v) => v.rule === 'R21'),
+      baseline.violations.filter((v) => v.rule === 'R21'),
+    );
+    if (!scoped) {
+      for (const nodeId of ['3:3', '8:13'])
+        assert.ok(
+          checked.violations.some((v) => v.rule === 'R02' && v.nodeId === nodeId),
+          'legacy whole-cache image coverage remains',
+        );
+      for (const nodeId of ['3:2', '8:12'])
+        assert.ok(
+          checked.violations.some((v) => v.rule === 'R21' && v.nodeId === nodeId),
+          'legacy whole-cache text coverage remains',
+        );
+    }
+    for (const call of (await f.calls()).slice(-2)) {
+      assert.equal(call.args[call.args.indexOf('--main-root') + 1], '1:2');
+      assert.equal(call.args.includes('--root'), scoped);
+      assert.equal(call.args.filter((arg) => arg === '--r21-reference-text').length, 1);
+    }
+  }
 });

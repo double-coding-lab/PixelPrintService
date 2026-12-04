@@ -126,6 +126,8 @@ export interface GenerationTools {
   onlyWroteBlock?(directory: string): Promise<boolean>;
   localRulesPassed?(entry: string): Promise<boolean>;
   localSelfCheckEligible?(): Promise<boolean>;
+  /** 当前轮次仅修改一个真实区块时返回其目录，页面及多区块修改保持原范围。 */
+  localRuleDirectory?(): Promise<string | undefined>;
   /** 仅计算绑定设计稿规则报告；保存由调用方沿用既有写权限和租约事务。 */
   scanRules?(relative: string, nodeId?: string): Promise<NativeRuleScanResult>;
   slices(

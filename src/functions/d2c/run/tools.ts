@@ -4,6 +4,7 @@ import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
 import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
 import { blockReferenceTextIds } from './ruleScan/referenceText';
+import { blockRuleScopeArgs } from './ruleScan/blockRuleScope';
 import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
 import { SliceDiagnosticError } from './sliceDiagnostics';
@@ -1237,7 +1238,32 @@ export async function createGenerationTools(input: {
     },
     /** 受保护图片先返回纠错；源码先提交删除再移除临时副本，存储异常仍终止。 */
     async remove(relative) {
-      validate(() => assertArtifactPath(relative));
+      // 参数与受保护路径交回模型纠正；真正的文件系统、存储和租约故障仍中止。
+      try {
+        if (normalizeRelativePath(relative) !== relative) throw new Error('noncanonical path');
+      } catch {
+        throw toolIssue(
+          'INVALID_ARGUMENT',
+          'VALIDATION_FAILED',
+          { stage: 'tool', tool: 'delete_file' },
+          {
+            path: relative.slice(0, 1024),
+            resource: false,
+            detail:
+              '删除路径须为文件列表中的完整相对路径，不接受目录、绝对路径或路径穿越。本次未删除文件。',
+          },
+        );
+      }
+      try {
+        assertArtifactPath(relative);
+      } catch {
+        throw toolIssue(
+          'FILE_DELETE_NOT_ALLOWED',
+          'VALIDATION_FAILED',
+          { stage: 'tool', tool: 'delete_file' },
+          { path: relative.slice(0, 1024), resource: false },
+        );
+      }
       if (relative.startsWith('design-reference/'))
         throw toolIssue('FILE_DELETE_NOT_ALLOWED', 'VALIDATION_FAILED', {
           stage: 'tool',
@@ -1886,7 +1912,7 @@ export async function createGenerationTools(input: {
       if (inferScope && !rootNodeId)
         throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
       let checkedMutation = mutation;
-      const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
+      const scopeArgs = blockRuleScopeArgs(mode, rootNodeId, defaultNode, cache);
       const bound = designs.current();
       let recoveryRoots: ReturnType<typeof designTarget>[] = [];
       const verified = new Set(fetchedRuleDesigns);
@@ -2399,6 +2425,23 @@ export async function createGenerationTools(input: {
             designs.current()?.figmaUrl === originalDesign &&
             JSON.stringify(input.assetUrls?.() ?? {}) === originalAssetUrls
           );
+        }),
+      localRuleDirectory: () =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          if (!input.trackLocalEditEvidence || designs.current()?.figmaUrl !== originalDesign)
+            return undefined;
+          const sources = [...ruleWritePaths].filter((file) => /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(file));
+          const directories = sources.map((file) => subagentBlockDirectory(file));
+          const directory = directories[0];
+          if (!directory || directories.some((value) => value !== directory)) return undefined;
+          // 新增素材不扩大源码改动范围；已有共享素材或块外文件被改动时保持完整检查。
+          for (const file of ruleWritePaths) {
+            if (file.startsWith(directory + '/')) continue;
+            const previous = input.savedFiles?.find((saved) => saved.path === file);
+            if (previous || !assetFiles.has(file)) return undefined;
+          }
+          return directory;
         }),
       localRulesPassed: (entry: string) =>
         runScriptAction(async () => {
