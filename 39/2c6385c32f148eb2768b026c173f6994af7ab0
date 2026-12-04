@@ -1,0 +1,25 @@
+test/previewLoadingBrowser.test.ts
+  s_e16f52fd1de115::t_03b739939a2cbe 228-234
+web/src/workspace/PhonePreview.tsx
+  s_e16f52fd1de115::t_ddeaeea0e6d6e7 9,103,107-120,164,196-216,227-233
+web/src/workspace/SessionPreviewPanel.tsx
+  s_e16f52fd1de115::t_5f6f51bb750e35 1-5,226
+web/src/workspace/phonePreview.css
+  s_e16f52fd1de115::t_97799832966962 2,65-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "392c6385c32f148eb2768b026c173f6994af7ab0",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
