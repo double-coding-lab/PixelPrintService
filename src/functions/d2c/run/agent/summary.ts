@@ -43,7 +43,7 @@ function failedResult(result: ToolMessage) {
 }
 
 /** 只在完整、连续、唯一配对的工具批次之外切分。歧义或缺回执从该批起保留原历史。 */
-function summaryBoundaries(messages: BaseMessage[]) {
+function summaryBoundaries(messages: BaseMessage[], localEdit = false) {
   const calls = new Map<string, number>();
   const results = new Map<string, number>();
   for (const message of messages) {
@@ -55,6 +55,9 @@ function summaryBoundaries(messages: BaseMessage[]) {
   }
   const safe = new Set([0]);
   let latest: { request: AIMessage; receipts: ToolMessage[] } | undefined;
+  let failed: typeof latest;
+  let visual: typeof latest;
+  const imageBatches: NonNullable<typeof latest>[] = [];
   let index = 0;
   while (index < messages.length) {
     const start = index;
@@ -81,6 +84,26 @@ function summaryBoundaries(messages: BaseMessage[]) {
       )
         break;
       latest = { request: message, receipts };
+      if (receipts.some(failedResult)) failed = latest;
+      if (
+        receipts.some(
+          (receipt) =>
+            Array.isArray(receipt.content) &&
+            receipt.content.some((block) => ['image_url', 'image'].includes(block.type)),
+        ) ||
+        (Array.isArray(message.content) &&
+          message.content.some((block) => ['image_url', 'image'].includes(block.type)))
+      )
+        imageBatches.push(latest);
+      if (
+        batch.some((call) => ['inspect_preview', 'build_preview'].includes(call.name)) ||
+        receipts.some(
+          (receipt) =>
+            Array.isArray(receipt.content) &&
+            receipt.content.some((block) => ['image_url', 'image'].includes(block.type)),
+        )
+      )
+        visual = latest;
       index += batch.length;
     }
     index++;
@@ -91,6 +114,19 @@ function summaryBoundaries(messages: BaseMessage[]) {
   if (latest?.receipts.some(failedResult)) {
     pinned.add(latest.request);
     for (const receipt of latest.receipts) pinned.add(receipt);
+  }
+  if (localEdit) {
+    for (const batch of [failed, visual, ...imageBatches]) {
+      if (!batch) continue;
+      pinned.add(batch.request);
+      for (const receipt of batch.receipts) pinned.add(receipt);
+    }
+    for (const message of messages)
+      if (
+        Array.isArray(message.content) &&
+        message.content.some((block) => ['image_url', 'image', 'input_image'].includes(block.type))
+      )
+        pinned.add(message);
   }
   return { safe, pinned };
 }
@@ -175,6 +211,8 @@ export function createContextSummary(input: {
   view?: (messages: BaseMessage[]) => BaseMessage[];
   /** 本次入口已授权的真实用户/委派消息；平台生成的 Human 通知不能推进边界。 */
   historicalSourceInputId?: string;
+  /** 局部任务仅降低继承历史的工作预算，不改变整轮请求数或模型硬预算。 */
+  localEdit?: boolean;
   /** 供可信调用方显式提供补充授权 ID；生产入口使用固定输入与 guidanceApplied，不猜测 Human 文案。 */
   historicalSourceBoundaryId?: (state: unknown) => string | undefined;
 }) {
@@ -320,7 +358,7 @@ export function createContextSummary(input: {
       let groups: ReturnType<typeof summaryBoundaries> | undefined;
       const protectedHistory = () => {
         if (!groups) {
-          groups = summaryBoundaries(request.messages);
+          groups = summaryBoundaries(request.messages, input.localEdit);
           for (const message of boundaries) groups.pinned.add(message);
           if (latestHuman) groups.pinned.add(latestHuman);
         }
@@ -366,10 +404,44 @@ export function createContextSummary(input: {
         ? [event.summaryMessage, ...prepared.slice(event.cutoffIndex)]
         : prepared;
       let view = input.view?.(preparedEffective) ?? preparedEffective;
-      const currentView = pin(view, event?.cutoffIndex ?? 0);
-      const tokens = estimateTokens(currentView.map((message) => message.toDict()));
-      const available = input.budget - (input.overhead?.() ?? input.budget * 0.4);
-      if (tokens < available * 0.7) return handler({ ...request, messages: currentView });
+      const hardAvailable = input.budget - (input.overhead?.() ?? input.budget * 0.4);
+      const admission = request.messages.findIndex(
+        (message) =>
+          HumanMessage.isInstance(message) && message.id === input.historicalSourceInputId,
+      );
+      const localHistory =
+        input.localEdit &&
+        admission > 0 &&
+        request.messages.filter((message) => message.id === input.historicalSourceInputId)
+          .length === 1;
+      const workingBudget = 24000;
+      let localCompaction = false;
+      /** 只数未保护的继承历史；恢复receipt后必须按新cutoff重算，不能用保护证据触发。 */
+      const chooseBudget = () => {
+        localCompaction = false;
+        const base = event?.cutoffIndex ?? 0;
+        const tokens = estimateTokens(pin(view, base).map((message) => message.toDict()));
+        if (localHistory && tokens < hardAvailable * 0.7) {
+          const { pinned } = protectedHistory();
+          const inherited = view.filter((_, index) => {
+            const originalIndex = base + index - (event ? 1 : 0);
+            const original = request.messages[originalIndex];
+            return original && originalIndex < admission && !pinned.has(original);
+          });
+          if (estimateTokens(inherited.map((message) => message.toDict())) > workingBudget * 0.7) {
+            localCompaction = true;
+            for (const message of request.messages.slice(admission)) pinned.add(message);
+            return Math.min(hardAvailable, workingBudget);
+          }
+        }
+        return hardAvailable;
+      };
+      let available = chooseBudget();
+      if (
+        estimateTokens(pin(view, event?.cutoffIndex ?? 0).map((message) => message.toDict())) <
+        available * 0.7
+      )
+        return handler({ ...request, messages: pin(view, event?.cutoffIndex ?? 0) });
       /** 已完成的摘要回执先于下一次生成保存，普通继续只复用严格匹配的覆盖范围。 */
       const { safe, pinned } = protectedHistory();
       const receipt = await loadSummaryReceipt(input.archive, request.messages);
@@ -381,6 +453,7 @@ export function createContextSummary(input: {
         prepared = await historicalSourceView(request.messages, boundaryId, event.cutoffIndex);
         preparedEffective = [event.summaryMessage, ...prepared.slice(event.cutoffIndex)];
         view = input.view?.(preparedEffective) ?? preparedEffective;
+        available = chooseBudget();
       }
       const base = event?.cutoffIndex ?? 0;
       const useCurrent = async () => {
@@ -407,6 +480,39 @@ export function createContextSummary(input: {
       while (cutoff > base && !safe.has(cutoff)) cutoff--;
       if (!request.messages.slice(base, cutoff).some((message) => !pinned.has(message)))
         return useCurrent();
+      // 工作预算只是性能优化。安全边界内可替换正文不足以抵消最大摘要载荷时沿用原文。
+      if (
+        localCompaction &&
+        estimateTokens(
+          view
+            .slice(base ? 1 : 0, cutoff - base + (event ? 1 : 0))
+            .filter((_, index) => !pinned.has(request.messages[base + index]))
+            .map((message) => message.toDict()),
+        ) < 12000
+      )
+        return useCurrent();
+      const localAttemptPath = localCompaction
+        ? `/history/local_view_${createHash('sha256')
+            .update(
+              JSON.stringify({
+                cutoff,
+                base,
+                summary: event?.summaryMessage.toDict(),
+                messages: view
+                  .slice(base ? 1 : 0, cutoff - base + (event ? 1 : 0))
+                  .filter((_, index) => !pinned.has(request.messages[base + index]))
+                  .map((message) => message.toDict()),
+              }),
+            )
+            .digest('hex')}.json`
+        : undefined;
+      if (localAttemptPath) {
+        const skipped = await input.archive.load(localAttemptPath);
+        if (skipped !== undefined) {
+          if (skipped !== '{"noReduction":true}') throw new Error('DEEP_ARCHIVE_INVALID');
+          return useCurrent();
+        }
+      }
       /** 原生 Markdown 归档用于阅读，JSON 快照完整保留工具参数、消息 ID 与结构。 */
       const original = JSON.stringify(effective.map((message) => message.toDict()));
       const snapshot = `/history/snapshot_${createHash('sha256').update(original).digest('hex')}.json`;
@@ -422,7 +528,8 @@ export function createContextSummary(input: {
       }).wrapModelCall!;
       // 原生中间件还会按已有cutoff取有效消息；保持原消息索引，不能传入已裁剪的effective视图。
       // 完整原文已保存到上面的JSON快照，精简仅替换正文，不改变数量、ID或工具配对。
-      return wrap(
+      let unchanged: Awaited<ReturnType<typeof useCurrent>> | undefined;
+      const summarizedResult = await wrap(
         {
           ...request,
           state: { ...request.state, _summarizationEvent: event },
@@ -437,6 +544,18 @@ export function createContextSummary(input: {
             summary.additional_kwargs.lc_source === 'summarization';
           const cutoff = summarized ? request.messages.length - (modified.messages.length - 1) : 0;
           if (!safe.has(cutoff)) throw new Error('DEEP_CONTEXT_BUDGET');
+          if (
+            localAttemptPath &&
+            summarized &&
+            estimateTokens(pin(modified.messages, cutoff).map((message) => message.toDict())) +
+              128 >=
+              estimateTokens(pin(view, base).map((message) => message.toDict()))
+          ) {
+            await input.archive.save(localAttemptPath, '{"noReduction":true}');
+            const answer = await handler({ ...request, messages: pin(view, base) });
+            unchanged = restored ? new Command({ update: { _summarizationEvent: event } }) : answer;
+            return answer;
+          }
           // 原生中间件可能因缺少安全边界而直通；普通输入不能被记录为已完成摘要。
           if (summarized && summary !== event?.summaryMessage)
             await saveSummaryReceipt(
@@ -452,6 +571,8 @@ export function createContextSummary(input: {
           });
         },
       );
+      // 性能摘要没有净收益时不接纳原生中间件的新event，保持原cutoff及真实上下文。
+      return unchanged ?? summarizedResult;
     },
   });
 }

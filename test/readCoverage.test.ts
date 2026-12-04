@@ -1,4 +1,3 @@
-import './helpers/projectFixture';
 import { runAgent } from '../src/functions/d2c/run/agent/agent';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -126,10 +125,8 @@ test('恢复或摘要只剩较旧页时重新提供正文，不依赖跨请求�
   );
 });
 
-test('部分重叠、覆盖有缺口、不同版本和资源范围不能折叠旧页', () => {
+test('不同版本和资源范围不能折叠旧页', () => {
   for (const later of [
-    read('new', 3000, 10000),
-    [...read('a', 0, 4999), ...read('b', 5000, 10000)],
     read('new', 0, 10000, { sha256: digest('changed') }),
     read('new', 0, 10000, {}, { resource: false }),
     read('new', 0, 10000, {}, { path: 'other.md' }),
@@ -355,5 +352,40 @@ test('真实固定包及历史分页返回整份正文版本，重读与分批�
     );
   } finally {
     await rm(empty, { recursive: true, force: true });
+  }
+});
+
+test('部分重叠与中间缺口只保留独有正文，每个字符和直接覆盖回执仍可见', (t) => {
+  for (const newer of [
+    read('new', 3000, text.length),
+    [...read('a', 0, 4999), ...read('b', 5000, text.length)],
+    [...read('a', 2000, 5000), ...read('b', 6000, 10000)],
+  ]) {
+    const messages = [...read('old', 0, text.length), ...newer];
+    const original = JSON.stringify(messages.map((m) => m.toDict()));
+    const view = coveredReadView(messages);
+    const remainder = JSON.parse(view[1].text);
+    assert.equal(remainder.type, 'context_read_remainder');
+    const coverage = new Array(text.length).fill(false);
+    for (const result of view.filter(ToolMessage.isInstance)) {
+      const value = JSON.parse(result.text);
+      for (const range of value.ranges ?? (value.content ? [value] : [])) {
+        assert.equal(range.content, text.slice(range.offset, range.offset + range.content.length));
+        assert.ok(!/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/u.test(range.content));
+        for (let i = range.offset; i < range.offset + range.content.length; i++) coverage[i] = true;
+      }
+    }
+    assert.ok(coverage.every(Boolean));
+    for (const ref of remainder.coveredBy)
+      assert.ok(view.some((m) => ToolMessage.isInstance(m) && m.tool_call_id === ref.toolCallId));
+    assert.equal(JSON.stringify(messages.map((m) => m.toDict())), original);
+    assert.deepEqual(
+      coveredReadView(view).map((m) => m.toDict()),
+      view.map((m) => m.toDict()),
+    );
+    const before = estimateTokens(messages.map((m) => m.toDict()));
+    const after = estimateTokens(view.map((m) => m.toDict()));
+    assert.ok(after < before, `${before} -> ${after}`);
+    t.diagnostic(`部分重叠读取估算Token：${before} -> ${after}`);
   }
 });

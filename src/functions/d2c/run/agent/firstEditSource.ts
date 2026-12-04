@@ -44,6 +44,25 @@ export function localSourceChange(userText: string, hasSourceFiles: boolean) {
       !/整页|全页|全量|整个页面|所有组件|重新生成|重构|跨模块|whole page/iu.test(scope)
     );
   }
+  // 数量加渐变百分比属于可定位的现有视觉参数；不据此降低模型思考档位。
+  const parameters = userText
+    .split(/[，,。；;]|并且|同时|然后/u)
+    .map((part) => followupScopeText(part))
+    .filter(Boolean);
+  if (
+    task === 'unknown' &&
+    parameters.length &&
+    parameters.every(
+      (part) =>
+        /^(?:请)?(?:将|把)?(?:优惠券|券|卡片)(?:的)?(?:数量)?(?:改为|改成|调整为|设置为)[一二两三四五六七八九十\d]+(?:张|个)(?:优惠券|券|卡片)?$/u.test(
+          part,
+        ) ||
+        /^(?:请)?(?:将|把)?背景(?:图)?(?:的)?(?:渐变色?|拉伸)(?:的)?(?:范围|区间)?(?:改为|改成|调整为|设置为)\d+(?:\.\d+)?%?\s*[-~～至到]\s*\d+(?:\.\d+)?%$/u.test(
+          part,
+        ),
+    )
+  )
+    return true;
   return (
     ['simple_replacement', 'local_visual', 'local_interaction', 'local_design'].includes(task) ||
     (task === 'unknown' &&

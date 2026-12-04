@@ -2789,6 +2789,14 @@ export async function runAgent(input: AgentRunInput): Promise<{
         overhead: () => promptOverhead,
         view: (messages) => modelContextView(messages, input.contextBudgetTokens),
         historicalSourceInputId: currentInputId,
+        localEdit:
+          !input.specialist &&
+          localSourceChange(
+            input.reasoningUserText ??
+              input.messages.filter(HumanMessage.isInstance).at(-1)?.text ??
+              '',
+            input.reasoningContext?.hasSourceFiles === true,
+          ),
       })
     : undefined;
   /** 同名中间件替换是 1.16.0 的公开定制机制，避免默认文件和通用子 Agent 越权。 */
