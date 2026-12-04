@@ -17,10 +17,7 @@ const chrome = [
 
 test(
   '真实浏览器：视口尺寸、百分比缩放、适合窗口、原生及降级全屏、退出和iframe保留',
-  {
-    skip: !chrome || process.env.PIXELPRINT_BROWSER_TESTS !== '1',
-    timeout: 60000,
-  },
+  { skip: !chrome || process.env.PIXELPRINT_BROWSER_TESTS !== '1', timeout: 60000 },
   async (t) => {
     const bundle = await build({
       stdin: {
@@ -28,10 +25,10 @@ test(
         loader: 'tsx',
         contents: `
     import React,{useState} from 'react';import{createRoot}from'react-dom/client';
-    import PhonePreview,{PhonePreviewButton,usePhonePreview}from'./web/src/workspace/PhonePreview';
+    import PhonePreview,{PhonePreviewButton,PhonePreviewSettingsButton,usePhonePreview}from'./web/src/workspace/PhonePreview';
     import{SessionPreviewFrames}from'./web/src/workspace/SessionPreviewPanel';
-    function Fixture(){const[available,setAvailable]=useState(true);const phone=usePhonePreview(available);window.disablePreview=()=>setAvailable(false);
-      return <section className="session-preview"><PhonePreviewButton preview={phone}/><PhonePreview preview={phone}><SessionPreviewFrames width={375} shown={{url:'/phone',expiresAt:'2099-01-01',preview:{}} as any} incoming={null} onReady={()=>{}}/></PhonePreview></section>}
+    function Fixture(){const[available,setAvailable]=useState(true);const[entry,setEntry]=useState(false);window.showEntrySettings=()=>setEntry(true);const phone=usePhonePreview(available);window.disablePreview=()=>setAvailable(false);
+      return <section className="session-preview"><PhonePreviewButton preview={phone}/><PhonePreviewSettingsButton preview={phone}/><div className="session-preview-body"><PhonePreview preview={phone} toolbarStart={entry?<span>页面入口</span>:undefined}><SessionPreviewFrames width={375} shown={{url:'/phone',expiresAt:'2099-01-01',preview:{}} as any} incoming={null} onReady={()=>{}}/></PhonePreview></div></section>}
     window.frameData={};window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe')?.contentWindow)window.frameData=e.data;});
     createRoot(document.getElementById('root')).render(<Fixture/>);
   `,
@@ -67,7 +64,7 @@ test(
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(
-        `<style>body{margin:0;font-family:system-ui;overflow:auto}${styles}</style><div id="root"></div><script src="/app.js"></script>`,
+        `<style>body{margin:0;font-family:system-ui;overflow:auto}.session-preview{height:680px;padding:24px;box-sizing:border-box}${styles}</style><div id="root"></div><script src="/app.js"></script>`,
       );
     });
     server.listen(0, '127.0.0.1');
@@ -95,12 +92,7 @@ test(
     );
     t.after(async () => {
       child.kill('SIGKILL');
-      await rm(profile, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 100,
-      });
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
     const endpoint = await new Promise<string>((resolve, reject) => {
       let output = '';
@@ -143,13 +135,8 @@ test(
         socket.send(JSON.stringify({ id, method, params, sessionId }));
       });
     }
-    const { targetId } = await command('Target.createTarget', {
-      url: 'about:blank',
-    });
-    const { sessionId } = await command('Target.attachToTarget', {
-      targetId,
-      flatten: true,
-    });
+    const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
     async function evaluate<T = unknown>(expression: string): Promise<T> {
       const value = await command(
         'Runtime.evaluate',
@@ -207,6 +194,26 @@ test(
     await wait(
       'document.querySelector(".phone-preview-device").getBoundingClientRect().height<=document.querySelector(".phone-preview-stage").clientHeight-31',
     );
+    // 可见画面应同时容纳父容器留白与非默认的上下padding。
+    await evaluate(
+      `document.querySelector('.phone-preview-stage-content').style.padding='40px 24px'`,
+    );
+    await wait(
+      'document.querySelector(".phone-preview-device").getBoundingClientRect().height<=document.querySelector(".phone-preview-stage").clientHeight-79',
+    );
+    assert.equal(
+      await evaluate(
+        `(()=>{const body=document.querySelector('.session-preview-body').getBoundingClientRect(),device=document.querySelector('.phone-preview-device').getBoundingClientRect();return device.top>=body.top+39&&device.bottom<=body.bottom-39})()`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.phone-preview-stage').scrollHeight<=document.querySelector('.phone-preview-stage').clientHeight+1`,
+      ),
+      true,
+    );
+    await evaluate(`document.querySelector('.phone-preview-stage-content').style.padding=''`);
     await evaluate(
       `(()=>{const select=document.querySelector('[aria-label="预览显示缩放"]');select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}))})()`,
     );
@@ -343,6 +350,42 @@ test(
       '全屏预览',
     );
     assert.equal(await evaluate('window.frameData.counter'), 1);
+    await click('全屏预览');
+    await wait(
+      'document.querySelector(".phone-preview-shell").classList.contains("is-fullscreen")',
+    );
+    await click('退出全屏');
+    await wait(
+      '!document.querySelector(".phone-preview-shell").classList.contains("is-fullscreen")',
+    );
+    await evaluate('window.showEntrySettings()');
+    await click('预览设置');
+    await wait('!!document.querySelector(".phone-preview-toolbar.is-floating")');
+    await evaluate(
+      `window.settingsRect=document.querySelector('.phone-preview-toolbar.is-floating').getBoundingClientRect().toJSON();document.body.style.minHeight='1800px';scrollTo(0,180)`,
+    );
+    await wait('scrollY===180');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.phone-preview-toolbar.is-floating').getBoundingClientRect().top===window.settingsRect.top`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.phone-preview-toolbar.is-floating').parentElement===document.body`,
+      ),
+      true,
+    );
+    await evaluate(
+      `(()=>{const select=document.querySelector('[aria-label="预览视口尺寸"]');select.value='classic';select.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+    );
+    await wait('window.frameData.width===375&&window.frameData.height===667');
+    assert.equal(await evaluate('document.querySelector("iframe")===window.originalFrame'), true);
+    await evaluate(
+      `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));scrollTo(0,0)`,
+    );
+    await wait('!document.querySelector(".phone-preview-toolbar.is-floating")');
     await click('全屏预览');
     await wait(
       'document.querySelector(".phone-preview-shell").classList.contains("is-fullscreen")',

@@ -63,3 +63,14 @@ test('适合窗口的响应式视口随可用区域及缩放计算，显示范�
     scale: 1,
   });
 });
+
+test('自定义上下及左右留白参与自适应计算，固定百分比仍保持真实尺寸', () => {
+  const layout = previewViewportLayout(600, 700, 'standard', 'fit', 48, 80);
+  assert.ok(Math.abs(layout.height * layout.scale - 620) < 0.001);
+  assert.deepEqual(previewViewportLayout(600, 700, 'responsive', 'fit', 48, 80), {
+    width: 552,
+    height: 620,
+    scale: 1,
+  });
+  assert.equal(previewViewportLayout(600, 700, 'standard', 1, 48, 80).scale, 1);
+});
