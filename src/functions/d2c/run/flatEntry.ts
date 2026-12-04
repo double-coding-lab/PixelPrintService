@@ -156,7 +156,9 @@ export async function planFlatUpdate(
             flatModuleAlreadyApplied(trees[0], updatedTree, tree, root, next[0], target)
           )
         )
-          return conflict('改动超出 JSX，无法证明静态常量唯一、值一致且仅由目标子树引用');
+          return conflict(
+            `改动超出 JSX，无法证明静态常量唯一、值一致且仅由目标子树引用；请先 read_file 读取 ${relative} 与 ${entry}，若本次仅改说明，请保留原说明；数据修改请仅替换区块中唯一 const 的初始化值。不要删除页面仍引用的常量或重写整个页面；共享依赖需显式整合`,
+          );
         return {
           block: { path: relative, previous, content },
           page: { path: entry, previous: page, content: updatedPage ?? page },
@@ -193,7 +195,9 @@ export async function planFlatUpdate(
           : undefined;
         if (evidence === undefined)
           return conflict(
-            unsafe ? '新 JSX 依赖区块上下文或未展开的子区块' : '页面中的区块已有独立修改',
+            unsafe
+              ? '新 JSX 依赖区块上下文或未展开的子区块'
+              : `页面中的区块已有独立修改；请 read_file 读取 ${entry} 与 ${relative} 后定位实际运行差异。若仅改说明，请保留说明原文；不要重复写入同一批片段`,
           );
         return {
           block: { path: relative, previous, content },
@@ -339,8 +343,9 @@ function blockNodes(tree: ts.SourceFile, roots: Element[], aliases: string[]) {
         i >= 0 && ts.isJsxExpression(siblings[i])
           ? /^\{\/\*\s*---\s*block:\s*(.*?)\s*---\s*\*\/\}$/s
               .exec(siblings[i].getText())?.[1]
-              ?.replace(/(?:\s+·\s+[^>]+|\s*[（(][^>()（）]*[）)])$/u, '')
-              .replace(/\s*>\s*/g, ' > ')
+              ?.split(/\s*>\s*/)
+              .map((part) => part.replace(/(?:\s+·\s+[^>]+|\s*[（(][^>()（）]*[）)])$/u, ''))
+              .join(' > ')
           : undefined;
       const alias = aliases[aliases.length - 1];
       if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === '__SUBSLOT__') return;

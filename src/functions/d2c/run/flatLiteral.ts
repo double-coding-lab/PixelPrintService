@@ -131,30 +131,22 @@ export function plainFlatComment(raw: string) {
   );
 }
 
-/** Compare every span between the array, its leading prose and ordinary comment-only JSX
- * children of the selected return. Keeping the spans separate preserves each comment slot. */
-function arrayContext(decl: ts.VariableDeclaration, root?: ts.Node) {
-  const init = decl.initializer!,
-    list = decl.parent;
-  if (
-    !ts.isArrayLiteralExpression(init) ||
-    !ts.isVariableDeclarationList(list) ||
-    list.declarations.length !== 1 ||
-    !ts.isVariableStatement(list.parent)
-  )
-    return;
-  const statement = list.parent,
-    source = statement.getSourceFile().text;
-  let start = statement.getStart();
-  for (const range of (ts.getLeadingCommentRanges(source, statement.pos) ?? []).reverse()) {
-    if (!/^[ \t]*\r?\n[ \t]*$/.test(source.slice(range.end, start))) break;
-    if (!plainFlatComment(source.slice(range.pos, range.end))) return;
-    start = range.pos;
+type Span = { start: number; end: number };
+
+/** Mask ordinary module documentation and comment-only JSX children, never directives,
+ * block markers, executable expressions, or text rendered by JSX. */
+function noteSpans(tree: ts.SourceFile, root?: ts.Node) {
+  const source = tree.text;
+  const gaps: Span[] = [];
+  const first = tree.statements[0];
+  if (first) {
+    const ranges = ts.getLeadingCommentRanges(source, 0) ?? [];
+    let header = source.slice(0, first.getStart());
+    for (const range of [...ranges].reverse())
+      header = header.slice(0, range.pos) + header.slice(range.end);
+    if (!header.trim() && ranges.every((r) => plainFlatComment(source.slice(r.pos, r.end))))
+      gaps.push({ start: 0, end: first.getStart() });
   }
-  const gaps = [
-    { start, end: statement.getStart() },
-    { start: init.getStart(), end: init.end },
-  ];
   function visit(node: ts.Node) {
     if (
       ts.isJsxExpression(node) &&
@@ -178,14 +170,52 @@ function arrayContext(decl: ts.VariableDeclaration, root?: ts.Node) {
     ts.forEachChild(node, visit);
   }
   if (root) visit(root);
+  return gaps;
+}
+
+/** Keep separate comment slots; merge overlaps when an array's leading note is also
+ * the module header. Every unmasked byte must retain its original position in the sequence. */
+function contextOutside(source: string, gaps: Span[]) {
+  const merged: Span[] = [];
+  for (const gap of gaps.sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && gap.start <= last.end) last.end = Math.max(last.end, gap.end);
+    else merged.push({ ...gap });
+  }
   const kept: string[] = [];
   let offset = 0;
-  for (const gap of gaps.sort((a, b) => a.start - b.start)) {
+  for (const gap of merged) {
     kept.push(source.slice(offset, gap.start));
     offset = gap.end;
   }
   kept.push(source.slice(offset));
   return kept;
+}
+
+/** Compare every span outside one array, its leading prose and ordinary render notes. */
+function arrayContext(decl: ts.VariableDeclaration, root?: ts.Node) {
+  const init = decl.initializer!,
+    list = decl.parent;
+  if (
+    !ts.isArrayLiteralExpression(init) ||
+    !ts.isVariableDeclarationList(list) ||
+    list.declarations.length !== 1 ||
+    !ts.isVariableStatement(list.parent)
+  )
+    return;
+  const statement = list.parent,
+    source = statement.getSourceFile().text;
+  let start = statement.getStart();
+  for (const range of (ts.getLeadingCommentRanges(source, statement.pos) ?? []).reverse()) {
+    if (!/^[ \t]*\r?\n[ \t]*$/.test(source.slice(range.end, start))) break;
+    if (!plainFlatComment(source.slice(range.pos, range.end))) return;
+    start = range.pos;
+  }
+  return contextOutside(source, [
+    ...noteSpans(statement.getSourceFile(), root),
+    { start, end: statement.getStart() },
+    { start: init.getStart(), end: init.end },
+  ]);
 }
 /** Strings in static data may contain directive-like text; examine only scanner comment tokens. */
 function hasComment(initializer: ts.Node, directiveOnly = false) {
