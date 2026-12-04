@@ -105,6 +105,8 @@ test(
 
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     let mode = 'session';
+    let versionCreated = false;
+    let versionBuilds = 0;
     let phase = { lookup: gate(), build: gate(), ticket: gate(), frame: gate() };
     t.after(async () => {
       Object.values(phase).forEach((item) => item.release());
@@ -177,9 +179,15 @@ test(
           if (request.method() === 'POST') await phase.build.wait();
           else await phase.lookup.wait();
         }
+        if (mode === 'version' && request.method() === 'POST') {
+          versionBuilds++;
+          versionCreated = true;
+        }
         value =
           mode === 'version'
-            ? preview(entry)
+            ? versionCreated
+              ? preview(entry)
+              : null
             : session(
                 entry,
                 entry === entries[1] && request.method() !== 'POST' ? 'building' : 'ready',
@@ -210,6 +218,7 @@ test(
           !document.querySelector('.phone-preview-shell')?.classList.contains('is-pending') &&
           !document.querySelector('.phone-preview-loading'),
       );
+      if (kind === 'version') assert.equal(versionBuilds, 1, '打开无预览的作品后自动构建一次');
       phase = { lookup: gate(), build: gate(), ticket: gate(), frame: gate() };
       if (kind === 'session') await page.getByLabel('当前会话预览入口').selectOption(entries[1]);
       else if (kind === 'version')

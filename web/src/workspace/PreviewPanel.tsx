@@ -153,7 +153,7 @@ export default function PreviewPanel({
     setExpired(false);
     setError('');
     setPollError('');
-    if (!selectedEntry) {
+    if (!active || !selectedEntry) {
       setChecking(false);
       return () => controller.abort();
     }
@@ -162,20 +162,32 @@ export default function PreviewPanel({
       `/versions/${id(versionId)}/previews?entryPath=${encodeURIComponent(selectedEntry)}`,
       { signal: controller.signal },
     )
-      .then((value) => {
+      .then(async (value) => {
+        if (controller.signal.aborted) return;
+        if (!value) {
+          setBusy('generate');
+          value = await data<Preview>(`/versions/${id(versionId)}/previews`, {
+            method: 'POST',
+            body: JSON.stringify({ entryPath: selectedEntry }),
+            signal: controller.signal,
+          });
+        }
         if (!controller.signal.aborted) setPreview(value);
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(errorMessage(reason));
       })
       .finally(() => {
-        if (!controller.signal.aborted) setChecking(false);
+        if (!controller.signal.aborted) {
+          setChecking(false);
+          setBusy(null);
+        }
       });
     return () => {
       controller.abort();
       request.current?.abort();
     };
-  }, [versionId, selectedEntry]);
+  }, [versionId, selectedEntry, active]);
 
   /** 已有或刚构建就绪的预览自动申请票据；切入口、切版本时中止旧请求。 */
   useEffect(() => {
