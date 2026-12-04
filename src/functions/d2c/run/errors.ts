@@ -4,6 +4,7 @@ import {
   type RequestEncodingDiagnostic,
 } from './agent/requestEncoding';
 import {
+  credentialFailureText,
   databaseFailureSchema,
   frameworkErrorCodes,
   publicScriptFailureFields,
@@ -189,8 +190,9 @@ export const runFailureSchema = contextSchema
   })
   .transform((value) => ({
     ...value,
-    message: reasons[value.code][0],
-    suggestion: reasons[value.code][1],
+    message: credentialFailureText(value.code, value.statusCode)?.message ?? reasons[value.code][0],
+    suggestion:
+      credentialFailureText(value.code, value.statusCode)?.suggestion ?? reasons[value.code][1],
   }));
 
 export type RunFailure = z.output<typeof runFailureSchema>;

@@ -1,5 +1,5 @@
 import { readFailureDetails } from '../../../src/shared/failureDetails';
-import { databaseFailureSchema } from '../../../src/shared/failureDetails';
+import { credentialFailureText, databaseFailureSchema } from '../../../src/shared/failureDetails';
 import type { FailureCode, PendingQuestion, Session, TimelineEntry } from './types';
 
 /** 普通过程仅展示读取对象；分页参数留在原始事件和展开后的工具详情。 */
@@ -110,6 +110,7 @@ export function getEventFailure(entry: TimelineEntry) {
   const failure = record(data.failure);
   if (!knownKey(failureReasons, failure.code)) return null;
   const [message, suggestion] = failureReasons[failure.code];
+  const credential = credentialFailureText(failure.code, failure.statusCode);
   const tool = text(failure.tool);
   const command = text(failure.command);
   const errorId = text(failure.errorId);
@@ -119,8 +120,8 @@ export function getEventFailure(entry: TimelineEntry) {
     ...readFailureDetails(failure),
     requiresUser: failure.requiresUser === true,
     stage: knownKey(failureStages, failure.stage) ? failureStages[failure.stage] : '未知阶段',
-    message,
-    suggestion,
+    message: credential?.message ?? message,
+    suggestion: credential?.suggestion ?? suggestion,
     errorId: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(errorId)
       ? errorId
       : undefined,

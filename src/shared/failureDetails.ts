@@ -238,3 +238,21 @@ export function readFailureDetails(value: unknown): FailureDetails | undefined {
   );
   return Object.keys(fields).length ? fields : undefined;
 }
+
+/** 只根据可信错误码与 HTTP 状态细化提示，兼容历史会话。 */
+export function credentialFailureText(code: unknown, statusCode: unknown) {
+  if (code !== 'CREDENTIAL_UNAVAILABLE') return undefined;
+  if (statusCode === 401)
+    return {
+      message: '设计平台拒绝了当前凭据（HTTP 401）',
+      suggestion:
+        'Token 可能已过期、被撤销或填写错误。请打开当前环境的「设置 → 连接设计平台」，在对应平台重新保存个人 Token，再继续原会话。',
+    };
+  if (statusCode === 403)
+    return {
+      message: '当前凭据无权访问设计平台资源（HTTP 403）',
+      suggestion:
+        '请检查 Token 的读取权限，以及本人是否有权访问该设计稿；如更新 Token，请在当前环境的「设置 → 连接设计平台」重新保存后继续原会话。',
+    };
+  return undefined;
+}

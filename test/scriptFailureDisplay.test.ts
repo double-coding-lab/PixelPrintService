@@ -152,3 +152,33 @@ test('error drawer and copy share safe script facts, independent of untrusted ex
     assert.doesNotMatch(value, /PRIVATE_RAW|PRIVATE_UPSTREAM_BODY/);
   }
 });
+
+test('401 与 403 凭据提示在服务端和历史会话投影中一致，解密故障保留原提示', () => {
+  for (const statusCode of [401, 403, undefined]) {
+    const failure = runFailureSchema.parse({
+      code: 'CREDENTIAL_UNAVAILABLE',
+      stage: 'tool',
+      tool: 'figma',
+      command: 'verify-token',
+      statusCode,
+      errorId: 'b6ed12c4-9d04-444f-8315-612274a126d0',
+    });
+    const entry = {
+      kind: 'run_status',
+      data: {
+        status: 'failed',
+        failure: { ...failure, message: '旧提示', suggestion: '旧建议' },
+      },
+    } as unknown as TimelineEntry;
+    const shown = getEventFailure(entry)!;
+    assert.equal(shown.message, failure.message);
+    assert.equal(shown.suggestion, failure.suggestion);
+    if (statusCode) {
+      assert.match(shown.message, new RegExp('HTTP ' + statusCode));
+      assert.match(shown.suggestion, /当前环境/);
+      assert.doesNotMatch(shown.suggestion, /加密材料/);
+    } else {
+      assert.match(shown.suggestion, /加密材料/);
+    }
+  }
+});
