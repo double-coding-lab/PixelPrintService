@@ -60,13 +60,25 @@ export function diagnosticDuration(value: number | null): string {
     : '耗时未知';
 }
 
-/** 以服务端累计值为基准，只有仍在计时的轮次才递增，不触发额外请求。 */
-export function sessionElapsed(snapshot: SessionDiagnostics, now: number): number | null {
-  const value = snapshot.sessionElapsedMs;
+/** 任务仅累计服务端明确关联的恢复轮次；旧接口回退当前轮次，不使用会话总计。 */
+export function taskElapsed(snapshot: SessionDiagnostics, now: number): number | null {
+  if (!snapshot.runId) return null;
+  const execution = readExecutionDiagnostics(snapshot.execution);
+  if (snapshot.execution && !execution) return null;
+  const task = execution?.recoveryChain;
+  if (task && !task.complete) return null;
+  const value = task ? task.elapsedMs : snapshot.elapsedMs;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  const at = Date.parse(snapshot.observedAt);
-  const count = snapshot.sessionRunningCount ?? 0;
-  return value + (Number.isFinite(at) ? Math.max(0, now - at) * count : 0);
+  const running = task
+    ? task.runningCount
+    : ['queued', 'running', 'stopping'].includes(snapshot.status ?? '')
+      ? 1
+      : 0;
+  const observed = Date.parse(snapshot.observedAt);
+  return (
+    value +
+    (Number.isFinite(observed) && Number.isFinite(now) ? Math.max(0, now - observed) * running : 0)
+  );
 }
 
 /** 累计和本轮耗时采用时分秒，省略不足的高位单位。 */
@@ -150,12 +162,12 @@ export function DiagnosticsContent({
         </div>
         <div className="diagnostics-metrics">
           <div>
-            <span>累计执行时间</span>
-            <strong>{totalDuration(sessionElapsed(snapshot, now))}</strong>
-            <small>会话全部轮次</small>
+            <span>当前任务耗时</span>
+            <strong>{totalDuration(taskElapsed(snapshot, now))}</strong>
+            <small>仅累计本任务及其关联恢复执行</small>
           </div>
           <div>
-            <span>所选轮次耗时</span>
+            <span>本轮执行耗时</span>
             <strong>{totalDuration(selectedDuration)}</strong>
             <small>含排队，等待回答暂停计时</small>
           </div>
@@ -173,7 +185,7 @@ export function DiagnosticsContent({
           </div>
         </div>
         <p className="diagnostics-note">
-          耗时含排队，等待回答期间暂停，回答重新入队后继续累计，以明确的结束事件结算。同轮中断后再次排队另开区间，不计两轮之间的空闲时间，同轮中断后的空闲也不计入；
+          当前任务仅累计明确关联的执行与恢复轮次，新任务从零开始。耗时含排队，等待回答期间暂停，回答重新入队后继续累计，以明确的结束事件结算。同轮中断后再次排队另开区间，不计两轮之间的空闲时间，同轮中断后的空闲也不计入；
           缺少历史端点时保持未知，不使用清理记录的更新时间代替结束时间。
         </p>
       </section>
@@ -199,10 +211,12 @@ export function DiagnosticsContent({
                   <dt>轮次数</dt>
                   <dd>{diagnosticNumber(scope?.runCount ?? null)}</dd>
                 </div>
-                <div>
-                  <dt>累计区间耗时</dt>
-                  <dd>{totalDuration(elapsed)}</dd>
-                </div>
+                {name !== '整会话' && (
+                  <div>
+                    <dt>累计区间耗时</dt>
+                    <dd>{totalDuration(elapsed)}</dd>
+                  </div>
+                )}
                 <div>
                   <dt>模型请求</dt>
                   <dd>{diagnosticNumber(scope?.usage.requests ?? null)}</dd>
