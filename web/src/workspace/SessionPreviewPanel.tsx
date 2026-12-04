@@ -1,4 +1,8 @@
-import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
+import PhonePreview, {
+  PhonePreviewButton,
+  PhonePreviewSettingsButton,
+  usePhonePreview,
+} from './PhonePreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Skeleton, Spin } from 'antd';
 import { data, errorMessage, id } from './api';
@@ -219,6 +223,7 @@ export default function SessionPreviewPanel({
           刷新
         </Button>
         <PreviewInspectorButton inspector={inspector} />
+        <PhonePreviewSettingsButton preview={phone} />
         <PhonePreviewButton preview={phone} />
       </div>
       <div className="session-preview-body" aria-busy={loading}>

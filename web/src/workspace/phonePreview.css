@@ -1,4 +1,5 @@
 .phone-preview-shell {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex: 1 1 auto;
@@ -60,6 +61,18 @@
 }
 .phone-preview-toolbar > * {
   flex-shrink: 0;
+}
+.phone-preview-shell:not(.is-fullscreen) .phone-preview-toolbar.has-entry {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  width: min(460px, calc(100% - 16px));
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  border: 1px solid #dce2ec;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(37 43 55 / 14%);
 }
 .phone-preview-toolbar.has-entry {
   gap: 8px;

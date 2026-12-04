@@ -220,8 +220,22 @@ test(
       );
       if (kind === 'version') assert.equal(versionBuilds, 1, '打开无预览的作品后自动构建一次');
       phase = { lookup: gate(), build: gate(), ticket: gate(), frame: gate() };
-      if (kind === 'session') await page.getByLabel('当前会话预览入口').selectOption(entries[1]);
-      else if (kind === 'version')
+      if (kind === 'session') {
+        const toolbar = page.locator('.phone-preview-toolbar.has-entry');
+        assert.equal(await toolbar.isVisible(), false);
+        const height = await page
+          .locator('.phone-preview-stage')
+          .evaluate((element: HTMLElement) => element.clientHeight);
+        await page.getByRole('button', { name: '预览设置', exact: true }).click();
+        assert.equal(await toolbar.isVisible(), true);
+        assert.equal(
+          await page
+            .locator('.phone-preview-stage')
+            .evaluate((element: HTMLElement) => element.clientHeight),
+          height,
+        );
+        await page.getByLabel('当前会话预览入口').selectOption(entries[1]);
+      } else if (kind === 'version')
         await page.locator('.version-preview-controls select').selectOption(entries[1]);
       else {
         await page.getByRole('combobox', { name: '预览入口', exact: true }).click();

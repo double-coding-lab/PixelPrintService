@@ -6,6 +6,7 @@ import { phoneViewports, previewViewportLayout } from './phoneViewport';
 /** 全屏只改变原DOM的展示方式，保留iframe、票据及页面交互状态。 */
 export function usePhonePreview(available: boolean) {
   const [fullscreen, setFullscreen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const opened = useRef(false);
@@ -99,9 +100,23 @@ export function usePhonePreview(available: boolean) {
       if (restoreFocus.current?.isConnected) restoreFocus.current.focus();
     };
   }, [fullscreen]);
-  return { root, fullscreen, available, open, close };
+  return { root, fullscreen, available, open, close, settingsOpen, setSettingsOpen };
 }
 export type PhonePreviewState = ReturnType<typeof usePhonePreview>;
+
+/** 位于预览上方，弹层控件不参与预览高度计算。 */
+export function PhonePreviewSettingsButton({ preview }: { preview: PhonePreviewState }) {
+  return (
+    <Button
+      size="small"
+      className="phone-preview-settings-button"
+      aria-expanded={preview.settingsOpen}
+      onClick={() => preview.setSettingsOpen(!preview.settingsOpen)}
+    >
+      预览设置
+    </Button>
+  );
+}
 
 export type PreviewLoadingState = { title: string; entryPath?: string | null };
 
@@ -146,6 +161,7 @@ export default function PhonePreview({
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [available, setAvailable] = useState({ width: 422, height: 876 });
   const stage = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const exit = useRef<HTMLButtonElement>(null);
   const visible = preview.available || !!loading;
   const { width, height, scale } = previewViewportLayout(
@@ -177,6 +193,27 @@ export default function PhonePreview({
   useEffect(() => {
     if (preview.fullscreen) exit.current?.focus();
   }, [preview.fullscreen]);
+  useEffect(() => {
+    if (!preview.settingsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        !toolbar.current?.contains(target) &&
+        !target.closest('.phone-preview-settings-button, .ant-select-dropdown')
+      )
+        preview.setSettingsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') preview.setSettingsOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [preview.settingsOpen, preview.setSettingsOpen]);
   return (
     <div
       ref={preview.root}
@@ -187,7 +224,13 @@ export default function PhonePreview({
       aria-modal={preview.fullscreen ? true : undefined}
       aria-label={preview.fullscreen ? '全屏手机预览' : undefined}
     >
-      <div className={`phone-preview-toolbar${toolbarStart ? ' has-entry' : ''}`}>
+      <div
+        ref={toolbar}
+        className={`phone-preview-toolbar${toolbarStart ? ' has-entry' : ''}`}
+        hidden={!!toolbarStart && !preview.fullscreen && !preview.settingsOpen}
+        role={toolbarStart && !preview.fullscreen ? 'dialog' : undefined}
+        aria-label={toolbarStart && !preview.fullscreen ? '预览设置' : undefined}
+      >
         {toolbarStart ?? <strong>手机预览</strong>}
         <label>
           <span className="phone-preview-screen-label">视口</span>
