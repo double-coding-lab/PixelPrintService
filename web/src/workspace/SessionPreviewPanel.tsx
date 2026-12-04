@@ -4,7 +4,8 @@ import PhonePreview, {
   usePhonePreview,
 } from './PhonePreview';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Skeleton, Spin } from 'antd';
+import { Alert, Button, Skeleton, Spin, Tooltip } from 'antd';
+import Icon from '../components/Icon';
 import { data, errorMessage, id } from './api';
 import { PreviewErrorDetails, validPreviewTicket } from './PreviewPanel';
 import {
@@ -223,12 +224,25 @@ export default function SessionPreviewPanel({
           刷新
         </Button>
         <PreviewInspectorButton inspector={inspector} />
+        {ready?.target === 'rn' && (
+          <Tooltip
+            title="RN Web 兼容预览，实际效果以原生端为准。"
+            trigger={['hover', 'focus', 'click']}
+          >
+            <Button
+              type="text"
+              size="small"
+              shape="circle"
+              aria-label="RN Web 预览说明"
+              icon={<Icon name="info" />}
+            />
+          </Tooltip>
+        )}
         <PhonePreviewSettingsButton preview={phone} />
         <PhonePreviewButton preview={phone} />
       </div>
       <div className="session-preview-body" aria-busy={loading}>
         {!shown && entrySelector}
-        {ready?.target === 'rn' && <p className="muted">RN Web 兼容预览，实际效果以原生端为准。</p>}
         {error && <Alert type="error" showIcon title={error} />}
         {waiting && (
           <Alert

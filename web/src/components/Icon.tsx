@@ -1,6 +1,8 @@
 import React, { type CSSProperties } from 'react';
 
 const paths = {
+  history: 'M3 11a9 9 0 1 1 2.6 7M3 4v7h7M12 7v5l3 2',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v6M12 7h.01',
   activity: 'M3 12h4l3-8 4 16 3-8h4',
   chevron: 'm9 5 7 7-7 7',
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',

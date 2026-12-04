@@ -149,7 +149,8 @@ test('RN 初始展示兼容提示及真实入口，不会在显式取票据前�
       target: 'rn',
     }),
   );
-  assert.match(html, /浏览器兼容预览/);
+  assert.match(html, /aria-label="RN Web 预览说明"/);
+  assert.doesNotMatch(html, /version-preview-note/);
   assert.match(html, /value="src\/页面\/index.tsx"/);
   assert.match(html, /生成预览/);
   assert.doesNotMatch(html, /<iframe|target="_blank"/);

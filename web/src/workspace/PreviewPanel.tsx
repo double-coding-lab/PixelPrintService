@@ -1,7 +1,7 @@
 import { comparePreviewEntries } from './previewEntry';
 import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button } from 'antd';
+import { Alert, Button, Tooltip } from 'antd';
 import { data, errorMessage, id } from './api';
 import Icon from '../components/Icon';
 import PreviewInspector, { PreviewInspectorButton, usePreviewInspector } from './PreviewInspector';
@@ -331,11 +331,22 @@ export default function PreviewPanel({
         >
           生成预览
         </Button>
+        {(preview?.target ?? target) === 'rn' && (
+          <Tooltip
+            title="RN Web 兼容预览，实际效果以原生端为准。"
+            trigger={['hover', 'focus', 'click']}
+          >
+            <Button
+              type="text"
+              size="small"
+              shape="circle"
+              aria-label="RN Web 预览说明"
+              icon={<Icon name="info" />}
+            />
+          </Tooltip>
+        )}
       </div>
       {checking && <p role="status">正在查询已有预览…</p>}
-      {(preview?.target ?? target) === 'rn' && (
-        <p className="version-preview-note">RN Web 浏览器兼容预览，效果以原生端为准。</p>
-      )}
       {!preview && !checking && !busy && !error && (
         <p className="version-preview-placeholder">
           {entries.length ? '暂无预览' : '该版本没有可预览的 TSX / JSX 源码。'}
