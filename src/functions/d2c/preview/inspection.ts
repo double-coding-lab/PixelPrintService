@@ -114,9 +114,9 @@ export function createPreviewInspection(input: {
     }
     const current = state.current;
     if (!current) return { ok: false as const, status: 'waiting_entry', entries: state.entries };
-    const end = Date.now() + 125_000;
+    let end = Date.now() + 125_000;
     const waited = current.status === 'queued' || current.status === 'building';
-    const buildSource = state.localRebuild
+    let buildSource = state.localRebuild
       ? 'local_rebuild'
       : waited
         ? 'waited_for_build'
@@ -124,7 +124,20 @@ export function createPreviewInspection(input: {
           ? 'cache_hit'
           : 'existing_result';
     let row = current;
+    let recoveryRequested = !!state.localRebuild;
     while (row.status === 'queued' || row.status === 'building') {
+      if (!recoveryRequested && 'localRebuildRequired' in row && row.localRebuildRequired) {
+        input.signal.throwIfAborted();
+        await input.assertLease();
+        recoveryRequested = true;
+        const recovery = await input.service.recoverLocal(input.userId, current.previewId);
+        row = recovery.current;
+        if (recovery.localRebuild) {
+          buildSource = 'local_rebuild';
+          end = Date.now() + 125_000;
+        }
+        if (row.status !== 'queued' && row.status !== 'building') break;
+      }
       if (Date.now() >= end)
         return {
           ok: false as const,
@@ -347,6 +360,7 @@ export function createPreviewInspection(input: {
             imageRef,
             width: capture.width,
             height: capture.height,
+            viewport: { width: 375, unit: 'css_px' },
             ...(capture.truncated ? { truncated: true } : {}),
             ...(capture.interaction ? { interaction: capture.interaction } : {}),
             ...(capture.coverage ? { coverage: capture.coverage } : {}),

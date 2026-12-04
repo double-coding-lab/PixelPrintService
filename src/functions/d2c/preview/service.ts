@@ -220,7 +220,7 @@ export function createPreviewService(
             retryAt: failure.retryAt,
             recoveryAvailable: !failure.recoveryAttempted,
           }
-        : { ...value, status: 'queued' as const };
+        : { ...value, status: 'queued' as const, localRebuildRequired: true as const };
     }
     if (
       row.sessionId &&
@@ -919,6 +919,18 @@ export function createPreviewService(
       const row = await find(previewId, undefined, false);
       await authorize(userId, row);
       return visible(row);
+    },
+    /** 显式恢复同一不可变会话预览；不切换当前源码，不修改共享构建状态。 */
+    async recoverLocal(userId: string, previewId: string) {
+      requireIdentifier(userId);
+      const row = await find(previewId, undefined, false);
+      await authorize(userId, row);
+      const localRebuild =
+        !!row.sessionId &&
+        row.status === 'ready' &&
+        !(await cacheAvailable(row)) &&
+        !!rebuild(row, 'recover');
+      return { current: await visible(row), localRebuild };
     },
     /** 作品链接持久复用；私有短票据保存摘要并绑定用户，读取时重新验证访问权。 */
     async ticket(userId: string, previewId: string) {
