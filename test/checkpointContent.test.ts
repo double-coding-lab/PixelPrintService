@@ -1,3 +1,4 @@
+import { TextContentError } from '../src/functions/d2c/content/store';
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -1076,4 +1077,32 @@ test('checkpoint metadata and pending writes use files across saver reconstructi
   assert.deepEqual(restored!.checkpoint.channel_values.data, data);
   assert.deepEqual(restored!.metadata, metadata);
   assert.deepEqual(restored!.pendingWrites, [['large-task', 'large-value', data]]);
+});
+
+test('检查点读取队列短暂 BUSY 后重试，其他存储错误直接保留', async () => {
+  const f = fixture('external');
+  const saver = f.make();
+  const config = await saver.put(
+    saver.config('busy-test'),
+    checkpoint('queued', { message: 'preserved' }),
+    metadata,
+    {},
+  );
+  const read = f.storage.store.read.bind(f.storage.store);
+  let calls = 0;
+  f.storage.store.read = async (...args) => {
+    if (++calls === 1) throw new TextContentError('BUSY');
+    return read(...args);
+  };
+  const result = await saver.getTuple(config);
+  assert.ok(result);
+  assert.equal(result.checkpoint.id, 'queued');
+  assert.ok(calls >= 2);
+  f.storage.store.read = async () => {
+    throw new TextContentError('INTEGRITY_FAILED');
+  };
+  await assert.rejects(
+    saver.getTuple(config),
+    (error: unknown) => error instanceof TextContentError && error.code === 'INTEGRITY_FAILED',
+  );
 });

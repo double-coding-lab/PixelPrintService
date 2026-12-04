@@ -1,3 +1,5 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { TextContentError } from '../../content/store';
 import { findOrderedRows } from '../../utils/orderedRead';
 import type { createRunLeases, RunLease } from '../leases';
 import { SessionError } from '../../session/access';
@@ -165,13 +167,20 @@ export class D2cMySQLCheckpointSaver extends BaseCheckpointSaver {
   /** 外部存储异常沿用Run分类；调用者给出的取消保持原取消原因。 */
   private async content<T>(action: () => Promise<T>): Promise<T> {
     this.signal?.throwIfAborted();
-    try {
-      const result = await action();
-      this.signal?.throwIfAborted();
-      return result;
-    } catch (error) {
-      if (this.signal?.aborted) throw error;
-      throw this.onStorageError ? this.onStorageError(error) : error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await action();
+        this.signal?.throwIfAborted();
+        return result;
+      } catch (error) {
+        if (this.signal?.aborted) throw error;
+        // BUSY 只表示尚未获准进入对象存储，未启动的操作可安全等待后重试。
+        if (error instanceof TextContentError && error.code === 'BUSY' && attempt < 5) {
+          await wait(Math.min(2000, 100 * 2 ** attempt), undefined, { signal: this.signal });
+          continue;
+        }
+        throw this.onStorageError ? this.onStorageError(error) : error;
+      }
     }
   }
 

@@ -302,15 +302,15 @@ export function createTextContentStore(
       );
     },
     /** 引用存在但损坏/失效必须报错，不以空字符串或过期库内副本掩盖故障。 */
-    read(scope: string, value: unknown, operation: ContentOperation = {}): Promise<string> {
-      return limited(operation.signal, options.maxBytes, async () => {
-        const reference = parseTextContentReference(value);
-        if (
-          reference.scope !== scope ||
-          reference.size > options.maxBytes ||
-          reference.storedSize !== reference.size + overhead
-        )
-          throw new TextContentError('INVALID_REFERENCE');
+    async read(scope: string, value: unknown, operation: ContentOperation = {}): Promise<string> {
+      const reference = parseTextContentReference(value);
+      if (
+        reference.scope !== scope ||
+        reference.size > options.maxBytes ||
+        reference.storedSize !== reference.size + overhead
+      )
+        return Promise.reject(new TextContentError('INVALID_REFERENCE'));
+      return limited(operation.signal, reference.size, async () => {
         const locator = safeLocator(reference.locator);
         const key = keyFor(keys(), reference.keyId);
         let raw: Uint8Array;

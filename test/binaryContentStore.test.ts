@@ -586,3 +586,28 @@ test('zero-byte pending jobs remain bounded by the queue count limit', async () 
   await Promise.all([first, ...waiting]);
   assert.equal(f.calls.filter((call) => call.kind === 'put').length, 65);
 });
+
+test('small concurrent checkpoint reads queue by actual bytes rather than configured maximum', async () => {
+  const f = fixture(8192, 1);
+  const reference = await f.store.put('checkpoint:queue', Buffer.from('small'));
+  const get = f.backend.get;
+  let release!: () => void;
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.backend.get = async (...args) => {
+    entered();
+    await gate;
+    return get(...args);
+  };
+  const first = f.store.read(reference.scope, reference);
+  await ready;
+  const queued = Array.from({ length: 12 }, () => f.store.read(reference.scope, reference));
+  release();
+  const values = await Promise.all([first, ...queued]);
+  assert.ok(values.every((value) => Buffer.from(value).toString() === 'small'));
+});

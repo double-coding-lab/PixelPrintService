@@ -216,7 +216,7 @@ export function createBinaryContentStore(
       const reference = parseBinaryContentReference(value);
       if (reference.scope !== scope || reference.size > maxBytes)
         throw new TextContentError('INVALID_REFERENCE');
-      return limited(operation.signal, maxBytes, async () => {
+      return limited(operation.signal, reference.size, async () => {
         const { key } = encryptionKey(reference.keyId);
         try {
           let raw: Uint8Array;
