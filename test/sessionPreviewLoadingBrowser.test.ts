@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const playwright = fileURLToPath(
+  new URL('../preview-browser/node_modules/playwright-core/index.mjs', import.meta.url),
+);
+
+/** 真实 React、票据和 sandbox iframe；只替换后端，精确控制旧响应到达时间。 */
+test(
+  '会话预览自动完成：通知密集、无SSE轮询、旧首帧与旧票据隔离',
+  {
+    skip:
+      process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
+      !existsSync(chrome) ||
+      !existsSync(playwright),
+    timeout: 60000,
+  },
+  async (t) => {
+    const bundle = await build({
+      stdin: {
+        resolveDir: root,
+        loader: 'tsx',
+        contents: `
+      import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
+      import SessionPreviewPanel from './web/src/workspace/SessionPreviewPanel';
+      import './web/src/workspace/phonePreview.css';import './web/src/workspace/sessionFeedback.css';
+      const root=createRoot(document.getElementById('root'));let revision=1,notice=0;
+      window.update=(next)=>{revision=next;render()};window.notify=()=>{notice++;render()};
+      function render(){flushSync(()=>root.render(<SessionPreviewPanel sessionId="source" active
+        files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/>))}
+      render();`,
+      },
+      bundle: true,
+      write: false,
+      outfile: '/tmp/session-preview-loading/app.js',
+      platform: 'browser',
+      format: 'iife',
+      define: { 'process.env.NODE_ENV': '"development"' },
+    });
+    const server = createServer((req, res) => {
+      const extension = req.url === '/app.js' ? '.js' : req.url === '/app.css' ? '.css' : '';
+      res.setHeader(
+        'Content-Type',
+        extension === '.js' ? 'text/javascript' : extension === '.css' ? 'text/css' : 'text/html',
+      );
+      res.end(
+        extension
+          ? bundle.outputFiles.find((file) => file.path.endsWith(extension))!.text
+          : '<link rel="stylesheet" href="/app.css"><style>.session-preview{height:800px}</style><div id="root"></div><script src="/app.js"></script>',
+      );
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const { chromium } = await import(pathToFileURL(playwright).href);
+    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    let revision = 1;
+    let status = 'building';
+    let posts = 0;
+    let slow = false;
+    let releaseTicket: (() => void) | undefined;
+    let releaseFrame: (() => void) | undefined;
+    t.after(() => {
+      releaseTicket?.();
+      releaseFrame?.();
+    });
+    const summary = () => ({
+      previewId: `p${revision}`,
+      target: 'h5',
+      entryPath: 'App.tsx',
+      fileRevision: revision,
+      status,
+    });
+    await page.route('**/api/d2c/**', async (route: any) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      let value: unknown;
+      if (url.pathname.endsWith('/ticket')) {
+        const previewId = url.pathname.split('/').at(-2);
+        if (previewId === 'p5')
+          await new Promise<void>((resolve) => {
+            releaseTicket = resolve;
+          });
+        value = {
+          url: `/H5_Preview/${previewId}/token/index.html`,
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        };
+      } else {
+        if (request.method() === 'POST') posts++;
+        value = {
+          current: summary(),
+          lastReady: null,
+          entries: ['App.tsx'],
+          fileRevision: revision,
+        };
+        if (slow && request.method() !== 'POST')
+          await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      await route.fulfill({ json: { success: true, data: value } }).catch(() => {});
+    });
+    await page.route('**/H5_Preview/**', async (route: any) => {
+      if (route.request().url().includes('/p3/'))
+        await new Promise<void>((resolve) => {
+          releaseFrame = resolve;
+        });
+      await route
+        .fulfill({ contentType: 'text/html', body: '<h1>Preview loaded</h1>' })
+        .catch(() => {});
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const firstPost = page.waitForResponse(
+      (response: any) => response.request().method() === 'POST',
+    );
+    await page.goto(`http://127.0.0.1:${address.port}`);
+    await page.waitForFunction(() => document.body.textContent?.includes('正在构建预览'));
+    await firstPost;
+    assert.equal(posts, 1);
+    status = 'ready';
+    slow = true;
+    await page.evaluate(() => {
+      (window as any).notifications = setInterval(() => (window as any).notify(), 50);
+    });
+    /** 通知仍在持续时就必须完成首帧，不能靠停通知或刷新解锁。 */
+    await page
+      .locator('iframe[title="当前会话浏览器预览"]')
+      .waitFor({ state: 'visible', timeout: 5000 });
+    assert.match((await page.locator('iframe').getAttribute('src')) ?? '', /\/p1\//);
+    assert.equal(await page.locator('.session-preview-body').getAttribute('aria-busy'), 'false');
+    await page.evaluate(() => clearInterval((window as any).notifications));
+    slow = false;
+    assert.equal(posts, 1, '通知只读，不重复构建');
+
+    revision = 2;
+    status = 'building';
+    const secondPost = page.waitForResponse(
+      (response: any) => response.request().method() === 'POST',
+    );
+    await page.evaluate(() => (window as any).update(2));
+    await secondPost;
+    status = 'ready';
+    /** 完全不发SSE，仅靠已有五秒轮询自动展示。 */
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('iframe[title="当前会话浏览器预览"]')
+          ?.getAttribute('src')
+          ?.includes('/p2/'),
+      { timeout: 9000 },
+    );
+    await page.locator('.phone-preview-loading').waitFor({ state: 'detached' });
+
+    revision = 3;
+    await page.evaluate(() => (window as any).update(3));
+    await page.locator('iframe[src*="/p3/"]').waitFor({ state: 'attached' });
+    /** 保存旧 DOM 的真实 React 回调，模拟已排队但晚执行的 load。 */
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe[src*="/p3/"]') as any;
+      const key = Object.keys(frame).find((key) => key.startsWith('__reactProps$'))!;
+      (window as any).oldLoad = frame[key].onLoad;
+    });
+    revision = 4;
+    await page.evaluate(() => (window as any).update(4));
+    await page.waitForFunction(() =>
+      document
+        .querySelector('iframe[title="当前会话浏览器预览"]')
+        ?.getAttribute('src')
+        ?.includes('/p4/'),
+    );
+    await page.evaluate(() => (window as any).oldLoad());
+    releaseFrame?.();
+    await page.waitForTimeout(100);
+    assert.match(
+      (await page.locator('iframe[title="当前会话浏览器预览"]').getAttribute('src')) ?? '',
+      /\/p4\//,
+    );
+    assert.equal(await page.locator('iframe').count(), 1);
+
+    revision = 5;
+    const oldTicket = page.waitForRequest('**/previews/p5/ticket');
+    await page.evaluate(() => (window as any).update(5));
+    await oldTicket;
+    revision = 6;
+    await page.evaluate(() => (window as any).update(6));
+    await page.waitForFunction(() =>
+      document
+        .querySelector('iframe[title="当前会话浏览器预览"]')
+        ?.getAttribute('src')
+        ?.includes('/p6/'),
+    );
+    releaseTicket?.();
+    await page.waitForTimeout(100);
+    assert.match((await page.locator('iframe').getAttribute('src')) ?? '', /\/p6\//);
+    assert.equal(await page.locator('.session-preview-body').getAttribute('aria-busy'), 'false');
+    assert.equal(posts, 2, '已就绪修订直接复用，不额外POST');
+  },
+);

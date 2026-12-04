@@ -22,6 +22,7 @@ import type { FileInfo } from './types';
 import type { InspectorSourceRequest } from './PreviewInspector';
 
 type Frame = { url: string; expiresAt: string; preview: SessionPreviewSummary };
+type SessionFrame = Frame & { sessionId: string };
 
 /** 双缓冲保留旧 iframe 节点，新票据页面完成加载后才交接。 */
 export function SessionPreviewFrames({
@@ -89,16 +90,25 @@ export default function SessionPreviewPanel({
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [ticketRetry, setTicketRetry] = useState(0);
-  const [shown, setShown] = useState<Frame | null>(null);
-  const [incoming, setIncoming] = useState<Frame | null>(null);
+  const [shownFrame, setShown] = useState<SessionFrame | null>(null);
+  const [incomingFrame, setIncoming] = useState<SessionFrame | null>(null);
+  const shown = shownFrame?.sessionId === sessionId ? shownFrame : null;
+  const scope = JSON.stringify([sessionId, selectedEntry]);
   const width = 'auto';
   const phone = usePhonePreview(active && !!shown);
   const watcher = useRef<ReturnType<typeof watchSessionPreview> | null>(null);
-  const currentState = observedEntry === selectedEntry ? state : null;
+  const currentState = observedEntry === scope ? state : null;
   const candidate =
     currentState?.current?.status === 'ready' ? currentState.current : currentState?.lastReady;
   const ready =
     candidate && (!selectedEntry || candidate.entryPath === selectedEntry) ? candidate : undefined;
+  const incoming =
+    incomingFrame?.sessionId === sessionId && incomingFrame.preview.previewId === ready?.previewId
+      ? incomingFrame
+      : null;
+  const frameKey = JSON.stringify([scope, ready?.previewId]);
+  const latestFrame = useRef({ key: frameKey, incoming });
+  latestFrame.current = { key: frameKey, incoming };
   const building = previewBuilding(currentState);
   const waiting = currentState?.current?.status === 'waiting_files';
   const loading =
@@ -119,7 +129,7 @@ export default function SessionPreviewPanel({
       entryPath: selectedEntry,
       onState: (value) => {
         setState(value);
-        setObservedEntry(selectedEntry);
+        setObservedEntry(scope);
       },
       onError: setError,
     });
@@ -154,27 +164,28 @@ export default function SessionPreviewPanel({
       signal: controller.signal,
     })
       .then((ticket) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || latestFrame.current.key !== frameKey) return;
         if (!validPreviewTicket(ticket, ready.previewId, ready.target))
           throw new Error('预览票据无效或已到期');
         if (ticket.url === shown?.url) {
-          setShown({ ...ticket, preview: ready });
+          setShown({ ...ticket, preview: ready, sessionId });
           setIncoming(null);
-        } else setIncoming({ ...ticket, preview: ready });
+        } else setIncoming({ ...ticket, preview: ready, sessionId });
         renewal = setTimeout(
           () => setTicketRetry((value) => value + 1),
           Math.max(1000, (Date.parse(ticket.expiresAt) - Date.now()) * 0.8),
         );
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
+        if (!controller.signal.aborted && latestFrame.current.key === frameKey)
+          setError(errorMessage(reason));
       });
     return () => {
       controller.abort();
       clearTimeout(renewal);
       setIncoming(null);
     };
-  }, [ready?.previewId, ticketRetry]);
+  }, [sessionId, selectedEntry, ready?.previewId, ticketRetry]);
 
   const entrySelector = !!state && (state.entries.length > 1 || !!selectedEntry) && (
     <label className="session-entry-select">
@@ -289,8 +300,9 @@ export default function SessionPreviewPanel({
             incoming={incoming}
             width={width}
             onReady={(frame) => {
-              if (selectedEntry && frame.preview.entryPath !== selectedEntry) return;
-              setShown(frame);
+              // 旧 DOM 的已排队 load 回调只能交接当前候选批次。
+              if (frame !== latestFrame.current.incoming) return;
+              setShown(latestFrame.current.incoming);
               setIncoming(null);
             }}
           />

@@ -76,6 +76,7 @@ export function watchSessionPreview({
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ensuring = false;
+  let refreshPending = false;
   let disposed = false;
   let revision = -1;
   let latestState: SessionPreviewState | null = null;
@@ -86,6 +87,8 @@ export function watchSessionPreview({
     if (timer !== undefined) unschedule(timer);
     timer = undefined;
     controller?.abort();
+    controller = undefined;
+    refreshPending = false;
   }
 
   /** 仅接受当前文件修订，保留已有成功结果直到新页面可用。 */
@@ -149,11 +152,21 @@ export function watchSessionPreview({
       if (disposed || active.signal.aborted) return;
       ensuring = false;
       publish(state);
-      if (previewBuilding(latestState)) timer = schedule(() => void read(false), 5000);
     } catch (reason) {
       if (!disposed && !active.signal.aborted) {
         ensuring = false;
         onError(errorMessage(reason));
+      }
+    } finally {
+      if (!disposed && !active.signal.aborted && controller === active) {
+        controller = undefined;
+        ensuring = false;
+        if (refreshPending) {
+          refreshPending = false;
+          void read(false);
+        } else if (previewBuilding(latestState)) {
+          timer = schedule(() => void read(false), 5000);
+        }
       }
     }
   }
@@ -173,9 +186,13 @@ export function watchSessionPreview({
       ensuring = true;
       void read(true, true);
     },
-    /** 构建状态通知不重复创建任务，也不打断尚未完成的 ensure。 */
+    /** 通知合并为当前请求后的纯查询，慢请求与 ensure 均不被重复通知打断。 */
     refresh() {
-      if (disposed || ensuring) return;
+      if (disposed) return;
+      if (ensuring || controller) {
+        refreshPending = true;
+        return;
+      }
       cancel();
       void read(false);
     },
