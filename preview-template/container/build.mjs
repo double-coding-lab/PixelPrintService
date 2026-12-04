@@ -20,6 +20,7 @@ import { createPreviewPostcssPlugins } from '../postcss.mjs';
 import { relativeStaticUrls } from './static-urls.mjs';
 import { createPreviewRpxCompatibility } from './rpx.mjs';
 import { createPreviewRnAssets } from './rn-assets.mjs';
+import { createPreviewSourceNodes } from './source-nodes.mjs';
 
 const templateRoot = fileURLToPath(new URL('../', import.meta.url));
 const executionRoot = path.resolve(process.env.PIXELPRINT_PREVIEW_ROOT ?? '.runtime/preview-build');
@@ -176,6 +177,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
             throw new Error('PREVIEW_MODULE_BOUNDARY');
         },
       },
+      createPreviewSourceNodes(target, root),
       relativeStaticUrls(),
       createPreviewRnAssets(target, root, aliasRoot, inputRoot),
       rpx.plugin,

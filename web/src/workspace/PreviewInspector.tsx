@@ -23,9 +23,13 @@ export function inspectorSourceRequest(
 ): InspectorSourceRequest {
   return {
     query:
-      lastInspectorClassName(element.className) ||
-      element.id ||
       element.nodeId ||
+      element.className
+        .split(/\s+/)
+        .filter((name) => name && !/^(?:css|r)-(?:[a-zA-Z][a-zA-Z0-9]*-)?[a-z0-9]{5,}$/.test(name))
+        .at(-1)
+        ?.replace(/^_(.+)_[a-zA-Z0-9]{5,}(?:_\d+)?$/, '$1') ||
+      element.id ||
       property ||
       element.tagName,
     ...(property ? { property } : {}),

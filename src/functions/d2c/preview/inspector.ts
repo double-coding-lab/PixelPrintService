@@ -109,7 +109,11 @@ function installInspector() {
       tagName: element.localName.slice(0, 100),
       id: element.id.slice(0, 500),
       className: (element.getAttribute('class') ?? '').slice(0, 4000),
-      nodeId: (element.getAttribute('data-node-id') ?? '').slice(0, 200),
+      nodeId: (
+        element.getAttribute('data-node-id') ??
+        element.parentElement?.closest('[data-node-id]')?.getAttribute('data-node-id') ??
+        ''
+      ).slice(0, 200),
       selector: selector(element),
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       styles: Object.fromEntries(
