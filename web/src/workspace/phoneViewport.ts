@@ -14,6 +14,8 @@ export function phoneViewportScale(
   availableHeight: number,
   width: number,
   height: number,
+  paddingX = 32,
+  paddingY = 32,
 ) {
   if (
     ![availableWidth, availableHeight, width, height].every(Number.isFinite) ||
@@ -25,8 +27,8 @@ export function phoneViewportScale(
     0.01,
     Math.min(
       1,
-      Math.max(0, availableWidth - 32) / width,
-      Math.max(0, availableHeight - 32) / height,
+      Math.max(0, availableWidth - paddingX) / width,
+      Math.max(0, availableHeight - paddingY) / height,
     ),
   );
 }
@@ -37,18 +39,22 @@ export function previewViewportLayout(
   availableHeight: number,
   preset: string,
   zoom: number | 'fit',
+  paddingX = 32,
+  paddingY = 32,
 ) {
   const device = phoneViewports.find((item) => item.id === preset) ?? phoneViewports[2];
   const fixedScale = zoom === 'fit' ? 1 : zoom;
   const width =
     preset === 'responsive'
-      ? Math.max(1, Math.floor((availableWidth - 32) / fixedScale))
+      ? Math.max(1, Math.floor((availableWidth - paddingX) / fixedScale))
       : device.width;
   const height =
     preset === 'responsive'
-      ? Math.max(1, Math.floor((availableHeight - 32) / fixedScale))
+      ? Math.max(1, Math.floor((availableHeight - paddingY) / fixedScale))
       : device.height;
   const scale =
-    zoom === 'fit' ? phoneViewportScale(availableWidth, availableHeight, width, height) : zoom;
+    zoom === 'fit'
+      ? phoneViewportScale(availableWidth, availableHeight, width, height, paddingX, paddingY)
+      : zoom;
   return { width, height, scale };
 }

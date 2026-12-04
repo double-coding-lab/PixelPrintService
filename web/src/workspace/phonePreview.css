@@ -62,12 +62,11 @@
 .phone-preview-toolbar > * {
   flex-shrink: 0;
 }
-.phone-preview-shell:not(.is-fullscreen) .phone-preview-toolbar.has-entry {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 5;
-  width: min(460px, calc(100% - 16px));
+.phone-preview-toolbar.is-floating {
+  position: fixed;
+  z-index: 4100;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   box-sizing: border-box;
   flex-wrap: wrap;
   border: 1px solid #dce2ec;
@@ -101,7 +100,7 @@
   color: #526078;
   font-size: 13px;
 }
-.phone-preview-shell .phone-preview-toolbar select {
+.phone-preview-toolbar select {
   width: auto;
   max-width: 230px;
   padding: 5px 8px;
@@ -169,7 +168,7 @@
   min-height: 100%;
   padding: 16px;
 }
-.phone-preview-shell .phone-preview-zoom select {
+.phone-preview-toolbar .phone-preview-zoom select {
   min-width: 88px;
 }
 .phone-preview-device {

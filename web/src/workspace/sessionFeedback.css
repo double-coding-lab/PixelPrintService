@@ -24,10 +24,19 @@
   flex-shrink: 0;
   background: #fff;
 }
+.session-preview-info {
+  margin-right: auto;
+}
 .session-preview-body {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.session-preview-body > .phone-preview-shell {
+  flex: 1 0 0;
+  min-height: 0;
 }
 .session-preview-loading-heading {
   display: flex;

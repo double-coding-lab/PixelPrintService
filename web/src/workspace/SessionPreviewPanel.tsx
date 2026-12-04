@@ -200,6 +200,21 @@ export default function SessionPreviewPanel({
   return (
     <section className="session-preview" aria-label="当前会话运行预览" hidden={!active}>
       <div className="session-preview-toolbar">
+        {ready?.target === 'rn' && (
+          <Tooltip
+            title="RN Web 兼容预览，实际效果以原生端为准。"
+            trigger={['hover', 'focus', 'click']}
+          >
+            <Button
+              className="session-preview-info"
+              type="text"
+              size="small"
+              shape="circle"
+              aria-label="RN Web 预览说明"
+              icon={<Icon name="info" />}
+            />
+          </Tooltip>
+        )}
         <Button
           size="small"
           onClick={() => {
@@ -210,20 +225,6 @@ export default function SessionPreviewPanel({
           刷新
         </Button>
         <PreviewInspectorButton inspector={inspector} />
-        {ready?.target === 'rn' && (
-          <Tooltip
-            title="RN Web 兼容预览，实际效果以原生端为准。"
-            trigger={['hover', 'focus', 'click']}
-          >
-            <Button
-              type="text"
-              size="small"
-              shape="circle"
-              aria-label="RN Web 预览说明"
-              icon={<Icon name="info" />}
-            />
-          </Tooltip>
-        )}
         <PhonePreviewSettingsButton preview={phone} />
         <PhonePreviewButton preview={phone} />
       </div>
