@@ -166,9 +166,6 @@ export default function FilesPanel({
               {expanded.length ? '收起目录' : '展开目录'}
             </button>
           </div>
-          <p className="muted" style={{ padding: '0 12px', fontSize: 12 }}>
-            WebP 图片生成后显示在独立目录，点击刷新查看。
-          </p>
           <div className="file-tree-scroll">
             {loading && !list && <p className="muted">正在加载文件…</p>}
             {list && !list.files.length && <p className="empty">暂无文件</p>}
