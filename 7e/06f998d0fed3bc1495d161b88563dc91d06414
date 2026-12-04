@@ -1,0 +1,27 @@
+src/functions/d2c/run/agent/firstEditSource.ts
+  s_e16f52fd1de115::t_d15035822d1046 47-65
+src/functions/d2c/run/agent/readCoverage.ts
+  s_e16f52fd1de115::t_9d0f715b0ec016 20-21,103-104,153-227
+src/functions/d2c/run/agent/summary.ts
+  s_e16f52fd1de115::t_7663ce822d3018 46,58-60,87-106,118-130,214-215,361,407-444,456,483-515,531-532,547-558,574-575
+test/localHistoryBudget.test.ts
+  s_e16f52fd1de115::t_e857f038396681 1-374
+test/readCoverage.test.ts
+  s_e16f52fd1de115::t_186ae0760d4372 128,357-391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "7e06f998d0fed3bc1495d161b88563dc91d06414",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
