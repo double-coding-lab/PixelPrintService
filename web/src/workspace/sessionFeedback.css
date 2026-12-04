@@ -20,6 +20,7 @@
   overflow: hidden;
 }
 .session-preview-toolbar {
+  justify-content: flex-end;
   flex-shrink: 0;
   background: #fff;
 }
@@ -28,7 +29,6 @@
   min-height: 0;
   overflow: auto;
 }
-.session-preview-status,
 .session-preview-loading-heading {
   display: flex;
   align-items: center;
@@ -54,9 +54,6 @@
 .session-preview[hidden],
 .files-layout[hidden] {
   display: none;
-}
-.session-preview-toolbar > span {
-  margin-right: auto;
 }
 .session-preview-body > .ant-alert {
   margin: 8px;

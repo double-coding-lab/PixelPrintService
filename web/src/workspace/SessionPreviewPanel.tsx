@@ -200,20 +200,6 @@ export default function SessionPreviewPanel({
   return (
     <section className="session-preview" aria-label="当前会话运行预览" hidden={!active}>
       <div className="session-preview-toolbar">
-        <span role="status" className="session-preview-status">
-          {waiting
-            ? '等待文件保存'
-            : building
-              ? '正在更新预览'
-              : currentState?.current?.status === 'failed'
-                ? '构建失败'
-                : loading
-                  ? '正在加载预览'
-                  : ready
-                    ? '预览已就绪'
-                    : '等待页面入口'}
-          {shown && ` · 当前展示 r${shown.preview.fileRevision}`}
-        </span>
         <Button
           size="small"
           onClick={() => {
