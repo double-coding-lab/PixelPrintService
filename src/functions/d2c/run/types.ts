@@ -115,7 +115,12 @@ export interface GenerationTools {
   rules(
     relative: string,
     mode: 'block' | 'merge',
-    scope?: { rootNodeId?: string; figmaUrl?: string | null; userDesignUrls?: readonly string[] },
+    scope?: {
+      rootNodeId?: string;
+      figmaUrl?: string | null;
+      userDesignUrls?: readonly string[];
+      recoverMissingReference?: boolean;
+    },
   ): Promise<string>;
   /** 本轮实际保存的产物是否全部源自指定区块，供主 Agent 分派规则工具。 */
   onlyWroteBlock?(directory: string): Promise<boolean>;

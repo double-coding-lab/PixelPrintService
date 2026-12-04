@@ -992,6 +992,31 @@ export async function createGenerationTools(input: {
 
   /** 每个绑定根在本 runtime 内最多自动补证一次，失败仍保留真实上游分类。 */
   const ruleRootFetches = new Map<string, ToolIssue | undefined>();
+  let referenceRecoveryAttempted = false;
+
+  /** 只识别固定脚本的反向 R21 缺口，正向覆盖和其它规则继续由原流程处理。 */
+  function missingReferenceIds(output: string): string[] {
+    try {
+      const violations: unknown = JSON.parse(output).violations;
+      if (
+        !Array.isArray(violations) ||
+        !violations.every(
+          (value) =>
+            value?.rule === 'R21' &&
+            value.file === '(jsx)' &&
+            value.name === '(cache 中不存在)' &&
+            typeof value.nodeId === 'string' &&
+            value.nodeId.length <= 200 &&
+            /^I?\d+:\d+(?:;I?\d+:\d+)*$/.test(value.nodeId),
+        )
+      )
+        return [];
+      return violations.map((value) => value.nodeId as string);
+    } catch {
+      return [];
+    }
+  }
+
   const tools: GenerationTools = {
     list,
     read,
@@ -1813,9 +1838,11 @@ export async function createGenerationTools(input: {
       }
       if (inferScope && !rootNodeId)
         throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
-      const checkedMutation = mutation;
+      let checkedMutation = mutation;
       const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
       const bound = designs.current();
+      let recoveryRoots: ReturnType<typeof designTarget>[] = [];
+      const verified = new Set(fetchedRuleDesigns);
       if (bound && scope?.userDesignUrls?.length) {
         const roots = scope.userDesignUrls
           .map((url) => designTarget(url))
@@ -1827,7 +1854,6 @@ export async function createGenerationTools(input: {
               target.rootNodeId !== bound.rootNodeId,
           );
         // 只恢复本次显式同稿参考的证据；逐次核对稳定摘要，不跨请求记忆“已读过”。
-        const verified = new Set(fetchedRuleDesigns);
         for (const target of roots) {
           const key = referenceKey(target);
           if (verified.has(key)) continue;
@@ -1859,6 +1885,8 @@ export async function createGenerationTools(input: {
           )
             verified.add(key);
         }
+        if (scope.recoverMissingReference && designs.binding() && !referenceRecoveryAttempted)
+          recoveryRoots = roots.filter((target) => !verified.has(referenceKey(target)));
         const verifiedRoots = roots.filter((target) => verified.has(referenceKey(target)));
         if (verifiedRoots.length) {
           const ids = await blockReferenceTextIds(
@@ -1902,11 +1930,69 @@ export async function createGenerationTools(input: {
           await saveRuleResult(normalized, checkedMutation, { code: 1, output });
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
       }
-      let result = await script(
-        'check-rules.mjs',
-        [`--${mode}`, product, '--cache-key', fileKey, ...scopeArgs],
-        false,
-      );
+      const checkCacheKey = fileKey;
+      const runRules = () =>
+        script(
+          'check-rules.mjs',
+          [`--${mode}`, product, '--cache-key', checkCacheKey, ...scopeArgs],
+          false,
+        );
+      let result = await runRules();
+      let incompleteReference = false;
+      const missing =
+        recoveryRoots.length && result.code === 1 ? missingReferenceIds(result.output) : [];
+      if (missing.length && bound) {
+        const refs = new Map(recoveryRoots.map((target) => [target.rootNodeId, target]));
+        // 主稿树已有的节点无需另外拉取，尤其是 merge 时本轮提供的区块链接。
+        if (cache?.node && refs.size > 1) {
+          const pending = [cache.node];
+          while (pending.length && refs.size) {
+            const node = pending.pop();
+            if (typeof node?.id === 'string') refs.delete(node.id);
+            if (Array.isArray(node?.children)) pending.push(...node.children);
+          }
+        }
+        const cold = [];
+        for (const target of refs.values()) {
+          const relative = `.d2c-cache/${target.fileKey}/nodes/${target.rootNodeId.replace(':', '_')}.json`;
+          if (synced.has(relative)) continue;
+          try {
+            await fs.stat(await resolveWorkspacePath(restored.workspace, relative));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+            cold.push(target);
+          }
+        }
+        if (cold.length === 1) {
+          referenceRecoveryAttempted = true;
+          const [target] = cold;
+          // 同一规则调用内复用受控工具实现。节点正文留在受保护缓存，不发送给模型。
+          await tools.figma(
+            'fetch-node',
+            { nodeId: target.rootNodeId, figmaUrl: target.figmaUrl },
+            { figmaUrl: bound.figmaUrl },
+          );
+          input.signal.throwIfAborted();
+          await input.assertLease();
+          assertDesignScope({ figmaUrl: bound.figmaUrl });
+          checkedMutation = mutation;
+          const ids = fetchedRuleDesigns.has(referenceKey(target))
+            ? new Set(
+                await blockReferenceTextIds(
+                  restored.workspace,
+                  normalized,
+                  fileKey,
+                  new Set([target.rootNodeId]),
+                  await list(),
+                ),
+              )
+            : new Set<string>();
+          if (missing.every((id) => ids.has(id))) {
+            for (const id of missing) scopeArgs.push('--r21-reference-text', id);
+            result = await runRules();
+          } else incompleteReference = true;
+        }
+      }
       if (images.size) {
         const view = await createRulesWorkspace({
           workspace: restored.workspace,
@@ -1951,7 +2037,18 @@ export async function createGenerationTools(input: {
         await saveRuleResult(normalized, checkedMutation, result);
       }
       if (result.code === 1)
-        return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: result.output });
+        return JSON.stringify({
+          ...toolFeedback(
+            'RULES_FAILED',
+            incompleteReference
+              ? {
+                  detail:
+                    '已补取本轮明确引用的参考节点，但无法验证全部来源字面量。核对数据来源和实际文案，保留已有真实节点标记。',
+                }
+              : {},
+          ),
+          report: result.output,
+        });
       return result.output;
     },
     /** 优先复用完整切图；尺寸告警交由模型对话处理，不设置人工审批门禁。 */

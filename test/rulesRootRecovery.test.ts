@@ -57,6 +57,7 @@ async function fixture(
     leaseFailure?: boolean;
     reference?:
       | 'full'
+      | 'cold'
       | 'partial'
       | 'hash-mismatch'
       | 'unprotected'
@@ -139,8 +140,9 @@ async function fixture(
               : referenceNode,
       ...(options.reference === 'suspects' ? { truncatedSuspects: ['8:12'] } : {}),
     });
-    if (options.reference !== 'missing') await write(referencePath, body);
-    if (options.reference !== 'unprotected')
+    if (options.reference !== 'missing' && options.reference !== 'cold')
+      await write(referencePath, body);
+    if (options.reference !== 'unprotected' && options.reference !== 'cold')
       savedFiles.push({
         path: referencePath,
         kind: 'internal',
@@ -236,6 +238,7 @@ async function fixture(
   });
   return {
     ...runtime,
+    workspace,
     source,
     removeRoot: () => fs.rm(path.join(workspace, cachePath), { force: true }),
     write,
@@ -563,4 +566,60 @@ test('missing主根但binding为空时不猜主稿、不自动fetch', async (t) 
   await f.removeRoot();
   assert.equal(JSON.parse(await f.tools.rules(block, 'block')).code, 'FIGMA_CACHE_INCOMPLETE');
   assert.equal(f.tokens(), 0);
+});
+
+test('缺失同稿参考只在同一次局部校验补取一次，保留四个来源和原范围', async (t) => {
+  const f = await fixture(t, { reference: 'cold' });
+  const source = await fs.readFile(path.join(f.workspace, block, 'index.tsx'), 'utf8');
+  const scope = { userDesignUrls: [referenceUrl] };
+  assert.deepEqual(r21(await f.tools.rules(block, 'block', scope)), referenceIds);
+  assert.deepEqual(await f.fetches(), [], '旧调用及首次生成没有补证授权');
+
+  const result = await f.tools.rules(block, 'block', { ...scope, recoverMissingReference: true });
+  assert.deepEqual(r21(result), []);
+  assert.equal(checked(result).ok, true);
+  assert.ok(!result.includes('BIG_NODE_RECEIPT'));
+  assert.deepEqual(await f.fetches(), [
+    { command: 'fetch-node', key: 'design', id: '8:1', rest: [] },
+  ]);
+  const calls = await f.checks();
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((args) => args[args.indexOf('--root') + 1] === '2:1'));
+  assert.equal(await fs.readFile(path.join(f.workspace, block, 'index.tsx'), 'utf8'), source);
+  for (const id of referenceIds) assert.ok(source.includes(`data-node-id="${id}"`));
+  assert.deepEqual(f.bindings, []);
+});
+
+test('补证不能通过错文案，保持失败且同一运行不重复取参考根', async (t) => {
+  const f = await fixture(t, { reference: 'cold' });
+  const filename = block + '/index.tsx';
+  const source = await fs.readFile(path.join(f.workspace, filename), 'utf8');
+  await f.write(filename, source.replace('>Claim<', '>Different<'));
+  const scope = { userDesignUrls: [referenceUrl], recoverMissingReference: true };
+  const result = await f.tools.rules(block, 'block', scope);
+  assert.deepEqual(r21(result), referenceIds);
+  assert.match(JSON.parse(result).detail, /无法验证全部来源/);
+  assert.equal((await f.checks()).length, 1);
+  assert.deepEqual(r21(await f.tools.rules(block, 'block', scope)), [referenceIds[0]]);
+  assert.equal((await f.fetches()).length, 1);
+});
+
+test('多参考歧义、其它稿件和正向覆盖失败均不会自动取证', async (t) => {
+  const f = await fixture(t, { reference: 'cold', noNetwork: true });
+  for (const userDesignUrls of [[referenceUrl, referenceUrl.replace('8-1', '9-1')], [secondary]]) {
+    const result = await f.tools.rules(block, 'block', {
+      userDesignUrls,
+      recoverMissingReference: true,
+    });
+    assert.deepEqual(r21(result), referenceIds);
+  }
+  const filename = block + '/index.tsx';
+  const source = await fs.readFile(path.join(f.workspace, filename), 'utf8');
+  await f.write(filename, source.replace(' data-node-id="2:2"', ''));
+  const output = await f.tools.rules(block, 'block', {
+    userDesignUrls: [referenceUrl],
+    recoverMissingReference: true,
+  });
+  assert.ok(r21(output).includes('2:2'));
+  assert.deepEqual(await f.fetches(), []);
 });

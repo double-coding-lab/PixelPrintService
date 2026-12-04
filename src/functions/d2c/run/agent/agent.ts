@@ -210,6 +210,15 @@ export async function runAgent(input: AgentRunInput): Promise<{
   const signal = AbortSignal.any([input.signal, controller.signal]);
   // 主入口只传本轮固定用户消息，子入口只传授权委派；业务回答 resume 时为空。
   const currentInputId = input.messages.filter(HumanMessage.isInstance).at(-1)?.id;
+  const recoverMissingRuleReference =
+    !input.specialist &&
+    !input.resume &&
+    !!currentInputId &&
+    input.reasoningAdmissionId === currentInputId &&
+    localSourceChange(
+      input.reasoningUserText ?? input.messages.filter(HumanMessage.isInstance).at(-1)?.text ?? '',
+      input.reasoningContext?.hasSourceFiles === true,
+    );
   const delegationScheduler = createDelegationScheduler({
     concurrency: subagentLimits.concurrency,
     signal,
@@ -627,7 +636,10 @@ export async function runAgent(input: AgentRunInput): Promise<{
       ({ path, mode }) =>
         track(
           ruleDesignUrls.length
-            ? input.tools.rules(path, mode, { userDesignUrls: ruleDesignUrls })
+            ? input.tools.rules(path, mode, {
+                userDesignUrls: ruleDesignUrls,
+                ...(recoverMissingRuleReference ? { recoverMissingReference: true } : {}),
+              })
             : input.tools.rules(path, mode),
         ),
       {
