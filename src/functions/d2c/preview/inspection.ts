@@ -37,6 +37,9 @@ export function createPreviewInspection(input: {
 }) {
   let dirty = false;
   let changeCount = 0;
+  let lastPass:
+    | { entry: string; page: boolean; interaction: boolean; generation: number }
+    | undefined;
   let failedInspectionEntry: string | undefined;
   const layoutProblems = new Map<string, string>();
   let wholePagePending = false;
@@ -237,6 +240,14 @@ export function createPreviewInspection(input: {
       async needsInspection() {
         return dirty || wholePagePending;
       },
+      latestPassingCapture() {
+        return !dirty &&
+          !wholePagePending &&
+          !layoutProblems.size &&
+          lastPass?.generation === changeCount
+          ? lastPass
+          : undefined;
+      },
       /** 返回真实构建状态与安全诊断，失败供模型调整，不误报为存储失败。 */
       async build(entryPath?: string) {
         return JSON.stringify(await ready(entryPath));
@@ -247,6 +258,7 @@ export function createPreviewInspection(input: {
         options: PreviewInspectionOptions = {},
         control: { force?: boolean } = {},
       ) {
+        lastPass = undefined;
         const explicit = previewInspectionOptionsSchema.parse(options);
         const baseline =
           !explicit.actions?.length && !explicit.focusSelector
@@ -299,6 +311,41 @@ export function createPreviewInspection(input: {
           });
           return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
         }
+        function recordPassingCapture(value: {
+          truncated?: boolean;
+          coverage?: PreviewCaptureResult['coverage'];
+          interaction?: PreviewCaptureResult['interaction'];
+          layout?: PreviewCaptureResult['layout'];
+          errors: PreviewCaptureResult['errors'];
+          missingAssets: string[];
+        }) {
+          if (
+            !generation ||
+            generation !== changeCount ||
+            value.errors.length ||
+            value.missingAssets.length ||
+            !value.coverage ||
+            value.coverage.reason ||
+            value.coverage.nestedScroll ||
+            value.truncated ||
+            (explicit.focusSelector && value.interaction?.focus?.passed !== true) ||
+            (inspection.actions?.length && value.interaction?.passed !== true) ||
+            (inspection.layoutChecks?.length &&
+              (!value.layout || value.layout.truncated || value.layout.issues.length))
+          )
+            return;
+          lastPass = {
+            generation,
+            entry: preview.entryPath,
+            page: value.coverage.mode === 'page',
+            interaction:
+              value.interaction?.passed === true &&
+              value.interaction.steps.some(
+                (step) => step.type === 'click' || step.type === 'swipe' || step.type === 'scroll',
+              ) &&
+              value.interaction.steps.some((step) => step.type === 'expect'),
+          };
+        }
         if (checked.size && !control.force) {
           const { captureKey } = await readInputs('manifest');
           const cached = checked.get(captureKey);
@@ -309,6 +356,7 @@ export function createPreviewInspection(input: {
               (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef))
             ) {
               recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
+              if (value.ok) recordPassingCapture(value);
               return cached;
             }
             checked.delete(captureKey);
@@ -352,6 +400,7 @@ export function createPreviewInspection(input: {
           /** 最近四张已够一次视觉请求，避免长任务在进程内积累全部截图。 */
           while (images.size > 4) images.delete(images.keys().next().value!);
           recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
+          recordPassingCapture(capture);
           const output = JSON.stringify({
             ok: true,
             previewId: preview.previewId,

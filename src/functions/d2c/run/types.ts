@@ -124,6 +124,8 @@ export interface GenerationTools {
   ): Promise<string>;
   /** 本轮实际保存的产物是否全部源自指定区块，供主 Agent 分派规则工具。 */
   onlyWroteBlock?(directory: string): Promise<boolean>;
+  localRulesPassed?(entry: string): Promise<boolean>;
+  localSelfCheckEligible?(): Promise<boolean>;
   /** 仅计算绑定设计稿规则报告；保存由调用方沿用既有写权限和租约事务。 */
   scanRules?(relative: string, nodeId?: string): Promise<NativeRuleScanResult>;
   slices(
@@ -137,5 +139,6 @@ export interface GenerationTools {
     build(entryPath?: string): Promise<string>;
     inspect(entryPath?: string, options?: PreviewInspectionOptions): Promise<string>;
     needsInspection(): Promise<boolean>;
+    latestPassingCapture?(): { entry: string; page: boolean; interaction: boolean } | undefined;
   };
 }

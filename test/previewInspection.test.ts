@@ -392,3 +392,41 @@ test('partial/action-only capture cannot erase unresolved width evidence', async
   assert.equal(inspection.problems().length, 1, 'cache hits also retain unrelated failures');
   await inspection.close();
 });
+
+test('局部收尾证据来自改后的截图，源码再变更后失效', async () => {
+  const inspection = createPreviewInspection({
+    service: service(),
+    eid: 'employee',
+    sessionId: 'session',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async () => ({
+      image: Buffer.from('current screenshot'),
+      mimeType: 'image/png',
+      width: 375,
+      height: 900,
+      errors: [],
+      missingAssets: [],
+      truncated: false,
+      coverage: {
+        mode: 'page',
+        documentHeight: 900,
+        x: 0,
+        y: 0,
+        width: 375,
+        height: 900,
+        viewportHeight: 900,
+        nestedScroll: false,
+      },
+    }),
+  });
+  await inspection.tools.inspect();
+  assert.equal(inspection.tools.latestPassingCapture(), undefined);
+  inspection.changed();
+  await inspection.tools.inspect();
+  assert.equal(inspection.tools.latestPassingCapture()?.entry, 'pages/page/index.tsx');
+  assert.equal(inspection.tools.latestPassingCapture()?.interaction, false);
+  inspection.changed();
+  assert.equal(inspection.tools.latestPassingCapture(), undefined);
+  await inspection.close();
+});

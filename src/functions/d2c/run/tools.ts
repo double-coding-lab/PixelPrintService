@@ -101,6 +101,7 @@ const networkPrelude = createScriptNetworkPrelude();
 export async function createGenerationTools(input: {
   restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle'>;
   assetUrls?: () => Record<string, string>;
+  trackLocalEditEvidence?: boolean;
   savedFiles?: ReadonlyArray<{ path: string; sha256: string; kind?: string; size?: number }>;
   reusableLegacyManifests?: string[];
   figmaUrl: string | null;
@@ -198,7 +199,24 @@ export async function createGenerationTools(input: {
   const changedSources = new Set<string>();
   // undefined 表示尚无产物写入，null 表示已涉及区块外或多个区块。
   let writtenBlock: string | null | undefined;
+  const ruleWritePaths = new Set<string>();
+  let requiresRules = false;
+  const originalDesign = designs.current()?.figmaUrl;
+  const originalAssetUrls = JSON.stringify(input.assetUrls?.() ?? {});
+  const fixedReferences = (content: string) =>
+    [
+      ...content.matchAll(
+        /(?:data-node-id|nodeId)\s*[:=]\s*\{?\s*["'`][^"'`]+["'`]|\b(?:import|export)\b[^\n;"']*["'][^"'\n]+["']|\burl\(\s*[^)]+\)|https?:\/\/[^\s"'\x60)]+/g,
+      ),
+    ]
+      .map((match) => match[0].replace(/\s+/g, ''))
+      .sort()
+      .join('\n');
+  let passingRuleCheck:
+    | { path: string; mode: 'block' | 'merge'; mutation: number; inputs: string }
+    | undefined;
   function recordRuleWrite(relative: string) {
+    if (input.trackLocalEditEvidence) ruleWritePaths.add(relative);
     if (writtenBlock === null) return;
     const directory = subagentBlockDirectory(relative);
     writtenBlock = directory && (!writtenBlock || writtenBlock === directory) ? directory : null;
@@ -206,6 +224,8 @@ export async function createGenerationTools(input: {
   let validationAttempted = false;
   let report: { path: string; mutation: number; passed: boolean; reportPath: string } | undefined;
   const synced = new Map((input.savedFiles ?? []).map((file) => [file.path, file.sha256]));
+  const ruleInputs = () =>
+    JSON.stringify([designs.current()?.figmaUrl, input.assetUrls?.() ?? {}, [...synced]]);
   let syncQueue: Promise<void> = Promise.resolve();
   const assetFiles = new Map(
     (input.savedFiles ?? [])
@@ -1077,6 +1097,21 @@ export async function createGenerationTools(input: {
         ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
         : undefined;
       const pageChanged = pair && pair.page.previous !== pair.page.content;
+      if (
+        input.trackLocalEditEvidence &&
+        !internal &&
+        !requiresRules &&
+        /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(relative) &&
+        synced.has(relative)
+      ) {
+        const previous =
+          pair?.block.previous ??
+          (await fs.readFile(filename, 'utf8').catch((error) => {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }));
+        requiresRules =
+          previous === undefined || fixedReferences(previous) !== fixedReferences(content);
+      } else if (input.trackLocalEditEvidence && !internal) requiresRules = true;
       // Optional hints must not veto a direct user edit, including partially assembled pages.
       const target =
         flat &&
@@ -1129,6 +1164,16 @@ export async function createGenerationTools(input: {
           path: relative,
           flatBlock: pair ? relative : target,
           flatPage: pair ? pair.page.path : relative,
+          ...(pair && input.trackLocalEditEvidence
+            ? {
+                flatSync: {
+                  block: pair.block.path,
+                  entry: pair.page.path,
+                  entryChanged: pair.page.previous !== pair.page.content,
+                  entrySha256: createHash('sha256').update(pair.page.content).digest('hex'),
+                },
+              }
+            : {}),
           message,
         });
       }
@@ -1207,6 +1252,7 @@ export async function createGenerationTools(input: {
         );
       const filename = await resolveWorkspacePath(restored.workspace, relative);
       await input.remove(relative);
+      requiresRules = true;
       recordRuleWrite(relative);
       await fs.unlink(filename);
       synced.delete(relative);
@@ -1602,6 +1648,7 @@ export async function createGenerationTools(input: {
     },
     /** 执行规则检查并返回修复报告；仅 merge 报告用于最终结论，并绑定当前 mutation。 */
     async rules(relative, mode, scope) {
+      passingRuleCheck = undefined;
       assertDesignScope(scope);
       if (
         scope?.rootNodeId !== undefined &&
@@ -2049,10 +2096,13 @@ export async function createGenerationTools(input: {
           ),
           report: result.output,
         });
+      if (input.trackLocalEditEvidence && result.code === 0)
+        passingRuleCheck = { path: normalized, mode, mutation, inputs: ruleInputs() };
       return result.output;
     },
     /** 优先复用完整切图；尺寸告警交由模型对话处理，不设置人工审批门禁。 */
     async slices(slug, options = {}) {
+      requiresRules = true;
       const target = designs.resolve('prepare_slices', options.figmaUrl);
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
@@ -2340,6 +2390,33 @@ export async function createGenerationTools(input: {
       ),
       onlyWroteBlock: (directory: string) =>
         runScriptAction(async () => writtenBlock === directory),
+      localSelfCheckEligible: () =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          return (
+            input.trackLocalEditEvidence === true &&
+            !requiresRules &&
+            designs.current()?.figmaUrl === originalDesign &&
+            JSON.stringify(input.assetUrls?.() ?? {}) === originalAssetUrls
+          );
+        }),
+      localRulesPassed: (entry: string) =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          const checked = passingRuleCheck;
+          if (
+            !checked ||
+            !ruleWritePaths.size ||
+            checked.mutation !== mutation ||
+            checked.inputs !== ruleInputs()
+          )
+            return false;
+          const entryDir = path.posix.dirname(entry);
+          return checked.mode === 'block'
+            ? writtenBlock === checked.path && entryDir === checked.path.split('/blocks/')[0]
+            : entryDir === checked.path &&
+                [...ruleWritePaths].every((file) => file.startsWith(checked.path + '/'));
+        }),
       rules: guarded('check_rules', scriptTools.rules),
       scanRules: guarded('check_rules', (relative: string, nodeId?: string) =>
         runScriptAction(() => scanRules(relative, nodeId)),

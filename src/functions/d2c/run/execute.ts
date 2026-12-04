@@ -6,6 +6,7 @@ import { cachedLayoutChecks } from '../preview/layoutBaseline';
 import type { PreviewService } from '../preview/service';
 import { resolveAttachmentImages } from '../session/attachments';
 import { redactPartialText } from './agent/textStream';
+import { localSourceChange } from './agent/firstEditSource';
 import { toolIssue, ToolIssue } from './toolFeedback';
 import { assetUrl } from '../utils/assetUrls';
 import { isImageFileName } from '../utils/imageObjectName';
@@ -286,10 +287,26 @@ export async function executeGenerationRun(input: {
           ),
       }),
     );
+    const message = snapshot.message.content;
+    const editText =
+      typeof message === 'string'
+        ? message
+        : message.flatMap((block) => (block.type === 'input_text' ? [block.text] : [])).join('\n');
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
         restored,
         savedFiles: snapshot.files,
+        trackLocalEditEvidence:
+          !snapshot.interaction &&
+          localSourceChange(
+            editText,
+            snapshot.files.some(
+              (file) =>
+                file.kind === 'source' &&
+                /\.[jt]sx?$/.test(file.path) &&
+                !/\.d\.ts$/.test(file.path),
+            ),
+          ),
         reusableLegacyManifests: snapshot.reusableLegacyManifests,
         assetUrls: () => ({ ...assetUrls }),
         figmaUrl: snapshot.figmaUrl,

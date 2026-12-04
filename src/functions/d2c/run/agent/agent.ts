@@ -18,7 +18,11 @@ import { firstEditSource, localSourceChange } from './firstEditSource';
 import { currentRuleDesignUrls } from './ruleDesignUrls';
 import { localRuleArguments } from './linkedEditBlock';
 import { createFileVersions } from './fileVersions';
-import { followupExecutionPrompt, needsFollowupVisualBaseline } from './followupScope';
+import {
+  followupExecutionPrompt,
+  localInteractionChange,
+  needsFollowupVisualBaseline,
+} from './followupScope';
 import { editArgumentDetail, editFileSchema, singleEditFileSchema } from '../editFile';
 import { toolArgumentDetail } from './argumentFeedback';
 import { readFailureDetails } from '../../../../shared/failureDetails';
@@ -210,14 +214,18 @@ export async function runAgent(input: AgentRunInput): Promise<{
   const signal = AbortSignal.any([input.signal, controller.signal]);
   // 主入口只传本轮固定用户消息，子入口只传授权委派；业务回答 resume 时为空。
   const currentInputId = input.messages.filter(HumanMessage.isInstance).at(-1)?.id;
-  const recoverMissingRuleReference =
+  const userEditText =
+    input.reasoningUserText ?? input.messages.filter(HumanMessage.isInstance).at(-1)?.text ?? '';
+  const localEditAdmission =
     !input.specialist &&
     !input.resume &&
     !!currentInputId &&
     input.reasoningAdmissionId === currentInputId &&
-    localSourceChange(
-      input.reasoningUserText ?? input.messages.filter(HumanMessage.isInstance).at(-1)?.text ?? '',
-      input.reasoningContext?.hasSourceFiles === true,
+    localSourceChange(userEditText, input.reasoningContext?.hasSourceFiles === true);
+  const mayUseLocalSelfCheck =
+    localEditAdmission &&
+    !/(?:check_rules|规则(?:验收|校验|检查|回归)|(?:验收|校验|检查|跑|执行)(?:全部|整页|全量|D2C|所有)?规则)/iu.test(
+      userEditText,
     );
   const delegationScheduler = createDelegationScheduler({
     concurrency: subagentLimits.concurrency,
@@ -635,12 +643,20 @@ export async function runAgent(input: AgentRunInput): Promise<{
     tool(
       ({ path, mode }) =>
         track(
-          ruleDesignUrls.length
-            ? input.tools.rules(path, mode, {
-                userDesignUrls: ruleDesignUrls,
-                ...(recoverMissingRuleReference ? { recoverMissingReference: true } : {}),
-              })
-            : input.tools.rules(path, mode),
+          (async () => {
+            if (mayUseLocalSelfCheck && (await input.tools.localSelfCheckEligible?.()))
+              return JSON.stringify({
+                status: 'not_checked',
+                message:
+                  '本轮属于已有代码的局部修改，采用 Agent 自证与最终预览验收。请核对同一修订的实际效果；涉及交互时执行真实操作和结果断言。',
+              });
+            return ruleDesignUrls.length
+              ? input.tools.rules(path, mode, {
+                  userDesignUrls: ruleDesignUrls,
+                  ...(localEditAdmission ? { recoverMissingReference: true } : {}),
+                })
+              : input.tools.rules(path, mode);
+          })(),
         ),
       {
         name: 'check_rules',
@@ -2079,6 +2095,46 @@ export async function runAgent(input: AgentRunInput): Promise<{
           messages: [...request.messages, input.transformMessage?.(note) ?? note],
         };
       }
+    }
+    if (localEditAdmission) {
+      const capture = input.tools.preview?.latestPassingCapture?.();
+      const wantsWholePage =
+        /(?:整页|全页|整个页面)的?(?:截图|预览)|(?:full|whole)[ -]page (?:screenshot|preview)/iu.test(
+          userEditText,
+        );
+      const needsInteraction = localInteractionChange(userEditText, true);
+      const selfCheck = mayUseLocalSelfCheck && (await input.tools.localSelfCheckEligible?.());
+      const ready =
+        capture &&
+        (!wantsWholePage || capture.page) &&
+        (!needsInteraction || capture.interaction) &&
+        !backgroundDelegations.hasUnobserved() &&
+        (selfCheck || (await input.tools.localRulesPassed?.(capture.entry)));
+      const verification = ready
+        ? '当前源码修订已有最终截图。只核对最后截图与用户要求；如果一致，立即给出最终答复。具体发现问题时才修改或补验，并且只验证受影响的内容。'
+        : '在实际运行预览中核对改动目标；局部修改优先对准包含全部改动和相邻受影响区域的截图。需要整页、共享布局或交互验证时保留相应覆盖，首次通过后复用同一修订的证据。';
+      const inspectDirectly =
+        input.tools.preview &&
+        !/(?:build_preview|只编译|仅编译|单独编译|只构建|仅构建|单独构建|build only)/iu.test(
+          userEditText,
+        );
+      request = {
+        ...request,
+        tools: inspectDirectly
+          ? request.tools.filter((tool) => !('name' in tool) || tool.name !== 'build_preview')
+          : request.tools,
+        systemMessage: request.systemMessage.concat(
+          '\n这是已有源码的局部修改。执行状态由平台记录，跳过查找、创建或更新执行清单和仅用于描述旧设计的资源说明；用户明确要求交付文档或真实资源引用变化时仍应更新相应文件。' +
+            (selfCheck
+              ? ' 本轮采用 Agent 自证及最终截图，直接沿用现有组件、状态、样式和事件写法，只实现本轮增量。已有资源和设计证据可复用，跳过通用 D2C 规则和设计稿复扫。交互用真实操作和结果断言核对。'
+              : '') +
+            ' 平铺入口已原子同步的回执可作为本次写入依据；仅有具体冲突或截图与要求不符时回读。现有注释仅在会误导本次使用时随相关代码一起修正。布局断言使用运行视口的 CSS px，先核对实测尺寸或换算关系。' +
+            (inspectDirectly
+              ? ' inspect_preview 会直接等待当前修订编译就绪并截图，无需先单独编译。'
+              : '') +
+            verification,
+        ),
+      };
     }
     timing.mark('previewMs');
     await beforeRequest();

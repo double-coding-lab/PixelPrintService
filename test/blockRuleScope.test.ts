@@ -153,7 +153,8 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
   const runtime = (
     figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2',
     cachedFetch = false,
-    references: Array<{ path: string; kind: 'internal'; sha256: string }> = [],
+    references: Array<{ path: string; kind: 'internal' | 'source'; sha256: string }> = [],
+    trackLocalEditEvidence = false,
   ) =>
     createGenerationTools({
       restored: {
@@ -168,6 +169,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       },
       figmaUrl,
       target,
+      trackLocalEditEvidence,
       proxyUrl: 'http://unused.test:8080',
       allowedHosts: [],
       textFileBytes: 65536,
@@ -806,3 +808,38 @@ for (const target of ['h5', 'rn'] as const) {
     });
   }
 }
+
+test('局部改动回执包含实际同步后的入口摘要，新资源引用仍走固定检查', async (t) => {
+  const f = await fixture(t, 'h5');
+  const page = 'pages/home';
+  const blockFile = page + '/blocks/card/index.tsx';
+  const entry = page + '/index.tsx';
+  await fs.mkdir(path.join(f.workspace, 'pages'));
+  await fs.rename(path.join(f.workspace, 'page'), path.join(f.workspace, page));
+  const markup = '<div data-node-id="2:1">old</div>';
+  const blockCode = 'export default () => ' + markup;
+  const pageCode = 'export default () => <main>' + markup + '</main>';
+  await f.write(blockFile, blockCode);
+  await f.write(entry, pageCode);
+  const { tools } = await f.runtime(
+    undefined,
+    false,
+    [
+      { path: blockFile, kind: 'source', sha256: sha(blockCode) },
+      { path: entry, kind: 'source', sha256: sha(pageCode) },
+    ],
+    true,
+  );
+  const receipt = JSON.parse(await tools.write(blockFile, blockCode.replace('old', 'new')));
+  const actualEntry = await fs.readFile(path.join(f.workspace, entry), 'utf8');
+  assert.equal(actualEntry, pageCode.replace('old', 'new'));
+  assert.deepEqual(receipt.flatSync, {
+    block: blockFile,
+    entry,
+    entryChanged: true,
+    entrySha256: sha(actualEntry),
+  });
+  assert.equal(await tools.localSelfCheckEligible?.(), true);
+  await tools.write(blockFile, blockCode.replace('2:1', '2:2'));
+  assert.equal(await tools.localSelfCheckEligible?.(), false);
+});

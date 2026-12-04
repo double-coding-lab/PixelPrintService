@@ -439,13 +439,19 @@ test('本轮唯一根优先于页面，长源码时截图后的模型请求仍�
     },
     change,
   );
-  assert.deepEqual(checks, [[blockDir, 'block', {
-    userDesignUrls: [
-      'https://www.figma.com/design/fixture/?node-id=2-1',
-      'https://www.figma.com/design/fixture/?node-id=2-3',
+  assert.deepEqual(checks, [
+    [
+      blockDir,
+      'block',
+      {
+        userDesignUrls: [
+          'https://www.figma.com/design/fixture/?node-id=2-1',
+          'https://www.figma.com/design/fixture/?node-id=2-3',
+        ],
+        recoverMissingReference: true,
+      },
     ],
-    recoverMissingReference: true,
-  }]]);
+  ]);
   assert.deepEqual(screenshots, [path]);
   assert.deepEqual(f.reads, [reportFile]);
 });
@@ -514,4 +520,60 @@ test('唯一设计链接的局部编辑区分整页截图与用户明确的页�
     '执行 check_rules(merge)',
   ])
     assert.equal(localSourceChange(change + extra, true), false, extra);
+});
+
+test('局部改文案采用自证，规则跳过记录不宣称通过', async () => {
+  const f = fixture();
+  f.tools.localSelfCheckEligible = async () => true;
+  await graph(f.tools, (messages, round) => {
+    if (round === 1) {
+      return new AIMessage({
+        content: '',
+        tool_calls: [
+          {
+            id: 'local-self-check',
+            name: 'check_rules',
+            args: { path: 'pages/home', mode: 'merge' },
+          },
+        ],
+      });
+    }
+    const receipt = messages.filter(ToolMessage.isInstance).at(-1);
+    assert.match(receipt?.text ?? '', /"status":"not_checked"/);
+    return new AIMessage('将核对实际预览');
+  });
+});
+
+test('初次 D2C 不使用局部自证替代固定规则', async () => {
+  const f = fixture([]);
+  let askedForLocalEvidence = false;
+  let checked = false;
+  f.tools.localSelfCheckEligible = async () => {
+    askedForLocalEvidence = true;
+    return true;
+  };
+  f.tools.rules = async () => {
+    checked = true;
+    return JSON.stringify({ ok: true });
+  };
+  await graph(
+    f.tools,
+    (_messages, round) =>
+      round === 1
+        ? new AIMessage({
+            content: '',
+            tool_calls: [
+              {
+                id: 'initial-rules',
+                name: 'check_rules',
+                args: { path: 'pages/home', mode: 'merge' },
+              },
+            ],
+          })
+        : new AIMessage('规则检查完成'),
+    '根据设计稿生成首页',
+    { reasoningContext: { hasSourceFiles: false, hasDesign: true } },
+  );
+  assert.equal(checked, true);
+  assert.equal(askedForLocalEvidence, false);
 });
