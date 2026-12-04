@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 28
+revision: 29
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -156,3 +156,9 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 ## 在线编辑器类型声明打包
 
 Monaco 的真实 React、JSX runtime、RN 等依赖声明通过 Vite `import.meta.glob` 内置。声明位于 `node_modules`，必须设置 `exhaustive: true`，否则 Vite 默认忽略这些文件，合法 JSX 会出现 2875、7026 等误报。保留语义和语法诊断，不通过关闭检查隐藏问题。`test/editorLanguageBrowser.test.ts` 使用真实 Vite 转换与 Monaco Worker，验证合法 H5/RN 页面无误报，真实类型和语法错误仍被检出。
+
+### 作品库版本自动预览
+
+打开已保存版本的运行预览页后，先按版本与当前默认入口读取已有预览。没有已有预览时自动提交构建，随后查询构建结果并申请预览票据。已有构建和就绪结果直接复用。入口或版本变化时取消旧客户端请求，组件非活动状态不提交构建；后台构建由服务端继续管理。真实浏览器回归覆盖首次打开无预览时自动提交一次，以及切换入口后的加载状态。
+
+首次 D2C 成功结算时自动冻结首次版本的既有逻辑继续使用。版本打包由恢复扫描器异步完成，重复结算和重试受固定请求标识保护。失败、未验收或失租轮次不生成首次成功版本。本次对自动冻结、打包失败恢复与重复结算执行了回归。
