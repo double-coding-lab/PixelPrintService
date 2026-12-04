@@ -626,7 +626,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
     tool(
       ({ path, mode }) =>
         track(
-          mode === 'block' && ruleDesignUrls.length
+          ruleDesignUrls.length
             ? input.tools.rules(path, mode, { userDesignUrls: ruleDesignUrls })
             : input.tools.rules(path, mode),
         ),

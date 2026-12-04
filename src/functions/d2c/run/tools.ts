@@ -990,6 +990,8 @@ export async function createGenerationTools(input: {
     report = { path: normalized, mutation: checkedMutation, passed: result.code === 0, reportPath };
   }
 
+  /** 每个绑定根在本 runtime 内最多自动补证一次，失败仍保留真实上游分类。 */
+  const ruleRootFetches = new Map<string, ToolIssue | undefined>();
   const tools: GenerationTools = {
     list,
     read,
@@ -1577,9 +1579,8 @@ export async function createGenerationTools(input: {
     async rules(relative, mode, scope) {
       assertDesignScope(scope);
       if (
-        scope &&
-        (mode !== 'block' ||
-          (scope.rootNodeId !== undefined && !/^I?\d+:\d+(?:;I?\d+:\d+)*$/.test(scope.rootNodeId)))
+        scope?.rootNodeId !== undefined &&
+        (mode !== 'block' || !/^I?\d+:\d+(?:;I?\d+:\d+)*$/.test(scope.rootNodeId))
       )
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
           stage: 'tool',
@@ -1643,6 +1644,121 @@ export async function createGenerationTools(input: {
           );
       }
       if (mode === 'merge') validationAttempted = true;
+      /** 已知截断根或规则明确依赖的缺失主根最多补证一次，不为普通merge强制联网。 */
+      let rootNodeId = scope?.rootNodeId;
+      let cache;
+      if (defaultNode) {
+        const root = await resolveWorkspacePath(
+          restored.workspace,
+          `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`,
+        );
+        let rootMissing = false;
+        /** 仅ENOENT构成缺失补证前提；损坏正文与存储故障继续终止。 */
+        const readRoot = async () => {
+          try {
+            const text = await fs.readFile(root, 'utf8');
+            rootMissing = false;
+            return JSON.parse(text);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+            rootMissing = true;
+          }
+        };
+        cache = await readRoot();
+        const bound = designs.binding();
+        const key = bound ? referenceKey(bound) : undefined;
+        let requiredRoot = inferScope;
+        if (rootMissing && !requiredRoot && bound) {
+          for (const file of await list()) {
+            if (
+              !file.startsWith(normalized + '/') ||
+              path.posix.basename(file) !== 'rule-hits.json'
+            )
+              continue;
+            const expected = synced.get(file);
+            if (!expected) continue;
+            const content = await fs.readFile(
+              await resolveWorkspacePath(restored.workspace, file),
+              'utf8',
+            );
+            if (createHash('sha256').update(content).digest('hex') !== expected) continue;
+            let report;
+            try {
+              report = JSON.parse(content);
+            } catch {
+              continue;
+            }
+            if (
+              report?.block === path.posix.dirname(file) &&
+              report.cache_key === fileKey &&
+              (report.nativeScan ||
+                report.generated_by === 'native-rule-scan' ||
+                report.context?.scan_kind === 'design_triggers')
+            ) {
+              requiredRoot = true;
+              break;
+            }
+          }
+        }
+        if (
+          (cache && Object.hasOwn(cache, '_depth') && cache._depth !== null) ||
+          (rootMissing && requiredRoot)
+        ) {
+          if (
+            !bound ||
+            !key ||
+            bound.fileKey !== fileKey ||
+            bound.rootNodeId !== defaultNode ||
+            (!rootMissing && cache.node?.id !== defaultNode)
+          )
+            return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+          input.signal.throwIfAborted();
+          await input.assertLease();
+          const prior = ruleRootFetches.get(key);
+          if (prior) throw prior;
+          if (!ruleRootFetches.has(key)) {
+            ruleRootFetches.set(key, undefined);
+            try {
+              // 直接复用受控实现，避免重入串行工具队列；节点大回执不进入模型上下文。
+              await tools.figma(
+                'fetch-node',
+                { nodeId: defaultNode, figmaUrl: bound.figmaUrl },
+                { figmaUrl: bound.figmaUrl },
+              );
+            } catch (error) {
+              input.signal.throwIfAborted();
+              if (error instanceof ToolIssue) {
+                const failure = new ToolIssue(
+                  toolFeedback(error.feedback.code, {
+                    ...error.feedback,
+                    detail: `完整根缓存缺口仍未补齐（FIGMA_CACHE_INCOMPLETE），本 runtime 已尝试自动补抓。${error.feedback.detail ?? ''}`,
+                  }),
+                  error.failure,
+                );
+                ruleRootFetches.set(key, failure);
+                throw failure;
+              }
+              throw error;
+            }
+            input.signal.throwIfAborted();
+            await input.assertLease();
+            assertDesignScope({ figmaUrl: bound.figmaUrl });
+            cache = await readRoot();
+          }
+        }
+        if (rootMissing && input.target !== 'h5' && mode === 'merge')
+          return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+        if (
+          key &&
+          ruleRootFetches.has(key) &&
+          (!cache ||
+            cache._depth !== null ||
+            cache.node?.id !== defaultNode ||
+            (cache.truncatedSuspects !== undefined &&
+              (!Array.isArray(cache.truncatedSuspects) || cache.truncatedSuspects.length)))
+        )
+          return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+      }
       /** 新原生报告必须对应当前输入并完成疑难项，文件存在本身不是有效扫描。 */
       for (const file of await list()) {
         if (!file.startsWith(normalized + '/') || path.posix.basename(file) !== 'rule-hits.json')
@@ -1686,42 +1802,23 @@ export async function createGenerationTools(input: {
         if (mode === 'merge') await saveRuleResult(normalized, mutation, { code: 1, output });
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
       }
-      /** 拒绝以已知截断的根缓存验收；缺失缓存仍交给原规则脚本报告。 */
-      let rootNodeId = scope?.rootNodeId;
-      if (defaultNode) {
-        const root = await resolveWorkspacePath(
+      if (defaultNode && inferScope) {
+        rootNodeId = await blockRuleRoot(
           restored.workspace,
-          `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`,
+          normalized,
+          reportRoot,
+          defaultNode,
+          cache,
         );
-        let cache;
-        try {
-          cache = JSON.parse(await fs.readFile(root, 'utf8'));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
-          if (input.target === 'rn' && mode === 'merge')
-            return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
-        }
-        if (cache && Object.hasOwn(cache, '_depth') && cache._depth !== null)
-          return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
-        if (inferScope) {
-          rootNodeId = await blockRuleRoot(
-            restored.workspace,
-            normalized,
-            reportRoot,
-            defaultNode,
-            cache,
-          );
-        }
       }
       if (inferScope && !rootNodeId)
         throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
       const checkedMutation = mutation;
       const scopeArgs = rootNodeId ? ['--root', rootNodeId] : [];
       const bound = designs.current();
-      if (inferScope && rootNodeId && bound && scope?.userDesignUrls?.length) {
+      if (bound && scope?.userDesignUrls?.length) {
         const roots = scope.userDesignUrls
           .map((url) => designTarget(url))
-          .filter((target) => fetchedRuleDesigns.has(referenceKey(target)))
           .filter(
             (target) =>
               target.fileKey === bound.fileKey &&
@@ -1729,12 +1826,46 @@ export async function createGenerationTools(input: {
               target.rootNodeId !== rootNodeId &&
               target.rootNodeId !== bound.rootNodeId,
           );
-        if (roots.length) {
+        // 只恢复本次显式同稿参考的证据；逐次核对稳定摘要，不跨请求记忆“已读过”。
+        const verified = new Set(fetchedRuleDesigns);
+        for (const target of roots) {
+          const key = referenceKey(target);
+          if (verified.has(key)) continue;
+          const relative = `.d2c-cache/${target.fileKey}/nodes/${target.rootNodeId.replace(':', '_')}.json`;
+          const expected = synced.get(relative);
+          const saved = input.savedFiles?.find((file) => file.path === relative);
+          if (!expected || (saved && saved.kind !== 'internal')) continue;
+          input.signal.throwIfAborted();
+          await input.assertLease();
+          let bytes: Buffer;
+          try {
+            bytes = await fs.readFile(await resolveWorkspacePath(restored.workspace, relative));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+            throw error;
+          }
+          if (createHash('sha256').update(bytes).digest('hex') !== expected) continue;
+          let reference;
+          try {
+            reference = JSON.parse(bytes.toString('utf8'));
+          } catch {
+            continue;
+          }
+          if (
+            reference?._depth === null &&
+            reference.node?.id === target.rootNodeId &&
+            (reference.truncatedSuspects === undefined ||
+              (Array.isArray(reference.truncatedSuspects) && !reference.truncatedSuspects.length))
+          )
+            verified.add(key);
+        }
+        const verifiedRoots = roots.filter((target) => verified.has(referenceKey(target)));
+        if (verifiedRoots.length) {
           const ids = await blockReferenceTextIds(
             restored.workspace,
             normalized,
             fileKey,
-            new Set(roots.map((target) => target.rootNodeId)),
+            new Set(verifiedRoots.map((target) => target.rootNodeId)),
             await list(),
           );
           for (const id of ids) scopeArgs.push('--r21-reference-text', id);

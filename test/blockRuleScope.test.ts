@@ -153,6 +153,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
   const runtime = (
     figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2',
     cachedFetch = false,
+    references: Array<{ path: string; kind: 'internal'; sha256: string }> = [],
   ) =>
     createGenerationTools({
       restored: {
@@ -173,6 +174,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn') {
       uploadBytes: 65536,
       signal: new AbortController().signal,
       savedFiles: [
+        ...references,
         { path: imagePath, kind: 'asset', size: image.length, sha256: sha(image) },
         { path: manifestPath, kind: 'internal', sha256: sha(manifest) },
       ],
@@ -639,3 +641,168 @@ test('reference URLs come only from this user admission or its applied guidance'
   assert.deepEqual(currentRuleDesignUrls(history, 'entry', ['missing']), []);
   assert.deepEqual(currentRuleDesignUrls(history, undefined, []), []);
 });
+
+// Reference text admission is independent of whether forward design coverage is scoped.
+for (const target of ['h5', 'rn'] as const) {
+  for (const variant of ['page-block', 'real-block', 'merge'] as const) {
+    test(`${target}: ${variant} admits protected literal reference evidence without narrowing coverage`, async (t) => {
+      const f = await fixture(t, target);
+      const mode = variant === 'merge' ? 'merge' : 'block';
+      const product = variant === 'real-block' ? block : 'page';
+      if (variant === 'real-block')
+        await f.write('.d2c-cache/block-paths.json', mapping(rootNodeId));
+      const reference = 'https://www.figma.com/design/design/?node-id=8-1';
+      const ids = ['8:11', '8:12', '8:13', '8:14'];
+      const words = ['Claim', 'Soon', 'Redeem', 'Tomorrow'];
+      const refPath = '.d2c-cache/design/nodes/8_1.json';
+      const cache = JSON.stringify({
+        _depth: null,
+        node: {
+          id: '8:1',
+          type: 'FRAME',
+          children: ids.map((id, i) => ({ id, type: 'TEXT', characters: words[i] })),
+        },
+      });
+      await f.write(refPath, cache);
+      const Tag = target === 'h5' ? 'span' : 'Text';
+      const states = ids
+        .map((id, i) => `<${Tag} data-node-id="${id}">${words[i]}</${Tag}>`)
+        .join('');
+      const source = f.source.replace(/<(?:div|View) data-node-id="3:1"\/>/, states);
+      await f.write(block + '/index.tsx', source);
+      if (variant !== 'real-block') {
+        await f.write(
+          'page/index.tsx',
+          f.source.replace(/(<(?:div|View) data-node-id="3:1"\/>)/, '$1' + states),
+        );
+      }
+      const { tools } = await f.runtime(undefined, false, [
+        { path: refPath, kind: 'internal', sha256: sha(cache) },
+      ]);
+      const before = report(await tools.rules(product, mode));
+      assert.deepEqual(
+        before.violations
+          .filter((v) => ids.includes(v.nodeId))
+          .map((v) => v.nodeId)
+          .sort(),
+        variant === 'real-block' ? ids : [],
+        JSON.stringify(before),
+      );
+      const user = new HumanMessage({
+        id: 'reference-admission',
+        content: `Check ${product} using ${reference}`,
+      });
+      const fake = new FakeToolCallingModel();
+      fake.bindTools = () => fake;
+      let checked = '';
+      fake._generate = async () => {
+        const message = checked
+          ? new AIMessage('done')
+          : new AIMessage({
+              content: '',
+              tool_calls: [
+                { id: 'reference-check', name: 'check_rules', args: { path: product, mode } },
+              ],
+            });
+        return { generations: [{ text: message.text, message }] };
+      };
+      await runAgent({
+        model: fake,
+        tools,
+        messages: [user],
+        reasoningAdmissionId: user.id,
+        reasoningUserText: user.text,
+        onMessage: async (m) => {
+          if (ToolMessage.isInstance(m) && m.name === 'check_rules') checked = m.text;
+        },
+        instructions: '',
+        maxTurns: 5,
+        contextBudgetTokens: 24000,
+        signal: new AbortController().signal,
+        assertLease: async () => {},
+      });
+      const after = report(checked);
+      assert.deepEqual(
+        after.violations,
+        before.violations.filter((v) => !ids.includes(v.nodeId)),
+      );
+      assert.deepEqual(after.warnings, before.warnings);
+      if (variant !== 'real-block')
+        assert.ok(
+          after.violations.some((v) => v.rule === 'R21' && v.nodeId === '3:2'),
+          'whole page forward coverage must remain',
+        );
+      const calls = await f.calls();
+      assert.equal(calls.length, 4, 'original and CDN view each run the actual fixed script');
+      for (const call of calls.slice(-2)) {
+        assert.ok(call.args.includes(`--${mode}`));
+        assert.equal(call.args.includes('--root'), variant === 'real-block');
+        assert.equal(call.args.filter((arg) => arg === '--r21-reference-text').length, 4);
+      }
+      if (variant === 'real-block') {
+        await tools.rules(product, mode, { rootNodeId, userDesignUrls: [reference] });
+        for (const call of (await f.calls()).slice(-2))
+          assert.equal(call.args.filter((arg) => arg === '--r21-reference-text').length, 4);
+      }
+      await tools.rules(product, mode, {
+        userDesignUrls: [reference.replace('/design/design/', '/design/other/')],
+      });
+      for (const call of (await f.calls()).slice(-2))
+        assert.ok(!call.args.includes('--r21-reference-text'));
+      const beforeBadHost = (await f.calls()).length;
+      await assert.rejects(
+        tools.rules(product, mode, {
+          userDesignUrls: [reference.replace('www.figma.com', 'untrusted.example')],
+        }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.cause instanceof Error &&
+          /Invalid Figma design URL/.test(error.cause.message),
+      );
+      assert.equal((await f.calls()).length, beforeBadHost);
+      // A protected digest is verified anew; changed/partial bytes cannot retain admission.
+      await f.write(refPath, cache.replace('"_depth":null', '"_depth":1'));
+      await tools.rules(product, mode, { userDesignUrls: [reference] });
+      for (const call of (await f.calls()).slice(-2))
+        assert.ok(!call.args.includes('--r21-reference-text'));
+      await f.write(refPath, cache + ' ');
+      await tools.rules(product, mode, { userDesignUrls: [reference] });
+      for (const call of (await f.calls()).slice(-2))
+        assert.ok(!call.args.includes('--r21-reference-text'));
+      await f.write(refPath, cache);
+      // Every occurrence within this product must agree, including another source file.
+      await f.write(
+        product + '/extra.tsx',
+        `const bad=<${Tag} data-node-id="8:11">wrong</${Tag}>;`,
+      );
+      const bad = report(await tools.rules(product, mode, { userDesignUrls: [reference] }));
+      if (variant === 'real-block') assert.ok(bad.violations.some((v) => v.nodeId === '8:11'));
+      for (const call of (await f.calls()).slice(-2)) {
+        const admitted = call.args.flatMap((arg, i) =>
+          arg === '--r21-reference-text' ? [call.args[i + 1]] : [],
+        );
+        assert.deepEqual(admitted.sort(), ids.slice(1));
+      }
+      await f.write(
+        product + '/extra.tsx',
+        `const bad=<${Tag} data-node-id="8:11">{dynamic}</${Tag}>;`,
+      );
+      await tools.rules(product, mode, { userDesignUrls: [reference] });
+      for (const call of (await f.calls()).slice(-2)) {
+        const admitted = call.args.flatMap((arg, i) =>
+          arg === '--r21-reference-text' ? [call.args[i + 1]] : [],
+        );
+        assert.deepEqual(admitted.sort(), ids.slice(1));
+      }
+      if (mode === 'merge') {
+        const count = (await f.calls()).length;
+        await assert.rejects(
+          tools.rules(product, mode, { rootNodeId, userDesignUrls: [reference] }),
+          (error: unknown) =>
+            error instanceof ToolIssue && error.feedback.code === 'INVALID_ARGUMENT',
+        );
+        assert.equal((await f.calls()).length, count);
+      }
+    });
+  }
+}
