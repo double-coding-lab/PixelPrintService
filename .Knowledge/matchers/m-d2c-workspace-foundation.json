@@ -69,6 +69,9 @@
     "详情懒加载",
     "聊天卡顿",
     "scriptReason",
-    "scriptPhase"
+    "scriptPhase",
+    "配置摘要",
+    "秒失败",
+    "RESOURCE_RESTORE_FAILED"
   ]
 }

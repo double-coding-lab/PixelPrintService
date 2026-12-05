@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 37
+revision: 38
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -186,3 +186,9 @@ confidence: inferred
 - 固定scriptReason与scriptPhase通过共享白名单进入Run失败、时间线、错误诊断及复制信息；页面显示原因与失败环节。未知枚举、原始响应、警告正文、资源地址与凭据不进入公开投影；历史缺失字段保持未知。
 - run/errors与共享failureDetails复用相同枚举，前后端使用同一固定标签，原有错误类别、次数、恢复判断和权限规则保留。无需新增表或配置；发布后仅对新采集到的原因生效。
 - 回归scriptFailureDisplay核对真实失败分类到时间线、诊断展开及复制，覆盖旧事件与恶意字段过滤。公仓沿Figma工具链，内部Pencil导出边界单独适配。
+
+## 配置快照摘要与秒失败
+
+- 新快照对完整配置递归排序对象键后计算 SHA-256，数组顺序与值保留；JSON 存储重排字段后可恢复。
+- 旧快照核对原始、校验后及固定资源模板可重建顺序的摘要，候选值均来自该快照；通过后保留旧摘要身份。内容变化、损坏摘要及无法重建的旧扩展顺序继续拒绝，无自动数据库改写。
+- RESOURCE_RESTORE_FAILED 在模型前发生时检查配置摘要与固定资源；资源下载成功和包摘要通过仍须独立核对配置。专项 configSnapshotHash 覆盖新旧快照、真实目录恢复与损坏拒绝。
