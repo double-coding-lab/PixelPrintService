@@ -105,7 +105,7 @@ export function createConfigSnapshot(
   const config = JSON.parse(
     JSON.stringify(validated[target]),
   ) as WorkspaceConfigs[PixelPrintTarget];
-  const content = JSON.stringify(config);
+  const content = JSON.stringify(orderConfig(config));
   return {
     target,
     configRevision,
@@ -113,4 +113,55 @@ export function createConfigSnapshot(
     config,
     hash: createHash('sha256').update(content).digest('hex'),
   };
+}
+
+/** 按对象键稳定排序；数组保留业务顺序，输入已通过生成配置 JSON 校验。 */
+function orderConfig(value: unknown, template?: unknown): unknown {
+  if (Array.isArray(value))
+    return value.map((item, index) =>
+      orderConfig(item, Array.isArray(template) ? template[index] : undefined),
+    );
+  if (!value || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
+  const reference =
+    template && typeof template === 'object' && !Array.isArray(template)
+      ? (template as Record<string, unknown>)
+      : undefined;
+  const keys = reference
+    ? [
+        ...Object.keys(reference).filter((key) => Object.hasOwn(record, key)),
+        ...Object.keys(record).filter((key) => !Object.hasOwn(reference, key)),
+      ]
+    : Object.keys(record).sort();
+  return Object.fromEntries(keys.map((key) => [key, orderConfig(record[key], reference?.[key])]));
+}
+
+/** 对完整配置字节计算摘要；调用方决定稳定排序或历史顺序。 */
+function configHash(config: unknown) {
+  return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+}
+
+/**
+ * 恢复固定配置并验证摘要，兼容旧版已校验序列和固定模板可重建的原字段顺序。
+ * 每个兼容候选均使用快照本身的值；内容变化或无法重建的旧摘要继续拒绝。
+ * 返回原摘要作为轮次身份，避免只因算法升级改变历史恢复基线。
+ */
+export function restoreConfigSnapshot(
+  snapshot: ReturnType<typeof createConfigSnapshot>,
+  defaults: WorkspaceConfigs,
+) {
+  const rebuilt = createConfigSnapshot(
+    { ...defaults, [snapshot.target]: snapshot.config },
+    snapshot.target,
+    snapshot.configRevision,
+    snapshot.resourceRevisionId,
+  );
+  if (!/^[a-f0-9]{64}$/.test(snapshot.hash)) throw new Error('固定配置摘要不匹配');
+  if (rebuilt.hash === snapshot.hash) return rebuilt;
+  const ordered = orderConfig(snapshot.config, defaults[snapshot.target]);
+  const legacy = parseWorkspaceConfigs({ ...defaults, [snapshot.target]: ordered });
+  const candidates = [rebuilt.config, snapshot.config, legacy[snapshot.target]];
+  if (!candidates.some((config) => configHash(config) === snapshot.hash))
+    throw new Error('固定配置摘要不匹配');
+  return { ...rebuilt, hash: snapshot.hash };
 }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createConfigSnapshot } from '../utils/config';
+import { restoreConfigSnapshot, type createConfigSnapshot } from '../utils/config';
 import { isExecutionDocument, assertArtifactPath, normalizeRelativePath } from '../utils/paths';
 import { resolveTarget } from '../utils/targets';
 import { validateResourceBundle, type ResourceBundleStore } from '../workspace/resources';
@@ -68,13 +68,7 @@ export async function restoreExecutionWorkspace(input: ExecutionWorkspaceInput) 
   const snapshot = input.configSnapshot;
   if (!snapshot || snapshot.resourceRevisionId !== input.resourceRevisionId)
     throw new Error('固定配置资源修订不匹配');
-  const rebuilt = createConfigSnapshot(
-    { ...bundle.defaultConfigs, [snapshot.target]: snapshot.config },
-    snapshot.target,
-    snapshot.configRevision,
-    input.resourceRevisionId,
-  );
-  if (rebuilt.hash !== snapshot.hash) throw new Error('固定配置摘要不匹配');
+  const rebuilt = restoreConfigSnapshot(snapshot, bundle.defaultConfigs);
   const target = resolveTarget(rebuilt.target);
 
   /** 落盘前检查整份清单，保留固定配置名，并拒绝重复路径及文件/父目录冲突。 */
