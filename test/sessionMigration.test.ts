@@ -1,3 +1,4 @@
+import './helpers/projectFixture';
 import { createRunLeases } from '../src/functions/d2c/run/leases';
 import { createRunPersistence } from '../src/functions/d2c/run/persistence';
 import { encryptSecret } from '../src/hooks/tools/secrets';
