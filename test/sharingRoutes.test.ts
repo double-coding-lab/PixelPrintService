@@ -9,9 +9,26 @@ import type { EditService } from '../src/functions/d2c/edit/service';
 import { SessionError } from '../src/functions/d2c/session/access';
 
 /** 测试只注入服务契约，不访问数据库、Redis 或对象存储。 */
-async function fixture(eid = 'viewer') {
+async function fixture(eid = 'viewer', failure?: Error) {
   const calls: unknown[][] = [];
-  const app = Fastify();
+  const logs: unknown[] = [];
+  const app = Fastify({
+    loggerInstance: {
+      level: 'silent',
+      child() {
+        return this;
+      },
+      info() {},
+      warn() {},
+      debug() {},
+      trace() {},
+      fatal() {},
+      silent() {},
+      error(entry: unknown) {
+        logs.push(entry);
+      },
+    },
+  });
   app.decorateRequest('getUser', async function () {
     return (eid ? { userId: eid, name: eid } : undefined) as unknown as Awaited<
       ReturnType<FastifyRequest['getUser']>
@@ -30,6 +47,7 @@ async function fixture(eid = 'viewer') {
       return { items: [], total: 0, page: 1, pageSize: 12 };
     },
     get: async () => {
+      if (failure) throw failure;
       throw new SessionError(404, 'SHARE_NOT_FOUND', '公开会话不存在');
     },
     attachment: async (...args: unknown[]) => {
@@ -81,7 +99,7 @@ async function fixture(eid = 'viewer') {
     workEditor: async () => editor,
   });
   await app.ready();
-  return { app, calls };
+  return { app, calls, logs };
 }
 const headers = { 'x-requested-with': 'PixelPrint' };
 
@@ -442,4 +460,31 @@ test('session fork route requires login, same-origin writes and a strict body; s
   const conflict = await f.app.inject({ ...req, headers });
   assert.equal(conflict.statusCode, 409);
   assert.equal(conflict.json().data.reason, 'SOURCE_CHANGED');
+});
+
+test('作品未知故障提供排查编号并记录脱敏根因，权限错误不升级为故障', async (t) => {
+  const failure = Object.assign(new Error('SECRET SQL source token'), {
+    name: 'SequelizeDatabaseError',
+    parent: { code: 'ER_NO_SUCH_TABLE', errno: 1146, sqlState: '42S02', sql: 'SECRET SQL' },
+  });
+  const f = await fixture('viewer', failure);
+  t.after(() => f.app.close());
+  const response = await f.app.inject('/api/d2c/plaza/sessions/source');
+  assert.equal(response.statusCode, 503);
+  const body = response.json();
+  assert.equal(body.data.reason, 'SHARING_UNAVAILABLE');
+  assert.match(body.data.requestId, /^[a-f0-9-]{36}$/);
+  assert.equal(f.logs.length, 1);
+  const log = f.logs[0] as Record<string, unknown>;
+  assert.equal(log.requestId, body.data.requestId);
+  assert.equal(log.route, '/api/d2c/plaza/sessions/:id');
+  assert.equal(log.databaseErrno, 1146);
+  assert.equal(log.errorType, 'SequelizeDatabaseError');
+  assert.doesNotMatch(response.body + JSON.stringify(f.logs), /SECRET|SQL source token/);
+  const denied = await fixture();
+  t.after(() => denied.app.close());
+  const missing = await denied.app.inject('/api/d2c/plaza/sessions/missing');
+  assert.equal(missing.statusCode, 404);
+  assert.equal(missing.json().data.requestId, undefined);
+  assert.deepEqual(denied.logs, []);
 });
