@@ -1853,7 +1853,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             {
               name: 'ask_user',
               description:
-                '仅在确实缺少用户业务决策时提出一个问题并等待回答；提供推荐答案 recommendedAnswer，可提供其他选项，也允许自由回答。必须单独调用，不与其他工具同批。已知默认参数和普通执行不需要提问。',
+                '仅在确实缺少用户业务决策时提出一个问题并等待回答。用2至3句通俗中文说明具体问题、用户可见影响和建议，不堆规则编号、节点ID或内部术语；同源问题合并说明。提供简短推荐答案 recommendedAnswer，有选项时用对应选项原文，也允许自由回答。必须单独调用，不与其他工具同批。用户已明确决定、已知默认参数和普通执行不需要提问。',
               schema: z.object({
                 question: z.string().trim().min(1).max(2000),
                 options: z.array(z.string().trim().min(1).max(200)).max(6).nullish(),
