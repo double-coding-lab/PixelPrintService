@@ -1,3 +1,4 @@
+import { selectSliceScale } from './sliceScale';
 import { subagentBlockDirectory } from './agent/subagentTools';
 import { flatEditTarget, planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
 import { defaultFontFaces, type FontFace } from '@/config/fontFaces';
@@ -366,6 +367,27 @@ export async function createGenerationTools(input: {
         )
           return null;
       }
+      // 旧 2 倍小图不能通过完整批次捷径跳过新倍率选择。
+      const oldManifest = JSON.parse(content);
+      if (
+        oldManifest.themes?.[0]?.entries?.some(
+          (entry: {
+            supplemental?: boolean;
+            scale?: number;
+            bboxWidth?: number;
+            bboxHeight?: number;
+            name?: string;
+          }) =>
+            !entry.supplemental &&
+            selectSliceScale(
+              { width: entry.bboxWidth, height: entry.bboxHeight },
+              executionConfig.unit?.figmaBase ?? 375,
+              entry.name,
+            ) === 3 &&
+            (entry.scale ?? 2) < 3,
+        )
+      )
+        return null;
       inspected = raw
         ? verifySliceEvidence(raw, content, await currentScope(design), slug, files)
         : inspectSliceManifest(content, slug, files);
@@ -1370,6 +1392,7 @@ export async function createGenerationTools(input: {
         );
       }
       let filename = args.filename;
+      let exportScale = args.scale;
       let exportPath: string | undefined;
       const sliceSlug = [...activeSlices]
         .reverse()
@@ -1442,6 +1465,50 @@ export async function createGenerationTools(input: {
           });
         await resolveWorkspacePath(restored.workspace, exportPath);
       }
+      if (command === 'export-image' && (args.format ?? 'png') === 'png') {
+        if (exportScale == null) {
+          let node: { absoluteBoundingBox?: unknown; name?: string } | undefined;
+          try {
+            const cache = JSON.parse(
+              await fs.readFile(
+                await resolveWorkspacePath(
+                  restored.workspace,
+                  `.d2c-cache/${fileKey}/nodes/${defaultNode!.replace(':', '_')}.json`,
+                ),
+                'utf8',
+              ),
+            );
+            const view = inspectFigmaNode(cache, nodeId!, 0);
+            node = view?.nodes[0]?.attributes as typeof node;
+          } catch (error) {
+            if (
+              !(error instanceof SyntaxError) &&
+              (error as NodeJS.ErrnoException).code !== 'ENOENT'
+            )
+              throw error;
+          }
+          exportScale = selectSliceScale(
+            node?.absoluteBoundingBox,
+            executionConfig.unit?.figmaBase ?? 375,
+            node?.name,
+          );
+        }
+        // 旧固定脚本仅按格式复用图片；倍率变化时只撤销节点缓存条目，原图片保留。
+        const cachePath = `.d2c-cache/${fileKey}/images.json`;
+        try {
+          const images = JSON.parse(
+            await fs.readFile(await resolveWorkspacePath(restored.workspace, cachePath), 'utf8'),
+          );
+          const cached = images?.[nodeId!];
+          if (cached && (cached.scale ?? 2) !== exportScale) {
+            delete images[nodeId!];
+            await saveCacheText(cachePath, JSON.stringify(images));
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
+            throw error;
+        }
+      }
       const argv =
         command === 'verify-token'
           ? [command]
@@ -1470,7 +1537,7 @@ export async function createGenerationTools(input: {
         );
       } else {
         if (command === 'screenshot') argv.push(`--tag=design-${fileKey}`);
-        if (args.scale) argv.push(`--scale=${args.scale}`);
+        if (exportScale) argv.push(`--scale=${exportScale}`);
       }
       const result = await script('figma.mjs', argv, true);
       let invalidated = false;
@@ -1604,6 +1671,23 @@ export async function createGenerationTools(input: {
             { stage: 'tool', tool: 'figma', command: 'export-image' },
             { path: exportPath },
           );
+        if ((args.format ?? 'png') === 'png' && exportScale != null) {
+          const cachePath = `.d2c-cache/${fileKey}/images.json`;
+          let images: Record<string, unknown> = {};
+          try {
+            images = JSON.parse(
+              await fs.readFile(await resolveWorkspacePath(restored.workspace, cachePath), 'utf8'),
+            );
+          } catch (error) {
+            if (
+              !(error instanceof SyntaxError) &&
+              (error as NodeJS.ErrnoException).code !== 'ENOENT'
+            )
+              throw error;
+          }
+          images[nodeId!] = { path: exportPath, format: 'png', scale: exportScale };
+          await saveCacheText(cachePath, JSON.stringify(images));
+        }
         claimImage(exportPath, fileKey, nodeId!);
         await saveCacheText(
           `.d2c-cache/${fileKey}/image-exports.json`,
@@ -1632,6 +1716,7 @@ export async function createGenerationTools(input: {
             filename: path.posix.basename(exportPath),
             filepath: exportPath,
             supplemental: true,
+            ...(exportScale != null ? { scale: exportScale } : {}),
           });
           theme.entries = entries;
           theme.hit = entries.length;
@@ -2211,6 +2296,7 @@ export async function createGenerationTools(input: {
           baseUrl: design.baseUrl,
           names: design.names,
           slug,
+          figmaBase: executionConfig.unit?.figmaBase,
           assetsDir: executionConfig.images?.assetsDir || 'static/',
           scope: await currentScope(design),
           signal: input.signal,
@@ -2431,7 +2517,9 @@ export async function createGenerationTools(input: {
           input.signal.throwIfAborted();
           if (!input.trackLocalEditEvidence || designs.current()?.figmaUrl !== originalDesign)
             return undefined;
-          const sources = [...ruleWritePaths].filter((file) => /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(file));
+          const sources = [...ruleWritePaths].filter((file) =>
+            /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(file),
+          );
           const directories = sources.map((file) => subagentBlockDirectory(file));
           const directory = directories[0];
           if (!directory || directories.some((value) => value !== directory)) return undefined;

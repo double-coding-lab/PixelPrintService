@@ -1,3 +1,4 @@
+import { selectSliceScale } from './sliceScale';
 import { SliceDiagnosticError, type SliceDiagnostics } from './sliceDiagnostics';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,6 +25,7 @@ const entrySchema = z.object({
   bboxWidth: z.number().nullable(),
   bboxHeight: z.number().nullable(),
   sizeWarning: z.string().nullable(),
+  scale: z.number().positive().max(4).optional(),
   sharedFrom: z.string().optional(),
   sharedFromReason: z.string().optional(),
   supplemental: z.boolean().optional(),
@@ -56,6 +58,7 @@ export async function prepareSlices(options: {
   names?: Record<string, string>;
   slug: string;
   assetsDir: string;
+  figmaBase?: number;
   scope: string;
   signal: AbortSignal;
   request: (url: string, kind: 'json' | 'image') => Promise<Buffer>;
@@ -206,6 +209,12 @@ export async function prepareSlices(options: {
   const hasRevision = current.revision.some(
     (value) => typeof value === 'string' && value.length > 0,
   );
+  const scales = new Map(
+    plan.items.map((item) => [
+      item.nodeId,
+      selectSliceScale(item.boundingBox, options.figmaBase ?? 375, item.name),
+    ]),
+  );
   const fingerprints = new Map(
     plan.items.map((item) => [
       item.nodeId,
@@ -219,7 +228,7 @@ export async function prepareSlices(options: {
           outDir,
           item,
           nodeInputs.get(item.nodeId),
-          { format: 'png', scale: 2, use_absolute_bounds: true },
+          { format: 'png', scale: scales.get(item.nodeId), use_absolute_bounds: true },
         ]),
       ),
     ]),
@@ -233,9 +242,11 @@ export async function prepareSlices(options: {
     );
     // Legacy checkpoints remain usable only for the exact full-tree scope.
     previous = parsed.entries.filter((item) =>
-      item.fingerprint
-        ? hasRevision && item.fingerprint === fingerprints.get(item.entry.nodeId)
-        : hasRevision && parsed.scope === scope,
+      (item.entry.scale ?? 2) !== scales.get(item.entry.nodeId)
+        ? false
+        : item.fingerprint
+          ? hasRevision && item.fingerprint === fingerprints.get(item.entry.nodeId)
+          : hasRevision && parsed.scope === scope,
     );
   } catch (error) {
     options.signal.throwIfAborted();
@@ -344,6 +355,7 @@ export async function prepareSlices(options: {
   }
   for (const entry of retained) {
     if (
+      (entry.scale ?? 2) === scales.get(entry.nodeId) &&
       entry.fingerprint &&
       entry.fingerprint === fingerprints.get(entry.nodeId) &&
       hasRevision &&
@@ -405,13 +417,14 @@ export async function prepareSlices(options: {
   await progress('exporting');
   for (const item of plan.items) {
     await guard();
+    const scale = scales.get(item.nodeId)!;
     const destination = assertArtifactPath(`${outDir}/${item.filename}.png`);
     const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null;
     const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null;
     // Keep HEAD's existing within-batch list-isomorphic optimization unchanged.
     const group =
       item.listAncestor && item.imageRefKey && bbW !== null
-        ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}`
+        ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}|${scale}`
         : null;
     const old = previous.find(({ entry }) => entry.nodeId === item.nodeId);
     if (old && (old.entry.filepath === destination || old.entry.sharedFrom)) {
@@ -439,7 +452,7 @@ export async function prepareSlices(options: {
         bytes = await fs.readFile(await resolveWorkspacePath(options.workspace, shared.filepath));
       else {
         const { value: response, bytes: responseBytes } = await jsonRequest(
-          `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: '2', use_absolute_bounds: 'true' })}`,
+          `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: String(scale), use_absolute_bounds: 'true' })}`,
           'export_image',
           item.nodeId,
         );
@@ -486,12 +499,13 @@ export async function prepareSlices(options: {
       filepath: shared?.filepath ?? destination,
       renderWidth: item.renderBounds ? Math.round(item.renderBounds.width) : null,
       renderHeight: item.renderBounds ? Math.round(item.renderBounds.height) : null,
-      bboxWidth: bbW,
-      bboxHeight: bbH,
+      bboxWidth: item.boundingBox?.width ?? null,
+      bboxHeight: item.boundingBox?.height ?? null,
+      scale,
       sizeWarning:
         bbW !== null &&
         bbH !== null &&
-        (Math.abs(width - bbW * 2) > 4 || Math.abs(height - bbH * 2) > 4)
+        (Math.abs(width - bbW * scale) > 4 || Math.abs(height - bbH * scale) > 4)
           ? '切图尺寸与节点边界不一致'
           : null,
       ...(shared
