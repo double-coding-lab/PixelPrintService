@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 11
+revision: 12
 summary: "团队成员、工作区会话管理权限、创建人与凭据隔离"
 primary: feature
 confidence: inferred
@@ -8,6 +8,10 @@ confidence: inferred
 # 团队与共享权限
 
 说明社区账号下的团队成员、共享工作区与实际操作者边界。
+
+## 团队管理轻量操作
+
+团队信息区的改名和删除操作使用紧凑文字样式，取消常态描边与阴影；改名使用次要文字色，删除使用低饱和危险色，悬停时增强反馈。保留禁用、键盘焦点、权限与删除确认行为。
 
 ## 核心规则
 
