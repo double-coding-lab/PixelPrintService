@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { sharingFailureDetails } from './diagnostics';
 import { z } from 'zod';
 import responseData from '@/common/response';
 import { SessionError } from '../session/access';
@@ -58,9 +60,26 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !checkWriteRequest(request))
       throw new SessionError(403, 'CROSS_SITE_REQUEST', '请通过同源页面提交请求');
   });
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     const status =
       error instanceof SessionError ? error.statusCode : error instanceof z.ZodError ? 422 : 503;
+    const requestId = status === 503 ? randomUUID() : undefined;
+    if (requestId) {
+      try {
+        app.log.error(
+          {
+            requestId,
+            method: request.method,
+            route: request.routeOptions.url,
+            reason: error instanceof SessionError ? error.reason : 'SHARING_UNAVAILABLE',
+            ...sharingFailureDetails(error),
+          },
+          '作品接口请求失败',
+        );
+      } catch {
+        // 日志故障不能更改原始错误状态或向客户端暴露底层异常。
+      }
+    }
     return reply.code(status).send(
       responseData.error({
         message:
@@ -70,6 +89,7 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
               ? '请求参数无效'
               : '作品服务暂不可用',
         data: {
+          ...(requestId ? { requestId } : {}),
           reason:
             error instanceof SessionError
               ? error.reason
