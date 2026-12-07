@@ -62,8 +62,25 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           printf '{"commit":"%s"}\n' "$RELEASE_SHA" > dist/release.json
           tar -czf "$RUNNER_TEMP/pixelprint-build.tgz" dist
-          ssh -T -i "$HOME/.ssh/pixelprint_deploy" \
-            -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
-            "${DEPLOY_USER:-root}@$DEPLOY_HOST" "deploy $RELEASE_SHA" \
-            < "$RUNNER_TEMP/pixelprint-build.tgz"
+          ssh_log="$RUNNER_TEMP/pixelprint-ssh.log"
+          delays=(5 15 30)
+          for attempt in 0 1 2 3; do
+            : > "$ssh_log"
+            if ssh -v -E "$ssh_log" -T -i "$HOME/.ssh/pixelprint_deploy" \
+              -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
+              "${DEPLOY_USER:-root}@$DEPLOY_HOST" "deploy $RELEASE_SHA" \
+              < "$RUNNER_TEMP/pixelprint-build.tgz"; then
+              break
+            else
+              status=$?
+            fi
+            sed '/^debug[123]: /d' "$ssh_log" >&2
+            if [[ $status != 255 || $attempt == 3 ]] ||
+               grep -Eq 'Authenticated to |Authentication succeeded|Sending command:' "$ssh_log" ||
+               ! grep -Eiq 'kex_exchange_identification:.*(reset|closed|timed out)|Connection (closed|reset) by .* port [0-9]+|connect to host .*: Connection timed out' "$ssh_log"; then
+              exit "$status"
+            fi
+            echo "SSH connection interrupted before authentication. Retrying in ${delays[attempt]}s."
+            sleep "${delays[attempt]}"
+          done
