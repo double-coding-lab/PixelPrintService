@@ -572,6 +572,20 @@ export default async function sessionRoutes(
     notifications.publish(id, session.timelineSeq);
     return responseData.success({ data: session });
   });
+  /** 迁移只接受当前及目标工作区；员工身份、创建权与空闲状态由服务端复查。 */
+  app.post('/sessions/:id/migrate', async (request) => {
+    const { id } = params.parse(request.params);
+    const input = z
+      .object({
+        workspaceId: z.string().min(1).max(64),
+        expectedWorkspaceId: z.string().min(1).max(64),
+      })
+      .strict()
+      .parse(request.body);
+    const session = await service.migrate((await request.getUser()).userId, id, input);
+    notifications.publish(id, session.timelineSeq);
+    return responseData.success({ data: session });
+  });
   /**
    * DELETE /sessions/:id：请求软删除当前用户的会话并保留底层数据。
    * 仅需路径 id，服务校验归属及是否可删除；成功响应明确数据仍保留。

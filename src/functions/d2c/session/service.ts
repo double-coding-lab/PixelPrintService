@@ -1,3 +1,4 @@
+import { migrateSession, type SessionMigrationInput } from './migration';
 import { timelineSummaryPayload, type TimelineView } from '../sharing/overview';
 import { listActiveSessions, listAllSessions } from './active';
 import { findOrderedPage, findOrderedRows, findOrderedOne } from '../utils/orderedRead';
@@ -135,6 +136,14 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
     const parsed = z
       .object({
         name: z.string().trim().min(1).max(200).optional(),
+        workspaceId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
+          .optional(),
+        previousWorkspaceId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
+          .optional(),
         figmaUrl: z
           .string()
           .max(2048)
@@ -147,7 +156,12 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
           })
           .optional(),
       })
-      .refine((value) => value.name !== undefined || value.figmaUrl !== undefined)
+      .refine(
+        (value) =>
+          value.name !== undefined ||
+          value.figmaUrl !== undefined ||
+          (value.workspaceId !== undefined && value.previousWorkspaceId !== undefined),
+      )
       .safeParse(value);
     if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '会话元数据事件无效');
     return parsed.data;
@@ -371,6 +385,15 @@ export function createSessionService(mysql: Sequelize) {
     /** 跨工作区的活动会话快捷入口沿用当前服务持有的数据库与权限。 */
     active(userId: string, page = 1, pageSize = 20) {
       return listActiveSessions(mysql, userId, page, pageSize);
+    },
+    /** 创建者将空闲会话迁移至有创建权限的工作区，原文件与历史保持。 */
+    async migrate(userId: string, id: string, input: SessionMigrationInput) {
+      const { session, workspace } = await migrateSession(mysql, userId, id, input);
+      return {
+        ...summary(session, workspace, userId),
+        activeRunStatus: null,
+        pendingQuestion: null,
+      };
     },
     /** 仅会话创建者可修改标题，与名称事件在同一事务内保存。 */
     async rename(userId: string, id: string, value: string) {
