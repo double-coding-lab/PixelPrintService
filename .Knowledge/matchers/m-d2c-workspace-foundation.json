@@ -72,6 +72,9 @@
     "scriptPhase",
     "配置摘要",
     "秒失败",
-    "RESOURCE_RESTORE_FAILED"
+    "RESOURCE_RESTORE_FAILED",
+    "小图标",
+    "三倍图",
+    "切图倍率"
   ]
 }
