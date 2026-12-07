@@ -30,6 +30,80 @@ const tools = [
   },
 ];
 
+test('DeepSeek V4.1 出站使用纯文本字符串并保留图像、思考和工具配对', async (t) => {
+  const requests: Array<{
+    model: string;
+    stream: boolean;
+    messages: Array<Record<string, unknown>>;
+  }> = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+    const sent = JSON.parse(String(init?.body));
+    requests.push(sent);
+    const message = { role: 'assistant', content: 'done' };
+    if (!sent.stream) {
+      return Response.json({
+        id: 'content-compatibility',
+        choices: [{ index: 0, message, finish_reason: 'stop' }],
+      });
+    }
+    const chunk = {
+      id: 'content-compatibility',
+      choices: [{ index: 0, delta: message, finish_reason: 'stop' }],
+    };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  });
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } };
+  const history = [
+    new SystemMessage('system'),
+    new HumanMessage({ content: [] }),
+    new AIMessage({
+      content: [{ type: 'reasoning', reasoning: 'plan' }],
+      tool_calls: [{ type: 'tool_call', name: 'read_file', id: 'read-1', args: {} }],
+    }),
+    new ToolMessage({
+      tool_call_id: 'read-1',
+      content: [
+        { type: 'text', text: 'first' },
+        { type: 'text', text: 'second' },
+      ],
+    }),
+    new HumanMessage({ content: [{ type: 'text', text: 'inspect' }, image] }),
+  ];
+  const saved = JSON.stringify(history.map((message) => message.toDict()));
+  for (const name of ['deepseek-flash', 'deepseek/deepseek-v4.1-flash-1017', 'gpt-5.6']) {
+    const model = createDeepModel({
+      baseURL: 'https://example.invalid/v1',
+      name,
+      apiKey: 'offline',
+      contextBudgetTokens: 12000,
+      reasoningPolicy: 'provider-default',
+    });
+    for (const streaming of [true, false]) {
+      model.streaming = streaming;
+      const restored = mapStoredMessagesToChatMessages(JSON.parse(saved));
+      assert.equal((await model.invoke(restored, { tools })).text, 'done');
+      const wire = requests.at(-1)!;
+      assert.equal(wire.stream, streaming);
+      const [, user, assistant, tool, visual] = wire.messages;
+      assert.deepEqual(visual.content, [{ type: 'text', text: 'inspect' }, image]);
+      assert.equal((assistant.tool_calls as Array<{ id: string }>)[0].id, 'read-1');
+      assert.equal(tool.tool_call_id, 'read-1');
+      if (name === 'gpt-5.6') {
+        assert.deepEqual(user.content, []);
+        assert.ok(Array.isArray(tool.content));
+      } else {
+        assert.equal(user.content, '');
+        assert.equal(assistant.content, '');
+        assert.equal(assistant.reasoning_content, 'plan');
+        assert.equal(tool.content, 'first\n\nsecond');
+      }
+      assert.equal(JSON.stringify(restored.map((message) => message.toDict())), saved);
+    }
+  }
+});
+
 /** 严格本地网关拒绝缺字段，不访问真实模型；核对真实 SDK 的最终请求。 */
 test('DeepSeek 旧历史、平台消息及摘要后补全空思考；其他模型保持原协议', async (t) => {
   const requests: Array<{

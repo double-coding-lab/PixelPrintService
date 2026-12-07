@@ -93,6 +93,8 @@ function reason(message: unknown, code?: string): string {
     )
   )
     return '网关报告模型请求 JSON 或 Unicode 编码无效';
+  if (text.includes("cannot pickle 'pydantic_core._pydantic_core.validatoriterator' object"))
+    return '网关报告上游模型无法复制消息内容迭代器（ValidatorIterator）';
   if (
     code === 'context_length_exceeded' ||
     /context.{0,40}(?:exceed|length|limit|long)/s.test(text)

@@ -117,3 +117,24 @@ test('无状态SDK错误不伪造400；普通同字段对象不能冒充可信�
     {},
   );
 });
+
+test('上游 ValidatorIterator 错误给出固定原因并终止重试', () => {
+  const error = new APIError(
+    400,
+    {
+      code: 400,
+      type: 'BadRequestError',
+      message: "cannot pickle 'pydantic_core._pydantic_core.ValidatorIterator' object PRIVATE_BODY",
+    },
+    undefined,
+    new Headers({ 'x-request-id': 'validator-iterator-fixture' }),
+  );
+  const diagnostic = diagnoseGatewayFailure(error);
+  assert.equal(
+    diagnostic.gatewayReason,
+    '网关报告上游模型无法复制消息内容迭代器（ValidatorIterator）',
+  );
+  assert.equal(diagnostic.gatewayRequestId, 'validator-iterator-fixture');
+  assert.doesNotMatch(JSON.stringify(diagnostic), /PRIVATE_BODY/);
+  assert.equal(modelRetryPlan(error, 0), undefined);
+});

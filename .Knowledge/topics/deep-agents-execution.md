@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 70
+revision: 71
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断"
 primary: module
 confidence: inferred
@@ -248,6 +248,11 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 
 - 原因不明的HTTP 400（空原因或via_upstream且无具体code/type/param）在主/子模型调用内最多追加两次，分别等待1秒、3秒；与临时故障共用原重试预算，摘要仍最多两次尝试。明确的上下文、思考字段、工具配对、图片或参数拒绝，以及401/403/404、取消、失租、存储及共享预算异常保持终止。
 - 重试复用成功工具结果及原图片，带图的未知400不额外触发图片降级重试；每次实际请求独立保存operationId、retryIndex和经过校验的gatewayRequestId，缺失编号保持缺失。失败记录在恢复成功后仍保留，等待受停止信号、租约、轮次时限及请求上限约束。
+
+## DeepSeek V4.1 纯文本消息兼容
+
+- Chat Completions 序列化前，DeepSeek Flash 及 V4.1 型号把空 content 数组和标准纯文本块转换为字符串，多块按两个换行连接。图片、其他媒体和附加属性保留原结构，思考字段和工具调用 ID 随原消息发送。
+- 部分上游会在复制 Pydantic 消息内容迭代器时返回 ValidatorIterator 异常。诊断记录固定原因和请求编号，明确的 400 停止无效重试。回归覆盖旧检查点、流式和非流式调用、工具配对及图片保留。
 
 ## 模型请求编码与诊断
 

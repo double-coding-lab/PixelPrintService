@@ -33,6 +33,20 @@ function supportsAdaptiveReasoning(config: DeepModelConfig): boolean {
   );
 }
 
+/** DeepSeek V4.1 的 tokenizer 按两个换行连接纯文本块，空数组等价于空串。 */
+function flattenDeepSeekTextParts(
+  message: OpenAI.Chat.ChatCompletionMessageParam,
+): OpenAI.Chat.ChatCompletionMessageParam {
+  if (!Array.isArray(message.content)) return message;
+  const text: string[] = [];
+  for (const part of message.content) {
+    if (part.type !== 'text' || typeof part.text !== 'string' || Object.keys(part).length !== 2)
+      return message;
+    text.push(part.text);
+  }
+  return { ...message, content: text.join('\n\n') };
+}
+
 /** 原生流仅以非空正文、思考和工具名称/参数标记首块，忽略角色与用量事件。 */
 function observeNativeChunk(event: ChatModelStreamEvent): void {
   if (event.event === 'content-block-delta') {
@@ -114,6 +128,9 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
         ),
       };
     }
+    // 避免部分 V4.1 服务端在复制 Pydantic 内容迭代器时返回 400。
+    if (/^(?:deepseek\/)?deepseek-(?:flash$|v4\.1(?:-|$))/i.test(this.model))
+      request = { ...request, messages: request.messages.map(flattenDeepSeekTextParts) };
     const result = request.stream
       ? super.completionWithRetry(request, sdkOptions)
       : super.completionWithRetry(
