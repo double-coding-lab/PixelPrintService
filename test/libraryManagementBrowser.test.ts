@@ -289,7 +289,9 @@ test(
       .click();
     await page.waitForFunction(() => (window as any).selected === '');
     await page.evaluate(() => (window as any).mount('preview'));
-    const select = page.locator('.version-preview-panel select');
+    const select = page.locator(
+      '.version-preview-panel > .version-preview-controls > label > select',
+    );
     await select.waitFor();
     assert.equal(await select.inputValue(), 'pages/page/index.tsx');
     await select.selectOption('pages/page/blocks/card/index.tsx');
@@ -302,12 +304,14 @@ test(
     assert.equal(await select.inputValue(), 'pages/page/blocks/card/index.tsx');
     await page.getByRole('button', { name: '生成预览', exact: true }).click();
     await page.waitForFunction(() => document.body.textContent?.includes('预览生成失败'));
-    assert.deepEqual(previewBodies, ['pages/page/blocks/card/index.tsx']);
+    // 自动预览可能已创建首页；显式重建必须使用当前选中的入口。
+    assert.equal(previewBodies.at(-1), 'pages/page/blocks/card/index.tsx');
     await page.evaluate(() => (window as any).mount('preview', '', ['pages/page/index.tsx']));
     await page.waitForFunction(
       () =>
-        document.querySelector<HTMLSelectElement>('.version-preview-panel select')?.value ===
-        'pages/page/index.tsx',
+        document.querySelector<HTMLSelectElement>(
+          '.version-preview-panel > .version-preview-controls > label > select',
+        )?.value === 'pages/page/index.tsx',
     );
     assert.ok(reads.includes('pages/page/index.tsx'));
     assert.ok(reads.includes('pages/page/blocks/card/index.tsx'));
