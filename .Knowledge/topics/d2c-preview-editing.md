@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 33
+revision: 34
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -183,3 +183,9 @@ RN Web兼容说明图标位于工具栏最左侧，其余预览操作靠右排�
 ## 审查元素的源码定位
 
 RN Web 预览编译把原生组件上的静态 `data-node-id` 写入 `dataSet`，以便在渲染后定位设计节点，交付源码保持原样。源码查找优先使用设计节点 ID，缺少节点 ID 时过滤 RN Web 生成类名，并从 CSS Modules 编译类名提取源码候选。
+
+## 预览依赖锁文件精确匹配
+
+主服务runner、sourcePaths参与构建判定与preview-template/container/build.mjs按完整文件名识别package.json、package-lock.json、npm-shrinkwrap.json、pnpm-lock.yaml/yml、yarn.lock、bun.lock及bun.lockb，任意目录层级及大小写均执行相同边界。bundle-block.png、bundle-block-2x.png与其他含bun/lock片段的正常源码或图片可参与构建。路径穿越、配置文件、保留目录、重复路径及体积限制继续校验。
+
+PREVIEW_INVALID_INPUT表示构建前输入守卫拒绝；本次曾由宽泛锁文件正则误伤普通图片。回归覆盖三处判定、真实H5导入图片编译与锁文件拒绝。修复需发布主服务和预览模板，进程重启后更新运行模板指纹，旧失败预览按现有入口刷新重建；离线验证不等于正式版本已恢复。
