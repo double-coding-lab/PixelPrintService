@@ -9,7 +9,7 @@ export function participates(file: Pick<D2cFile, 'kind' | 'path'>) {
     parts.some(
       (part) =>
         /^(?:node_modules|internal|__preview|config|configs|dist|build|coverage)$/i.test(part) ||
-        /^(?:package(?:-lock)?\.json|(?:npm|pnpm|yarn|bun).*lock.*|(?:vite|postcss|babel|webpack|rollup|eslint|prettier|tailwind|next|metro|preview|tsconfig|jsconfig)(?:[.-].*)?|.*\.config\.[^.]+)$/i.test(
+        /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|yarn\.lock|bun\.lockb?|(?:vite|postcss|babel|webpack|rollup|eslint|prettier|tailwind|next|metro|preview|tsconfig|jsconfig)(?:[.-].*)?|.*\.config\.[^.]+)$/i.test(
           part,
         ),
     )
