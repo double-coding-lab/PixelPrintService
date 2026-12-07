@@ -1,0 +1,25 @@
+web/src/main.tsx
+  s_e16f52fd1de115::t_db656338995045 14-16,62-65,87-102,151-180,305-320,322-337
+web/src/workspace/SessionPanel.tsx
+  s_e16f52fd1de115::t_db656338995045 6,10,138-141,234-244,274,310,321,410,439-442,452-455,478-486,488-491,493-495,517-541,746-756
+web/src/workspace/SessionMigration.tsx
+  s_e16f52fd1de115::t_db656338995045 1-232
+web/src/workspace/sessionMigration.css
+  s_e16f52fd1de115::t_db656338995045 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "76d974c02839c189a8edaa5183e112511079d396",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
