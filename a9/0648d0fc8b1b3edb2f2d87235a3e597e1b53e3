@@ -1,0 +1,25 @@
+test/sessionMigrationRoutes.test.ts
+  s_e16f52fd1de115::t_9c3149960e20f0 1-69
+test/sessionMigrationBrowser.test.ts
+  s_e16f52fd1de115::t_9c3149960e20f0 1-366
+test/libraryManagementBrowser.test.ts
+  s_e16f52fd1de115::t_9c3149960e20f0 292-294,307-308,312-314
+test/sessionMigration.test.ts
+  s_e16f52fd1de115::t_9c3149960e20f0 1-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "a90648d0fc8b1b3edb2f2d87235a3e597e1b53e3",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
