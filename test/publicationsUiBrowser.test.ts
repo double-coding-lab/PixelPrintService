@@ -101,6 +101,7 @@ test(
       sourceSession: { workspaceId: 'version-workspace', sessionId: 'version-session' },
       files,
     };
+    let ticketExpiry: string | null = null;
     const session = {
       ...identity,
       shareId: 'share-owned',
@@ -172,13 +173,17 @@ test(
           previewId: entryPath === files[0].path ? 'preview-home' : 'preview-card',
           versionId: version.versionId,
           status: 'ready',
-          target: 'h5',
+          target: version.target,
           entryPath,
         });
       }
       if (/^\/api\/d2c\/previews\/preview-(home|card)\/ticket$/.test(url.pathname)) {
         const previewId = url.pathname.split('/')[4];
-        return send({ url: `/H5_Preview/${previewId}/permanent/index.html`, expiresAt: null });
+        const prefix = version.target === 'rn' ? 'RN_Preview' : 'H5_Preview';
+        return send({
+          url: `/${prefix}/${previewId}/permanent/index.html`,
+          expiresAt: ticketExpiry,
+        });
       }
       if (url.pathname === '/api/d2c/my-works')
         return send({ items: [saved], total: 1, page: 1, pageSize: 12 });
@@ -210,7 +215,7 @@ test(
         unexpected.push(`${req.method} ${url.pathname}`);
         return send(null, 404, '未定义测试接口');
       }
-      if (url.pathname.startsWith('/H5_Preview/')) {
+      if (/^\/(H5|RN)_Preview\//.test(url.pathname)) {
         res.setHeader('Content-Type', 'text/html');
         res.end('<!doctype html><html><body><h1>隔离 HTTP 预览产物</h1></body></html>');
         return;
@@ -363,6 +368,62 @@ test(
         (await page.evaluate(() => (window as any).copied)).at(-1),
         `${origin}/H5_Preview/preview-card/permanent/index.html`,
       );
+    });
+
+    await t.test('RN 可复制长期及临时预览，过期清除且复制不重新编译', async () => {
+      for (const target of ['rn']) {
+        version.target = target;
+        const prefix = 'RN_Preview';
+        for (const temporary of [false, true]) {
+          ticketExpiry = temporary ? new Date(Date.now() + 60000).toISOString() : null;
+          await mount('versions', version.versionId);
+          const copy = page.getByRole('button', { name: '复制预览链接', exact: true });
+          await copy.waitFor();
+          await page.waitForFunction(
+            () =>
+              ![...document.querySelectorAll('button')].find(
+                (b) => b.textContent === '复制预览链接',
+              )?.disabled,
+          );
+          // 团队目录首屏加载会重新读取详情；先等本轮接口稳定再统计复制动作。
+          await page.waitForLoadState('networkidle');
+          const previewRequests = () =>
+            requests.filter((request) => request.path.includes('/previews')).length;
+          const before = previewRequests();
+          await copy.click();
+          assert.equal(
+            (await page.evaluate(() => (window as any).copied)).at(-1),
+            `${origin}/${prefix}/preview-home/permanent/index.html`,
+          );
+          if (temporary) {
+            await page
+              .locator('.ant-message-success')
+              .getByText(/临时预览链接已复制，有效至/)
+              .waitFor();
+            assert.match((await copy.getAttribute('title'))!, /临时.*有效至/);
+            await page.screenshot({
+              path: `${screenshotPrefix}-${target}-copy.png`,
+              animations: 'disabled',
+            });
+          }
+          assert.equal(previewRequests(), before, '复制沿用已取得票据，不创建任务或重新请求');
+        }
+        ticketExpiry = new Date(Date.now() + 3000).toISOString();
+        await mount('versions', version.versionId);
+        await page.waitForFunction(
+          () =>
+            ![...document.querySelectorAll('button')].find((b) => b.textContent === '复制预览链接')
+              ?.disabled,
+        );
+        await page.waitForFunction(
+          () =>
+            [...document.querySelectorAll('button')].find((b) => b.textContent === '复制预览链接')
+              ?.disabled,
+        );
+        assert.equal(await page.locator('.version-preview-viewport iframe').count(), 0);
+      }
+      version.target = 'h5';
+      ticketExpiry = null;
     });
 
     await t.test(

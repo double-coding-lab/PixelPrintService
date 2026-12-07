@@ -22,7 +22,8 @@ type Preview = {
   } | null;
   entryPath: string;
 };
-type Ticket = { url: string; expiresAt: string | null };
+export type PreviewLink = { url: string; expiresAt: string | null };
+type Ticket = PreviewLink;
 
 /** 编译诊断仅显示接口公开的模块和相对文件定位，不显示原始日志。 */
 export function PreviewErrorDetails({ error }: { error: Preview['error'] }) {
@@ -91,7 +92,7 @@ export default function PreviewPanel({
   files: FileInfo[];
   target: Target;
   active?: boolean;
-  onPreviewLinkChange?: (url: string | null) => void;
+  onPreviewLinkChange?: (link: PreviewLink | null) => void;
 }) {
   const entries = previewEntries(files);
   const [entryPath, setEntryPath] = useState(entries[0]?.path ?? '');
@@ -136,9 +137,9 @@ export default function PreviewPanel({
         }
       : undefined;
 
-  /** 固定链接仅来自当前入口已校验的长期票据，切换或失效时清除旧地址。 */
+  /** 复制链接沿用当前入口已校验的票据及有效期，切换或失效时清除旧地址。 */
   useEffect(() => {
-    onPreviewLinkChange?.(ticket?.expiresAt === null && !expired ? ticket.url : null);
+    onPreviewLinkChange?.(ticket && !expired ? ticket : null);
     return () => onPreviewLinkChange?.(null);
   }, [ticket?.url, ticket?.expiresAt, expired, onPreviewLinkChange]);
 

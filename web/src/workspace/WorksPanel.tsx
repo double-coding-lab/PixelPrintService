@@ -21,7 +21,7 @@ import { data, errorMessage, id } from './api';
 import type { FileInfo, TextFile, VersionMetadata } from './types';
 import { buildFileTree, isPreviewImage } from './fileTree';
 import { versionValidationLabel } from './VersionsPanel';
-import PreviewPanel from './PreviewPanel';
+import PreviewPanel, { type PreviewLink } from './PreviewPanel';
 import Icon from '../components/Icon';
 import DesignReferencePanel from './DesignReferencePanel';
 import { useTeams } from './TeamSettings';
@@ -138,7 +138,7 @@ export default function WorksPanel({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { message } = App.useApp();
-  const [previewLink, setPreviewLink] = useState<string | null>(null);
+  const [previewLink, setPreviewLink] = useState<PreviewLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -325,15 +325,31 @@ export default function WorksPanel({
                     icon={<Icon name="external" />}
                     disabled={!previewLink}
                     title={
-                      previewLink ? '复制当前页面入口的固定在线预览地址' : '在线预览链接尚未就绪'
+                      previewLink
+                        ? previewLink.expiresAt === null
+                          ? '复制当前页面入口的固定在线预览地址'
+                          : `复制当前页面入口的临时在线预览地址，有效至 ${new Date(previewLink.expiresAt).toLocaleTimeString()}`
+                        : '在线预览链接尚未就绪'
                     }
                     onClick={async () => {
                       if (!previewLink) return;
+                      if (
+                        previewLink.expiresAt !== null &&
+                        Date.parse(previewLink.expiresAt) <= Date.now()
+                      ) {
+                        setPreviewLink(null);
+                        void message.warning('预览链接已到期，请刷新预览后再复制');
+                        return;
+                      }
                       try {
                         await navigator.clipboard.writeText(
-                          new URL(previewLink, window.location.origin).href,
+                          new URL(previewLink.url, window.location.origin).href,
                         );
-                        void message.success('预览链接已复制');
+                        void message.success(
+                          previewLink.expiresAt === null
+                            ? '预览链接已复制'
+                            : `临时预览链接已复制，有效至 ${new Date(previewLink.expiresAt).toLocaleTimeString()}`,
+                        );
                       } catch {
                         void message.error('复制失败，请重试或检查浏览器剪贴板权限');
                       }
