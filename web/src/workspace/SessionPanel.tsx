@@ -3,9 +3,11 @@ import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
 import SessionSharing from './SessionSharing';
+import SessionMigration, { SessionMigrationNavigation } from './SessionMigration';
 import { findPagedEntry, revealPagedOverview } from './pagedContent';
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -133,6 +135,10 @@ export default function SessionPanel({
   onNameChange?: (sessionId: string, name: string) => void;
 }) {
   const confirm = useConfirm();
+  const migrationNavigation = useContext(SessionMigrationNavigation);
+  const followMigration = useRef(migrationNavigation?.follow);
+  followMigration.current = migrationNavigation?.follow;
+  const migrationPending = useRef(false);
   const [session, setSession] = useState<Session | null>(null);
   const [loadedSessionId, setLoadedSessionId] = useState('');
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
@@ -225,6 +231,17 @@ export default function SessionPanel({
   );
   const canResume = Boolean(session?.activeRunId && session.activeRunStatus === 'interrupted');
   const stopping = session?.activeRunStatus === 'stopping';
+  /** 归属以重新鉴权后的摘要为准，不把旧工作区缓存写回当前路由。 */
+  function acceptSnapshot(latest: Session) {
+    if (!mounted.current || currentSessionId.current !== sessionId) return;
+    if (latest.workspaceId !== workspaceId) {
+      setLoadedSessionId('');
+      setError('会话已迁移到其他工作区，请进入新位置；未提交内容仍保留。');
+      followMigration.current?.(latest);
+      return;
+    }
+    setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
+  }
   const canQueueMessage = hasMessage && !waiting;
   const actionLabel = canQueueMessage
     ? session?.activeRunId || queue.items.length
@@ -254,8 +271,7 @@ export default function SessionPanel({
         body: JSON.stringify(action === 'resume' ? resumeRequest.current : { runId }),
       });
       const latest = await data<Session>(path);
-      if (mounted.current && latest.workspaceId === workspaceId)
-        setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
+      acceptSnapshot(latest);
       if (action === 'resume') resumeRequest.current = null;
     } catch (reason) {
       if (mounted.current) setSendError(errorMessage(reason));
@@ -291,8 +307,7 @@ export default function SessionPanel({
       if (!mounted.current) return;
       await data(`${path}/end-interrupted`, { method: 'POST', body: JSON.stringify({ runId }) });
       const latest = await data<Session>(path);
-      if (mounted.current && latest.workspaceId === workspaceId)
-        setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
+      acceptSnapshot(latest);
     } catch (reason) {
       if (mounted.current) setSendError(errorMessage(reason));
     } finally {
@@ -303,13 +318,7 @@ export default function SessionPanel({
   /** 回答后读回可信摘要；晚到响应不能覆盖已收到的新 seq 或另一会话。 */
   async function refreshQuestion() {
     const latest = await data<Session>(path);
-    if (
-      !mounted.current ||
-      currentSessionId.current !== sessionId ||
-      latest.workspaceId !== workspaceId
-    )
-      return;
-    setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
+    acceptSnapshot(latest);
   }
   /** 会话文本由草稿 hook 隔离恢复，附件和回答状态仅留当前页面。 */
   useEffect(() => {
@@ -398,12 +407,7 @@ export default function SessionPanel({
       pendingDelivery.current = null;
       imageDraft.current?.clear();
       const latest = await data<Session>(path);
-      if (
-        mounted.current &&
-        currentSessionId.current === sessionId &&
-        latest.workspaceId === workspaceId
-      )
-        setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
+      acceptSnapshot(latest);
     } catch (reason) {
       if (mounted.current && currentSessionId.current === sessionId)
         setSendError(errorMessage(reason));
@@ -432,7 +436,10 @@ export default function SessionPanel({
         }),
       ]);
       if (controller.signal.aborted) return;
-      if (snapshot.workspaceId !== workspaceId) throw new Error('会话不属于当前工作区');
+      if (snapshot.workspaceId !== workspaceId) {
+        acceptSnapshot(snapshot);
+        return;
+      }
       setSession((current) => mergeSessionSnapshot(current, snapshot, sessionId));
       const history = mergeTimeline([], page.entries, sessionId, Infinity);
       let cursor = page.nextSeq;
@@ -442,7 +449,10 @@ export default function SessionPanel({
       /** 补读期间可能已领取或结束轮次，重新取得摘要，避免头部状态落后于历史。 */
       const latest = await data<Session>(path, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (latest.workspaceId !== workspaceId) throw new Error('会话不属于当前工作区');
+      if (latest.workspaceId !== workspaceId) {
+        acceptSnapshot(latest);
+        return;
+      }
       setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
       setEntries(history);
       setDiagnosticsSeq(diagnosticsRevision(history));
@@ -465,11 +475,24 @@ export default function SessionPanel({
         if (controller.signal.aborted || checkingLogin) return;
         checkingLogin = true;
         try {
-          await data<Session>(path, { signal: controller.signal });
-        } catch (reason) {
-          if (!controller.signal.aborted && (reason as { status?: number }).status === 401) {
+          const latest = await data<Session>(path, { signal: controller.signal });
+          if (
+            !controller.signal.aborted &&
+            !migrationPending.current &&
+            latest.workspaceId !== workspaceId
+          ) {
             source?.close();
-            setConnection('登录已失效，正在跳转登录');
+            acceptSnapshot(latest);
+          }
+        } catch (reason) {
+          if (
+            !controller.signal.aborted &&
+            [401, 403, 404].includes((reason as { status?: number }).status ?? 0)
+          ) {
+            source?.close();
+            setLoadedSessionId('');
+            setSession(null);
+            setError(errorMessage(reason));
           }
         } finally {
           checkingLogin = false;
@@ -491,6 +514,31 @@ export default function SessionPanel({
             return;
           cursor = Math.max(cursor, entry.seq);
           if (entry.kind === 'session_changed') {
+            const relocation = entry.data as typeof entry.data & { workspaceId?: string };
+            if (
+              typeof relocation.workspaceId === 'string' &&
+              relocation.workspaceId !== workspaceId
+            ) {
+              // 本页发起的迁移由写请求回执导航，不能让 SSE 抢先卸载弹窗或重复询问草稿。
+              if (migrationPending.current) return;
+              source?.close();
+              setLoadedSessionId('');
+              setConnection('会话归属已变更，正在重新核对访问权限');
+              void data<Session>(path, { signal: controller.signal }).then(
+                (latest) => {
+                  if (controller.signal.aborted) return;
+                  if (latest.workspaceId === workspaceId) setRetry((value) => value + 1);
+                  else acceptSnapshot(latest);
+                },
+                (reason) => {
+                  if (!controller.signal.aborted) {
+                    setSession(null);
+                    setError(errorMessage(reason));
+                  }
+                },
+              );
+              return;
+            }
             setSession((current) => applySessionEvent(current, entry));
             if (typeof entry.data.name === 'string') onNameChange?.(sessionId, entry.data.name);
             return;
@@ -695,6 +743,17 @@ export default function SessionPanel({
           </span>
         </div>
         <div className="session-heading-actions">
+          {session && (
+            <SessionMigration
+              key={sessionId}
+              session={session}
+              disabled={blocked || editingName || savingName}
+              onBusy={(value) => {
+                migrationPending.current = value;
+                onBusy(value);
+              }}
+            />
+          )}
           {session && onOpenSession && (
             <span title={hasDraft ? '请先发送或清除未提交的内容，再创建分支' : undefined}>
               <ForkSession

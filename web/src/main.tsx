@@ -11,6 +11,9 @@ import { useConfirm } from './components/useConfirm';
 import WorkspaceSwitcher from './workspace/WorkspaceSwitcher';
 import ActiveSessions from './workspace/ActiveSessions';
 import WorkspacePanel from './workspace/WorkspacePanel';
+import { SessionMigrationNavigation } from './workspace/SessionMigration';
+import { data, id } from './workspace/api';
+import type { Session } from './workspace/types';
 import WorkspaceHome from './workspace/WorkspaceHome';
 import CredentialSettings from './workspace/CredentialSettings';
 import ModelCredentialSettings from './workspace/ModelCredentialSettings';
@@ -56,6 +59,10 @@ function App() {
   const [works, setWorks] = useState(() => workSelection(initialRoute));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [relocatedSession, setRelocatedSession] = useState<{
+    session: Session;
+    fromWorkspaceId: string;
+  } | null>(null);
   const [plazaScope, setPlazaScope] = useState<'all' | 'mine'>('all');
   useEffect(() => {
     /** 浏览器刷新或关闭时保护未保存源码，任务生命周期与此提醒无关。 */
@@ -77,6 +84,22 @@ function App() {
     guard.current.busy = value;
     setBusy(value);
   }, []);
+  /** 迁移与普通导航复用同一保护，写请求之前询问，失败仍保留脏状态。 */
+  async function prepareSessionMigration() {
+    const current = guard.current;
+    if (current.busy) return false;
+    if (
+      current.dirty &&
+      !(await current.confirm({
+        title: '放弃未保存的修改？',
+        content: '离开当前页面后，尚未应用或保存为作品的修改将丢失。',
+        okText: '放弃并进入',
+        danger: true,
+      }))
+    )
+      return false;
+    return !guard.current.busy;
+  }
   async function openHome(event: React.MouseEvent<HTMLAnchorElement>) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -124,6 +147,36 @@ function App() {
       navigation.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (works.active || !selection.sessionId) return;
+    const controller = new AbortController();
+    /** 即使原工作区已失权，仍按会话自身的授权读取结果修正旧深链。 */
+    void data<Session>(`/sessions/${id(selection.sessionId)}`, { signal: controller.signal }).then(
+      (session) => {
+        if (controller.signal.aborted || session.workspaceId === selection.workspaceId) return;
+        setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId });
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [selection.workspaceId, selection.sessionId, works.active]);
+
+  useEffect(() => {
+    if (!relocatedSession || busy) return;
+    setRelocatedSession(null);
+    const { session, fromWorkspaceId } = relocatedSession;
+    if (
+      works.active ||
+      selection.sessionId !== session.sessionId ||
+      selection.workspaceId !== fromWorkspaceId
+    )
+      return;
+    void navigation.current?.navigate(
+      { view: 'workbench', workspaceId: session.workspaceId, sessionId: session.sessionId },
+      true,
+    );
+  }, [relocatedSession, busy, selection.workspaceId, selection.sessionId, works.active]);
 
   async function select(workspaceId: string, sessionId = '', replace = false) {
     return (
@@ -249,20 +302,39 @@ function App() {
             </div>
           )
         ) : selection.workspaceId ? (
-          <WorkspacePanel
-            key={selection.workspaceId}
-            workspaceId={selection.workspaceId}
-            sessionId={selection.sessionId}
-            onSelect={(sessionId, replace) => select(selection.workspaceId, sessionId, replace)}
-            onOpenSession={select}
-            onBack={() => void select('')}
-            onDirty={setDirty}
-            onBusy={changeBusy}
-            blocked={busy}
-            onDeleted={(sessionId) => {
-              if (selection.sessionId === sessionId) navigate(selection.workspaceId);
+          <SessionMigrationNavigation.Provider
+            value={{
+              prepare: prepareSessionMigration,
+              follow: (session) =>
+                setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId }),
+              complete: (session) => {
+                void navigation.current?.navigate(
+                  {
+                    view: 'workbench',
+                    workspaceId: session.workspaceId,
+                    sessionId: session.sessionId,
+                  },
+                  true,
+                  true,
+                );
+              },
             }}
-          />
+          >
+            <WorkspacePanel
+              key={selection.workspaceId}
+              workspaceId={selection.workspaceId}
+              sessionId={selection.sessionId}
+              onSelect={(sessionId, replace) => select(selection.workspaceId, sessionId, replace)}
+              onOpenSession={select}
+              onBack={() => void select('')}
+              onDirty={setDirty}
+              onBusy={changeBusy}
+              blocked={busy}
+              onDeleted={(sessionId) => {
+                if (selection.sessionId === sessionId) navigate(selection.workspaceId);
+              }}
+            />
+          </SessionMigrationNavigation.Provider>
         ) : (
           <WorkspaceHome
             disabled={busy}
