@@ -146,6 +146,60 @@ test('部分失败先保存成功图片及断点，重建调用只导出失败�
   assert.equal(f.saved.length, 2);
 });
 
+test('隐藏背景及其子层不请求导出，其他切图正常完成并复用', async (t) => {
+  const f = await fixture(t);
+  const hiddenId = '2:3';
+  const exports: string[] = [];
+  const options = {
+    ...f.input,
+    figmaUrl: 'https://www.figma.com/design/key/Page?node-id=1-2',
+    async request(address: string, kind: 'json' | 'image') {
+      const url = new URL(address);
+      if (kind === 'image') return f.input.request(address, kind);
+      if (url.pathname.endsWith('/nodes'))
+        return Buffer.from(
+          JSON.stringify({
+            version: 'figma-v1',
+            nodes: {
+              '1:2': {
+                document: {
+                  id: '1:2',
+                  name: 'Page',
+                  children: [
+                    {
+                      id: '2:1',
+                      name: 'img-btn-background',
+                      children: [
+                        {
+                          id: hiddenId,
+                          name: 'bg',
+                          visible: false,
+                          children: [{ id: '2:4', name: 'img-隐藏子图', visible: true }],
+                        },
+                      ],
+                    },
+                    { id: '2:2', name: 'img-logo' },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+      const nodeId = url.searchParams.get('ids')!;
+      exports.push(nodeId);
+      assert.ok(['2:1', '2:2'].includes(nodeId));
+      assert.equal(url.searchParams.get('scale'), '2');
+      return Buffer.from(JSON.stringify({ images: { [nodeId]: 'https://assets.example/icon' } }));
+    },
+  };
+  const result = await prepareSlices(options);
+  assert.deepEqual(exports, ['2:1', '2:2']);
+  assert.equal(result.manifest.themes[0].miss, 0);
+  assert.equal(result.total, 2);
+  assert.equal((await prepareSlices(options)).reused, true);
+  assert.deepEqual(exports, ['2:1', '2:2']);
+});
+
 test('设计版本或配置变化重新导出，损坏的单张图片只补当前项', async (t) => {
   const f = await fixture(t);
   f.healthy();

@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 39
+revision: 40
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -19,6 +19,7 @@ confidence: inferred
 
 ## 工具、切图与失败
 
+- 切图规划按 `visible` 筛选：显式 `false` 的节点及整棵子树不进入英文命名补齐、导出计划或主题匹配；子层显式可见也受隐藏祖先约束。其余可见图层导出缺地址继续按真实错误处理，主题基线要求的可见图层缺失仍计失败。
 - `prepare_slices` 使用平台切图能力，清单、真实图片、断点及内容摘要用于复用；图片失败保持真实 miss，不以文字确认替代。
 - 图片压缩按固定策略无损优化并核对收益，失败保留原字节；上传与本地稳定内容使用同一份字节。
 - 图片真实地址以 `asset-urls.json` 为准；不能根据 Figma 名称或本机路径猜公开 URL。

@@ -7,6 +7,7 @@ type SliceBounds = { x: number; y: number; width: number; height: number };
 export type FigmaSliceNode = {
   id: string;
   name: string;
+  visible?: boolean;
   children?: FigmaSliceNode[];
   fills?: ({ type: string; visible?: boolean; imageRef?: string | null } | null)[];
   absoluteBoundingBox?: SliceBounds | null;
@@ -40,7 +41,7 @@ function imageRefKeyOf(node: FigmaSliceNode): string | null {
   return refs.length ? refs.sort().join(',') : null;
 }
 
-/** Collect slices in pre-order, including descendants of other slices. */
+/** Collect visible slices in pre-order; hidden ancestors suppress their entire subtree. */
 function collectSliceNodes(
   node: FigmaSliceNode,
   out: CollectedSlice[] = [],
@@ -48,6 +49,7 @@ function collectSliceNodes(
   parentName: string | null = null,
   listAncestor: string | null = null,
 ): CollectedSlice[] {
+  if (node.visible === false) return out;
   const name = node.name;
   if (isSliceName(name)) {
     out.push({
@@ -227,6 +229,7 @@ export function planSlices(
   const parents = new Map<FigmaSliceNode, string | null>();
   /** Index all named theme nodes in pre-order, as aligned-to-base does. */
   function walk(node: FigmaSliceNode, parentName: string | null, depth: number): void {
+    if (node.visible === false) return;
     if (node.name) {
       const key = matchKey(node.name, parentName, depth === 1);
       const group = groups.get(key) || [];
