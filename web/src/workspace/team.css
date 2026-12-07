@@ -183,3 +183,29 @@
   cursor: default;
   opacity: 1;
 }
+
+/* 团队元信息操作使用轻量文字样式，保留悬停与键盘焦点反馈。 */
+.team-info button.team-meta-action {
+  height: 26px;
+  padding-inline: 6px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+}
+.team-info button.team-meta-action:not(:disabled) {
+  color: var(--muted);
+}
+.team-info button.team-meta-action.is-danger:not(:disabled) {
+  color: #a36569;
+}
+.team-info button.team-meta-action:not(:disabled):hover {
+  border-color: transparent;
+  background: #f1f3f7;
+  color: var(--accent);
+}
+.team-info button.team-meta-action.is-danger:not(:disabled):hover {
+  border-color: transparent;
+  background: #fcf2f2;
+  color: #b84b51;
+}

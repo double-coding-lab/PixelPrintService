@@ -611,6 +611,9 @@ export default function TeamSettings() {
                     ) : (
                       <div className="team-create-actions">
                         <Button
+                          size="small"
+                          type="text"
+                          className="team-meta-action"
                           disabled={pending}
                           aria-label="修改团队名称"
                           onClick={() => {
@@ -621,7 +624,14 @@ export default function TeamSettings() {
                         >
                           修改名称
                         </Button>
-                        <Button danger disabled={pending} onClick={() => void manageTeam('DELETE')}>
+                        <Button
+                          size="small"
+                          type="text"
+                          className="team-meta-action is-danger"
+                          danger
+                          disabled={pending}
+                          onClick={() => void manageTeam('DELETE')}
+                        >
                           删除团队
                         </Button>
                       </div>
