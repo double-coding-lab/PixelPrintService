@@ -1,0 +1,13 @@
+{
+  "id": "m-d2c-session-migration",
+  "version": "1.0.0",
+  "schema": "flow2spec.matcher.v1",
+  "includeAny": [
+    "会话迁移",
+    "迁移到工作区",
+    "个人会话转团队",
+    "CLI会话共享",
+    "移动会话",
+    "迁移后无法预览"
+  ]
+}

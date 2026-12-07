@@ -22,6 +22,10 @@
     "community-cli": [
       "d2c-workspace-foundation",
       "project-config"
+    ],
+    "d2c-session-migration": [
+      "d2c-team-collaboration",
+      "d2c-workspace-foundation"
     ]
   },
   "topicPaths": {
@@ -39,7 +43,8 @@
     "d2c-preview-editing": ".Knowledge/topics/d2c-preview-editing.md",
     "d2c-team-collaboration": ".Knowledge/topics/d2c-team-collaboration.md",
     "d2c-session-plaza": ".Knowledge/topics/d2c-session-plaza.md",
-    "community-cli": ".Knowledge/topics/community-cli.md"
+    "community-cli": ".Knowledge/topics/community-cli.md",
+    "d2c-session-migration": ".Knowledge/topics/d2c-session-migration.md"
   },
   "taskToTopicRules": [
     {
@@ -168,6 +173,15 @@
         "community-cli"
       ],
       "summary": "社区客户端授权、独立CLI与Figma插件包"
+    },
+    {
+      "task": "d2c-session-migration",
+      "matcherId": "m-d2c-session-migration",
+      "matcherPath": ".Knowledge/matchers/m-d2c-session-migration.json",
+      "topics": [
+        "d2c-session-migration"
+      ],
+      "summary": "会话迁移、CLI会话共享及迁移后权限与数据保留"
     }
   ],
   "projectRev": 3,
@@ -236,6 +250,10 @@
       "confidence": "inferred"
     },
     "community-cli": {
+      "primary": "feature",
+      "confidence": "inferred"
+    },
+    "d2c-session-migration": {
       "primary": "feature",
       "confidence": "inferred"
     }
