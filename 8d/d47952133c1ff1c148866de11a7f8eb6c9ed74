@@ -1,0 +1,25 @@
+.Knowledge/index.md
+  s_cf05011a651109::t_16219fbb531489 93
+docs/使用指南.md
+  s_cf05011a651109::t_16219fbb531489 183-184
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_cf05011a651109::t_16219fbb531489 44,54
+.Knowledge/topics/d2c-session-plaza.md
+  s_cf05011a651109::t_16219fbb531489 3,51-52,68,72,74,79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "8dd47952133c1ff1c148866de11a7f8eb6c9ed74",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
