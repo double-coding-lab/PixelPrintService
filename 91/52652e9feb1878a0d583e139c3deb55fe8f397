@@ -1,0 +1,29 @@
+README.md
+  s_cf05011a651109::t_f32cb05373954e 76-77
+.Knowledge/index.md
+  s_cf05011a651109::t_f32cb05373954e 44
+docs/README.md
+  s_cf05011a651109::t_f32cb05373954e 13-14
+.Knowledge/matchers/m-project-architecture.json
+  s_cf05011a651109::t_f32cb05373954e 22-23
+.Knowledge/stock-docs/项目架构终稿.md
+  s_cf05011a651109::t_f32cb05373954e 92-95
+.Knowledge/topics/project-architecture.md
+  s_cf05011a651109::t_f32cb05373954e 3,77-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "9152652e9feb1878a0d583e139c3deb55fe8f397",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
