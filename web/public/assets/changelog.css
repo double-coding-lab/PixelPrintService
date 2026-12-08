@@ -1,0 +1,117 @@
+.updates-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px 32px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--ink, #18263e);
+  text-decoration: none;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.updates-banner:hover,
+.updates-banner:focus-visible {
+  border-color: #6f8fe5;
+  box-shadow: 0 8px 24px #284c9010;
+}
+.updates-banner strong {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 20px;
+}
+.updates-banner p {
+  margin: 0;
+  color: #68758a;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.updates-banner > span:last-child {
+  flex-shrink: 0;
+  color: #325fbb;
+  font-size: 14px;
+}
+.release-page {
+  max-width: 900px;
+  padding-top: 64px;
+  padding-bottom: 72px;
+}
+.release-heading {
+  margin-bottom: 56px;
+}
+.release-heading h1 {
+  margin: 12px 0 20px;
+  font-size: clamp(32px, 5vw, 48px);
+  letter-spacing: -1px;
+}
+.release-heading > p:last-child {
+  max-width: 680px;
+  color: #68758a;
+  font-size: 15px;
+  line-height: 1.9;
+}
+.release-entry {
+  position: relative;
+  margin-left: 7px;
+  padding: 0 0 42px 32px;
+  border-left: 1px solid #dfe5ef;
+}
+.release-entry::before {
+  position: absolute;
+  top: 7px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #f7f8fc;
+  border-radius: 50%;
+  background: #5579c4;
+  content: '';
+}
+.release-entry h2 {
+  margin: 0 0 18px;
+  color: #325fbb;
+  font-size: 16px;
+  font-weight: 600;
+}
+.release-entry ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.release-entry li {
+  margin-bottom: 12px;
+  padding-left: 3px;
+  color: #536176;
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.release-entry strong {
+  color: #24344e;
+  font-weight: 600;
+}
+.release-back {
+  display: inline-block;
+  margin-left: 40px;
+  color: #325fbb;
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  .updates-banner {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+  }
+  .release-page {
+    padding-top: 36px;
+  }
+  .release-heading {
+    margin-bottom: 36px;
+  }
+  .release-entry {
+    padding-left: 22px;
+  }
+}
