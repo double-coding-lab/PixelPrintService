@@ -265,25 +265,13 @@ export function createMessageService(
           throw new SessionError(503, 'RESOURCE_UNAVAILABLE', '工作区资源修订不可用');
         let credentialId = session.credentialId;
         if (credentialId || workspace.teamId || session.figmaUrl) {
-          let credential = credentialId
-            ? await credentials.findOne({
-                where: {
-                  credentialId,
-                  kind: 'figma',
-                  status: 'active',
-                },
-                transaction,
-                lock: transaction.LOCK.UPDATE,
-              })
-            : null;
-          /** 团队共享会话不共享个人凭据，改由当前发起人的有效凭据执行。 */
-          if (credential?.ownerUserId !== userId)
-            credential = await findOrderedOne(credentials, 'credentialId', {
-              where: { ownerUserId: userId, kind: 'figma', status: 'active' },
-              order: [['revision', 'DESC']],
-              transaction,
-              lock: transaction.LOCK.UPDATE,
-            });
+          /** 新轮次使用发起人的最新 Figma 凭据，支持已有会话中的 Token 轮换。 */
+          const credential = await findOrderedOne(credentials, 'credentialId', {
+            where: { ownerUserId: userId, kind: 'figma', status: 'active' },
+            order: [['revision', 'DESC']],
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
           if (
             (credentialId || session.figmaUrl) &&
             (!credential || credential.ownerUserId !== userId || credential.status !== 'active')
