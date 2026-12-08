@@ -141,6 +141,37 @@ test('已绑定地址原样保留，历史首条及本轮其他设计不能覆�
   assert.ok(f.tables.D2cRun.every((row) => row.credentialId === 'figma-bound-owner'));
 });
 
+test('已有会话新轮次使用最新 Figma 凭据，原轮次及幂等请求保留旧凭据', async () => {
+  const f = await fixture();
+  const old = {
+    credentialId: 'figma-old',
+    ownerUserId: 'employee-a',
+    kind: 'figma',
+    status: 'active',
+    revision: 1,
+  };
+  Object.assign(f.tables.D2cSession[0], { figmaUrl: firstUrl, credentialId: old.credentialId });
+  f.tables.D2cCredential.push(old);
+  const content = '生成页面';
+  const first = await f.start(content);
+  assert.equal((await first.p.load()).credentialId, 'figma-old');
+
+  f.tables.D2cCredential.push(
+    { ...old, credentialId: 'figma-new', revision: 2 },
+    { ...old, credentialId: 'figma-revoked', revision: 3, status: 'revoked' },
+    { ...old, credentialId: 'foreign-figma', revision: 4, ownerUserId: 'employee-b' },
+  );
+  const replay = await f.messages.enqueue('employee-a', f.id, {
+    clientRequestId: 'design-1',
+    content,
+  });
+  assert.equal(replay.runId, first.lease.runId);
+  assert.equal((await first.p.load()).credentialId, 'figma-old');
+  await f.leases.settle(first.lease, 'failed');
+  const current = await f.start('继续');
+  assert.equal((await current.p.load()).credentialId, 'figma-new');
+});
+
 test('正式 resume 的私有继续输入复用历史首条设计且不新增用户气泡', async () => {
   const f = await fixture();
   const first = await f.start(`原始页面 ${firstUrl}`);
