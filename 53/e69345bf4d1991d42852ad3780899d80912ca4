@@ -1,0 +1,25 @@
+test/plazaCover.test.ts
+  s_cf05011a651109::t_42e4f979191003 29,40-41,120-126,169-179,195-196,206,209-210,220-222,297,346,360,369-432
+test/libraryCoverBrowser.test.ts
+  s_cf05011a651109::t_8a9a4b2da713f7 163,173,175,177
+test/communityExperienceBrowser.test.ts
+  s_cf05011a651109::t_8a9a4b2da713f7 111,115,203-206
+test/sharing.test.ts
+  s_cf05011a651109::t_8a9a4b2da713f7 429,476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "53e69345bf4d1991d42852ad3780899d80912ca4",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
