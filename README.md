@@ -73,6 +73,8 @@ MySQL 和 Redis 是必需的服务，可以使用 Compose 提供的实例，也�
 
 ## 文档入口
 
+- [更新日志](CHANGELOG.md)：按日期了解主要功能与体验变化。
+
 - [文档目录](docs/README.md)：按使用、部署和实现查找资料。
 - [配置字段](docs/deployment/configuration.md)：账号、模型、存储、超时和并发设置。
 - [架构与流程图](docs/架构与流程图.md)：应用、任务、数据和预览之间的关系。

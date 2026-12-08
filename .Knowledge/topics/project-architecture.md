@@ -1,6 +1,6 @@
 ---
 id: project-architecture
-revision: 17
+revision: 18
 summary: "Fastify全栈入口、宣传首页、登录、数据连接与部署"
 primary: module
 confidence: inferred
@@ -74,3 +74,9 @@ Node.js 24 在一个 Fastify 应用中提供公开宣传首页、React 工作台
 首页以网页、CLI、Figma插件三个入口介绍同一平台工作区，区分本地Skill和平台执行；命令使用社区包@double-coding/pixelprint-cli，指南指向docs/CLI与Figma插件.md。插件按开发插件方式导入，沿用本人模型和Figma凭据；首页仅展示社区已提供的平台与目标，不混入内网Pencil或公司授权文案。
 
 插件图集复用docs中原始演示截图，内网分别展示Figma连接与Pencil生成，社区展示Figma连接和生成。图片在本站assets提供，预留尺寸并懒加载；等高窗口预览长图，点击打开完整原图，标明示例数据，不以演示图声称真实生成完成。
+
+## 首页更新日志
+
+- 根目录`CHANGELOG.md`按日期倒序记录用户可理解的主要功能和体验变化；相关提交合并为事件，日期使用代码提交日期，各仓仅记录自身能力，不作为部署上线时间。
+- 首页顶部导航与“查看更新日志”区域链接本站`/changelog.html`；Vite通过`scripts/changelog.mjs`在构建时从根日志生成静态页面，监听构建跟踪同一文件。页面提供返回首页和回到顶部，支持窄屏阅读。
+- 日志渲染仅接受标题、说明、日期与事件列表，文本先转义后呈现加粗；正文与样式均为本站静态资源，无需账号或业务接口。维护时更新根日志并重新构建即可。
