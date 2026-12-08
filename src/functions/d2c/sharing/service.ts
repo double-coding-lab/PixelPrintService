@@ -1,6 +1,6 @@
 import type { ImageVariants } from '../images/variants';
 import type { StorageFileObject } from '@/hooks/tools/storage';
-import { runtimeCoverIds } from './runtimeCover';
+import { plazaCovers, type PlazaCover } from './runtimeCover';
 import { forkPublishedSession, forkSession, type ForkInput, type ForkOptions } from './fork';
 import { contentModel, resolveTextContent } from '../content/runtime';
 import { findOrderedRows } from '../utils/orderedRead';
@@ -40,14 +40,17 @@ export type SharingBinary = { downloadFile(locator: Record<string, unknown>): Pr
 function summary(
   session: D2cSession,
   shareId: string,
-  coverAttachmentId: string | undefined,
+  cover: PlazaCover | undefined,
   access: { canManage: boolean; sourceSession: { workspaceId: string; sessionId: string } | null },
 ) {
   return {
     shareId,
-    coverUrl: coverAttachmentId
-      ? `/api/d2c/plaza/sessions/${shareId}/attachments/${encodeURIComponent(coverAttachmentId)}?view=cover`
+    coverUrl: cover
+      ? cover.kind === 'runtime'
+        ? `/api/d2c/plaza/sessions/${shareId}/attachments/${encodeURIComponent(cover.attachmentId)}?view=cover`
+        : `/api/d2c/plaza/sessions/${shareId}/files/${encodeURIComponent(cover.fileId)}?revision=${cover.sha256}`
       : null,
+    coverKind: cover?.kind ?? null,
     sessionId: session.sessionId!,
     name: session.name,
     target: session.target,
@@ -333,7 +336,7 @@ export function createSharingService(
         offset: (page - 1) * pageSize,
       });
       if (!result.rows.length) return { items: [], total: result.count, page, pageSize };
-      const coverIds = await runtimeCoverIds(
+      const coverIds = await plazaCovers(
         mysql,
         result.rows.map((row) => row.sessionId),
       );
@@ -420,7 +423,7 @@ export function createSharingService(
     /** 返回最新稳定元数据，既不冻结快照也不暴露工作区配置。 */
     async get(eid: string, shareId: string) {
       const { session } = await publishedSession(mysql, eid, shareId);
-      const coverIds = await runtimeCoverIds(mysql, [session.sessionId!]);
+      const coverIds = await plazaCovers(mysql, [session.sessionId!]);
       const authorized = await privateWorkspace(eid, session);
       const workspace = authorized
         ? await (mysql.models.D2cWorkspace as typeof D2cWorkspace).findOne({

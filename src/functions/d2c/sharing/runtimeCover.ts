@@ -1,4 +1,6 @@
 import { Op, literal, type Sequelize } from 'sequelize';
+import type { D2cFile } from '@/models/D2cFile';
+import { workCoverAttributes, workCoverUrl } from '../utils/workCover';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cSessionShare } from '@/models/D2cSessionShare';
 import type { D2cMessageAttachment } from '@/models/D2cMessageAttachment';
@@ -7,7 +9,7 @@ import { requireSharingIdentity } from './access';
 import { assetUrl } from '../utils/assetUrls';
 import { safeRuntimeCoverUrl } from '../utils/runtimeCover';
 
-/** 按当前页会话一次查询，每会话只返回最早截图 ID，不传输时间线/附件大字段。
+/** 按当前页会话一次查询，每会话只返回最近成功轮次的最新截图 ID，不传输时间线/附件大字段。
  * 无专用 screenshot 标记：联合校验 screenshots.ts 的助手消息、修订文件名、
  * SHA-256 身份及首个附件代理引用；用户上传的 UUID 即使同名也不能命中。
  */
@@ -23,7 +25,11 @@ export async function runtimeCoverIds(mysql: Sequelize, sessionIds: string[]) {
         INNER JOIN d2c_message_attachment AS a
           ON a.sessionId = t.sessionId AND a.messageId = t.messageId
         WHERE t.sessionId = D2cSession.sessionId AND t.kind = 'message'
-          AND t.runId IS NOT NULL AND t.seq > 0
+          AND t.runId = (
+            SELECT r.runId FROM d2c_run AS r
+            WHERE r.sessionId = t.sessionId AND r.status = 'succeeded'
+            ORDER BY r.id DESC LIMIT 1
+          ) AND t.seq > 0
           AND JSON_UNQUOTE(JSON_EXTRACT(t.displayPayload, '$.role')) = 'assistant'
           AND a.expiresAt IS NULL AND a.objectLocator IS NOT NULL
           AND a.attachmentId REGEXP '^[a-f0-9]{64}$'
@@ -37,7 +43,7 @@ export async function runtimeCoverIds(mysql: Sequelize, sessionIds: string[]) {
           AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(t.displayPayload, '$.text')), 1,
             CHAR_LENGTH(CONCAT('运行截图 · 文件修订 r', SUBSTRING(a.fileName, 10, CHAR_LENGTH(a.fileName) - 13), CHAR(10), CHAR(10), '入口：'))) =
             CONCAT('运行截图 · 文件修订 r', SUBSTRING(a.fileName, 10, CHAR_LENGTH(a.fileName) - 13), CHAR(10), CHAR(10), '入口：')
-        ORDER BY t.seq ASC, a.attachmentId ASC LIMIT 1
+        ORDER BY t.seq DESC, a.attachmentId ASC LIMIT 1
       )`),
         'coverAttachmentId',
       ],
@@ -54,6 +60,40 @@ export async function runtimeCoverIds(mysql: Sequelize, sessionIds: string[]) {
         : [],
     ),
   );
+}
+
+export type PlazaCover =
+  | { kind: 'runtime'; attachmentId: string }
+  | { kind: 'design'; fileId: string; sha256: string };
+
+/** 仅批量读取当前页已有封面元数据；设计稿只从规范根截图中选择。 */
+export async function plazaCovers(mysql: Sequelize, sessionIds: string[]) {
+  const runtime = await runtimeCoverIds(mysql, sessionIds);
+  const result = new Map<string, PlazaCover>(
+    [...runtime].map(([id, attachmentId]) => [id, { kind: 'runtime', attachmentId }]),
+  );
+  const missing = sessionIds.filter((id) => !result.has(id));
+  if (!missing.length) return result;
+  const files = await (mysql.models.D2cFile as typeof D2cFile).findAll({
+    where: {
+      sessionId: { [Op.in]: missing },
+      path: { [Op.like]: 'design-reference/root-%.png' },
+      kind: { [Op.in]: ['asset', 'attachment'] },
+    },
+    attributes: ['sessionId', 'fileId', ...workCoverAttributes],
+  });
+  for (const sessionId of missing) {
+    const candidates = files.filter(
+      (file) =>
+        file.sessionId === sessionId &&
+        /^design-reference\/root-[0-9]+_[0-9]+[.]png$/.test(file.path ?? ''),
+    );
+    const path = workCoverUrl(candidates, (file) => file.path!);
+    const chosen = candidates.find((file) => file.path === path);
+    if (chosen?.fileId && chosen.sha256)
+      result.set(sessionId, { kind: 'design', fileId: chosen.fileId, sha256: chosen.sha256 });
+  }
+  return result;
 }
 
 /** 只批量读取仍公开且源工作区存活的运行截图直链，用于个人快照冻结封面。 */

@@ -15,7 +15,7 @@ export default function WorkCover({
   fallbackUrl?: string | null;
   name: string;
   onOpen: () => void;
-  kind?: 'runtime' | 'work';
+  kind?: 'runtime' | 'design' | 'work';
   className?: string;
 }) {
   const [failed, setFailed] = useState<{ key: string; urls: string[] } | null>(null);
@@ -24,7 +24,7 @@ export default function WorkCover({
   const src = [safeMarkdownImageUrl(url), safeMarkdownImageUrl(fallbackUrl)].find(
     (value) => value && !failedUrls.includes(value),
   );
-  const label = kind === 'work' ? '作品图片' : '运行截图';
+  const label = kind === 'work' ? '作品图片' : kind === 'design' ? '设计稿' : '运行截图';
   return (
     <button
       type="button"
@@ -65,7 +65,7 @@ export default function WorkCover({
               }
             />
           </span>
-          {kind === 'work' && <span className="work-cover-label">作品图片</span>}
+          <span className="work-cover-label">{label}</span>
         </>
       ) : (
         <span className="work-cover-placeholder community-cover-placeholder">

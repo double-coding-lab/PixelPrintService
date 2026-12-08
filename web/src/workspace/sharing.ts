@@ -5,6 +5,7 @@ import type { TimelineEntry } from './types';
 export type Sharing = { public: boolean; shareId: string | null; canManage: boolean };
 export type SharedSession = {
   shareId: string;
+  coverKind?: 'runtime' | 'design' | null;
   coverUrl?: string | null;
   coverOriginalUrl?: string | null;
   sessionId: string;

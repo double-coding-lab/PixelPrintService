@@ -599,7 +599,7 @@ export default function CommunityPanel({
                     url={item.coverUrl}
                     fallbackUrl={item.coverOriginalUrl}
                     name={item.name}
-                    kind="runtime"
+                    kind={'shareId' in item ? (item.coverKind ?? 'runtime') : 'runtime'}
                     className="community-cover"
                     onOpen={() => onSelect(resource)}
                   />
