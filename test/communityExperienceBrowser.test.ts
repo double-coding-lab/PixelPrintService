@@ -108,10 +108,11 @@ test(
         return send({
           items: [
             session,
+            { ...session, shareId: 'design', name: '设计稿作品', coverKind: 'design' },
             { ...session, shareId: 'empty', name: '无封面作品', coverUrl: null },
             { ...session, shareId: 'broken', name: '失效封面作品', coverUrl: '/missing.png' },
           ],
-          total: 3,
+          total: 4,
         });
       if (url.pathname === '/api/d2c/plaza/sessions/share') return send(session);
       if (url.pathname === '/api/d2c/my-works')
@@ -199,6 +200,10 @@ test(
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
     const cover = page.getByRole('button', { name: '打开作品：测试作品', exact: true });
     await cover.waitFor();
+    await cover.getByText('运行截图', { exact: true }).waitFor();
+    const design = page.getByRole('button', { name: '打开作品：设计稿作品', exact: true });
+    await design.getByText('设计稿', { exact: true }).waitFor();
+    assert.equal(await design.locator('img').getAttribute('alt'), '设计稿作品设计稿');
     assert.equal(await cover.locator('img').getAttribute('loading'), 'lazy');
     await page
       .getByRole('button', { name: '打开作品：失效封面作品', exact: true })

@@ -26,6 +26,7 @@ function fixture() {
   );
   db.exec(`
     CREATE TABLE d2c_session (sessionId TEXT);
+    CREATE TABLE d2c_run (id INTEGER PRIMARY KEY AUTOINCREMENT, sessionId TEXT, runId TEXT, status TEXT);
     CREATE TABLE d2c_timeline (sessionId TEXT, messageId TEXT, runId TEXT, seq INTEGER, kind TEXT, displayPayload TEXT);
     CREATE TABLE d2c_message_attachment (sessionId TEXT, messageId TEXT, attachmentId TEXT,
       expiresAt TEXT, objectLocator TEXT, fileName TEXT, mimeType TEXT, size INTEGER, width INTEGER, height INTEGER);
@@ -36,6 +37,8 @@ function fixture() {
   const workspaces: Row[] = [{ workspaceId: 'workspace' }];
   const shares: Row[] = [{ sessionId: 'source', shareId, enabled: true }];
   const queries: Row[] = [];
+  const files: Row[] = [];
+  const fileQueries: Row[] = [];
   let afterCover: (() => void) | undefined;
   const matches = (row: Row, where: Row) =>
     Object.entries(where).every(([key, value]) =>
@@ -114,7 +117,13 @@ function fixture() {
           );
       },
     },
-    D2cFile: {},
+    D2cFile: {
+      findAll: async (o: Row) => {
+        fileQueries.push(o);
+        assert.ok(!o.attributes.includes('content') && !o.attributes.includes('contentRef'));
+        return files.filter((file) => o.where.sessionId[Op.in].includes(file.sessionId));
+      },
+    },
     D2cTimeline: {},
   };
   const service = createSharingService({ models } as unknown as Sequelize, {
@@ -157,6 +166,17 @@ function fixture() {
       displayPayload: JSON.stringify(payload),
       ...event,
     };
+    if (
+      t.runId &&
+      !db
+        .prepare('SELECT 1 FROM d2c_run WHERE sessionId = ? AND runId = ?')
+        .get(t.sessionId, t.runId)
+    )
+      db.prepare('INSERT INTO d2c_run (sessionId, runId, status) VALUES (?, ?, ?)').run(
+        t.sessionId,
+        t.runId,
+        'succeeded',
+      );
     db.prepare('INSERT INTO d2c_message_attachment VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       ...Object.values(a),
     );
@@ -172,6 +192,8 @@ function fixture() {
     shares,
     workspaces,
     queries,
+    files,
+    fileQueries,
     afterCover: (fn: () => void) => {
       afterCover = fn;
     },
@@ -181,11 +203,11 @@ function fixture() {
 const coverUrl = (id: string, share = shareId) =>
   `/api/d2c/plaza/sessions/${share}/attachments/${id}?view=cover`;
 
-test('list and detail select earliest real screenshot by timeline order, using only authenticated URL', async (t) => {
+test('list and detail select latest real screenshot in the latest successful run, using only authenticated URL', async (t) => {
   const f = fixture();
   t.after(() => f.db.close());
-  f.capture(50);
-  const first = f.capture(12);
+  const latest = f.capture(50);
+  f.capture(12);
   f.capture(
     20,
     {},
@@ -195,8 +217,9 @@ test('list and detail select earliest real screenshot by timeline order, using o
     },
   );
   const list = await f.service.list('viewer');
-  assert.equal(list.items[0].coverUrl, coverUrl(first));
-  assert.equal((await f.service.get('viewer', shareId)).coverUrl, coverUrl(first));
+  assert.equal(list.items[0].coverUrl, coverUrl(latest));
+  assert.equal(list.items[0].coverKind, 'runtime');
+  assert.equal((await f.service.get('viewer', shareId)).coverUrl, coverUrl(latest));
   assert.doesNotMatch(
     JSON.stringify(list),
     /SECRET|objectLocator|storage.example.test|displayPayload/,
@@ -271,7 +294,7 @@ test('one bounded batch for the current page, independent of session count or ti
   assert.equal(f.queries[0].limit, 12);
 });
 
-test('long histories do not hide the first screenshot or load large message bodies', async (t) => {
+test('long histories do not hide the latest screenshot or load large message bodies', async (t) => {
   const f = fixture();
   t.after(() => f.db.close());
   for (let seq = 1; seq <= 600; seq++)
@@ -320,7 +343,7 @@ test('withdrawal, token rotation and soft deletion during cover lookup block det
   }
 });
 
-test('saved cover resolves the same earliest plaza screenshot, skips drafts and rechecks publication', async (t) => {
+test('saved cover resolves the same latest successful runtime screenshot, skips drafts and rechecks publication', async (t) => {
   const f = fixture();
   t.after(() => f.db.close());
   const imageUrl = 'https://images.example.test/runtime.png';
@@ -334,7 +357,7 @@ test('saved cover resolves the same earliest plaza screenshot, skips drafts and 
     }),
   });
   const map = await publishedRuntimeCoverUrls(f.mysql, 'viewer', [shareId]);
-  assert.equal(map.get(shareId), imageUrl);
+  assert.equal(map.get(shareId), 'https://images.example.test/later.png');
   assert.equal(f.queries.length, 1);
   assert.equal((await publishedRuntimeCoverUrls(f.mysql, 'viewer', ['not-a-public-id'])).size, 0);
   f.afterCover(() => {
@@ -342,4 +365,69 @@ test('saved cover resolves the same earliest plaza screenshot, skips drafts and 
   });
   assert.equal((await publishedRuntimeCoverUrls(f.mysql, 'viewer', [shareId])).size, 0);
   await assert.rejects(publishedRuntimeCoverUrls(f.mysql, '', [shareId]), { statusCode: 401 });
+});
+
+/** 合法已持久化设计根截图，不下载图片即可验证筛选。 */
+function design(path = 'design-reference/root-1_2.png', extra: Row = {}) {
+  const sha256 = hash(path);
+  return {
+    sessionId: 'source',
+    fileId: hash(`file-${path}`),
+    path,
+    pathHash: hash(path),
+    kind: 'asset',
+    size: 123,
+    sha256,
+    objectLocator: {
+      url: 'https://images.example.test/design.png',
+      size: 123,
+      sha256,
+      mimeType: 'image/png',
+    },
+    ...extra,
+  };
+}
+
+test('new successful run replaces the cover; active/failed runs do not; success without screenshot uses design', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.files.push(design());
+  f.capture(100);
+  const recent = f.capture(200, {}, { runId: 'new-success' });
+  f.capture(300, {}, { runId: 'active' });
+  f.capture(400, {}, { runId: 'failed' });
+  f.db.exec("UPDATE d2c_run SET status = 'running' WHERE runId = 'active'");
+  f.db.exec("UPDATE d2c_run SET status = 'failed' WHERE runId = 'failed'");
+  assert.equal((await f.service.get('viewer', shareId)).coverUrl, coverUrl(recent));
+  assert.equal(f.fileQueries.length, 0);
+  f.db.exec(
+    "INSERT INTO d2c_run (sessionId, runId, status) VALUES ('source', 'no-image', 'succeeded')",
+  );
+  const detail = await f.service.get('viewer', shareId);
+  assert.equal(detail.coverKind, 'design');
+  assert.equal(
+    detail.coverUrl,
+    `/api/d2c/plaza/sessions/${shareId}/files/${f.files[0].fileId}?revision=${f.files[0].sha256}`,
+  );
+  assert.equal((await publishedRuntimeCoverUrls(f.mysql, 'viewer', [shareId])).size, 0);
+});
+
+test('design fallback selects canonical valid roots deterministically, batches metadata and rechecks access', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.files.push(
+    design('assets/banner.png'),
+    design('design-reference/root-0_1.png', { pathHash: hash('wrong') }),
+    design('design-reference/root-1_9.png'),
+    design(),
+    design('design-reference/root-0_2.png', { sessionId: 'private' }),
+  );
+  const list = await f.service.list('viewer');
+  assert.equal(list.items[0].coverKind, 'design');
+  assert.ok(list.items[0].coverUrl?.includes(f.files[3].fileId));
+  assert.equal(f.fileQueries.length, 1);
+  assert.doesNotMatch(JSON.stringify(list), /objectLocator|images.example/);
+  f.shares[0].enabled = false;
+  await assert.rejects(f.service.get('viewer', shareId));
+  assert.deepEqual((await f.service.list('viewer')).items, []);
 });

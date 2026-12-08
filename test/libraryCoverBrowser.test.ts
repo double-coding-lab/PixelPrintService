@@ -160,6 +160,7 @@ test(
           (window as any).mount(true);
         });
       const name = saved ? '有图作品' : '有图版本';
+      const label = saved ? '运行截图' : '作品图片';
       const cover = page.getByRole('button', { name: `打开作品：${name}`, exact: true });
       await cover.locator('img').waitFor();
       await page.waitForFunction(() =>
@@ -169,11 +170,11 @@ test(
       );
       await page
         .getByRole('button', { name: `打开作品：${saved ? '坏图作品' : '坏图版本'}`, exact: true })
-        .getByText('暂无作品图片')
+        .getByText(`暂无${label}`)
         .waitFor();
-      assert.equal(await page.getByText('暂无作品图片', { exact: true }).count(), 3);
+      assert.equal(await page.getByText(`暂无${label}`, { exact: true }).count(), 3);
       assert.equal(await cover.locator('img').getAttribute('loading'), 'lazy');
-      assert.equal(await cover.locator('img').getAttribute('alt'), `${name}作品图片`);
+      assert.equal(await cover.locator('img').getAttribute('alt'), `${name}${label}`);
       assert.equal(
         await cover.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth > 0),
         true,
