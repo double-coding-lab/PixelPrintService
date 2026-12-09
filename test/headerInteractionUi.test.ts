@@ -175,6 +175,8 @@ test(
         sessions.push(data as Record<string, unknown>);
       } else if (path === '/workspaces/w-new/sessions')
         return route.fulfill({ json: { success: true, rows: sessions, total: sessions.length } });
+      else if (path === '/users/me') data = { eid: 'owner' };
+      else if (path === '/sessions/s-new') data = sessions[0];
       else data = {};
       return route.fulfill({ json: { success: true, data } });
     });
@@ -230,6 +232,16 @@ test(
     await page.getByRole('radio', { name: 'React Native', exact: true }).check();
     await page.getByRole('dialog').getByRole('button', { name: '创建会话', exact: true }).click();
     await page.waitForURL('**/workbench/w-new/sessions/s-new');
+    await page.waitForFunction(() => {
+      const rows = JSON.parse(localStorage.getItem('pixelprint.recent-sessions.v1:owner') || '[]');
+      return rows[0]?.sessionId === 's-new' && rows[0]?.workspaceId === 'w-new';
+    });
+    await page.getByRole('button', { name: '最近打开', exact: true }).click();
+    await page
+      .getByRole('region', { name: '最近打开的会话', exact: true })
+      .locator('[aria-current="page"]')
+      .waitFor();
+    await page.keyboard.press('Escape');
     assert.equal(
       calls.find((c) => c.path.endsWith('/sessions') && c.method === 'POST')?.body.target,
       'rn',
