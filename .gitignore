@@ -15,3 +15,6 @@ __pycache__/
 .task/completed/
 .task/*/completed/
 .Knowledge/update-check.json
+
+# CI download cache is never source.
+/.npm/

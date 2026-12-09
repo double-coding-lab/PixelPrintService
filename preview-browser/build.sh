@@ -32,30 +32,30 @@ if [ "$(uname -s)" = Linux ]; then
     exit 1
   fi
   run_privileged env PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
-    HTTPS_PROXY="$HTTPS_PROXY" node node_modules/playwright-core/cli.js install --with-deps chromium
+    HTTPS_PROXY="$HTTPS_PROXY" node node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
   run_privileged apt-get install -y --no-install-recommends procps fontconfig fonts-noto-cjk
   run_privileged fc-cache -f
+  run_privileged apt-get clean
+  run_privileged rm -rf /var/lib/apt/lists/*
 else
-  node node_modules/playwright-core/cli.js install chromium
+  node node_modules/playwright-core/cli.js install chromium --only-shell
 fi
 echo '[preview] Checking Chromium libraries and screenshot startup'
 # Smoke test with the same fixed browser path, clean environment and sandbox as capture.
 env -i PATH="$PATH" HOME="${TMPDIR:-/tmp}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8   PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" node --input-type=module <<'NODE'
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { registry } from 'playwright-core/lib/server/registry/index';
 import { verifyChineseFonts } from './verify-fonts.mjs';
 
+const executable = registry.findExecutable('chromium-headless-shell')?.executablePath();
+if (!executable || !existsSync(executable)) throw new Error('Version-matched Headless Shell is missing');
 if (process.platform === 'linux') {
   const root = process.env.PLAYWRIGHT_BROWSERS_PATH;
   try { execFileSync('/bin/ps', ['-axo', 'pid=,ppid='], { timeout: 1000 }); }
   catch { console.error('Missing /bin/ps: install procps (Debian/Ubuntu).'); process.exit(1); }
-  const binaries = [chromium.executablePath()];
-  for (const entry of readdirSync(root, { recursive: true })) {
-    if (/(?:^|\/)(?:headless_shell|chrome-headless-shell)$/.test(entry))
-      binaries.push(resolve(root, entry));
-  }
+  const binaries = [executable];
   for (const binary of binaries) {
     let report;
     try {
@@ -76,7 +76,7 @@ const deadline = setTimeout(() => {
 }, 30000);
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, chromiumSandbox: false, timeout: 20000 });
+  browser = await chromium.launch({ executablePath: executable, headless: true, chromiumSandbox: false, timeout: 20000 });
   const page = await browser.newPage();
   await verifyChineseFonts(page);
   console.log(`Local Chromium ${browser.version()} launch and screenshot OK`);

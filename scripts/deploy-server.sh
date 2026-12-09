@@ -108,7 +108,7 @@ else
 fi
 # Both paths finish with the same CI-validated dist and exact archived release source.
 printf 'FROM %s\nCOPY --chown=node:node . /app/\nLABEL org.opencontainers.image.revision="%s"\n' "$runtime_base" "$release" > "$stage/source/Dockerfile.release"
-printf '.git\n.env\n.env.*\nproject.config.json\n*.private.json\n.runtime\n.data\n.task\n**/node_modules\nDockerfile.runtime\nDockerfile.release\n' > "$stage/source/.dockerignore"
+printf '.git\n.env\n.env.*\nproject.config.json\n*.private.json\n.runtime\n.data\n.task\n.npm\n.Knowledge\n.codex\n.claude\n.cursor\n.github\ndocs\ntest\n**/node_modules\nDockerfile.runtime\nDockerfile.release\n' > "$stage/source/.dockerignore"
 docker build --pull=false -f "$stage/source/Dockerfile.release" -t "$image" "$stage/source"
 docker run --rm --entrypoint npm "$image" run check:templates
 # Preserve the old release overlay until the new process passes its health check.

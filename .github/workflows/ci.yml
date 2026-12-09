@@ -13,6 +13,8 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      npm_config_cache: ${{ github.workspace }}/.npm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,6 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            preview-template/package-lock.json
+            preview-browser/package-lock.json
             packages/figma-plugin/package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -37,6 +41,8 @@ jobs:
       - name: Keep unrelated Microsoft feed out of browser dependency setup
         run: sudo -n python3 scripts/prepare-ci-apt.py
       - run: npm run prepare:preview
+      - name: Trim completed npm Git workspaces before saving cache
+        run: node scripts/clean-ci-cache.mjs
       - run: npm run typecheck
       - run: node --import tsx --test --test-concurrency=2 test/*.test.ts
       - run: npm run build

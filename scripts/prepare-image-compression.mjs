@@ -38,6 +38,7 @@ try {
       'pip',
       'install',
       '--disable-pip-version-check',
+      '--no-cache-dir',
       '-r',
       path.join(directory, 'requirements.txt'),
     ],

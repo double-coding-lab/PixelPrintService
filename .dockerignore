@@ -15,3 +15,14 @@ image-compression/.venv
 
 # Local agent tasks can contain private deployment handovers.
 .task
+
+# Installation caches and local authoring files never enter application layers.
+.npm
+.npm/**
+.Knowledge
+.codex
+.claude
+.cursor
+.github
+docs
+test

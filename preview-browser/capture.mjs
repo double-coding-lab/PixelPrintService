@@ -134,12 +134,15 @@ let server;
 const deadline = setTimeout(() => process.exit(124), 40_000);
 try {
   let chromium;
+  let browserExecutable;
   try {
     ({ chromium } = await import('playwright-core'));
+    const { registry } = await import('playwright-core/lib/server/registry/index');
+    browserExecutable = registry.findExecutable('chromium-headless-shell')?.executablePath();
   } catch {
     throw new Error('PREVIEW_CAPTURE_DEPENDENCY_UNAVAILABLE');
   }
-  if (!existsSync(chromium.executablePath()))
+  if (!browserExecutable || !existsSync(browserExecutable))
     throw new Error('PREVIEW_CAPTURE_BROWSER_NOT_INSTALLED');
   const input = await readInput();
   if (input.inspection !== undefined && !validInspection(input.inspection))
@@ -233,6 +236,7 @@ try {
   /** Use the version-matched local Chromium; CSP and routing enforce the page boundary. */
   try {
     browser = await chromium.launch({
+      executablePath: browserExecutable,
       headless: true,
       chromiumSandbox: false,
       args: [
