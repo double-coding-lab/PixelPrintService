@@ -1,3 +1,5 @@
+import './components/actionMenu.css';
+import './workspace/sessionResources.css';
 import { createAppHistory, readAppRoute, type AppRoute } from './workspace/appRoutes';
 import CommunityPanel from './workspace/CommunityPanel';
 import './components/fileTypeIcon.css';

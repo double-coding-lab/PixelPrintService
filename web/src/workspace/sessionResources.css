@@ -1,0 +1,19 @@
+.session-resource-switch {
+  padding: 8px 12px;
+  border-bottom: 1px solid #e6eaf1;
+}
+.session-image-gallery {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.session-image-gallery .edit-image-scroll {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
+  align-content: start;
+  gap: 12px;
+}
+.session-image-gallery .edit-image-item {
+  min-width: 0;
+  margin-bottom: 0;
+}

@@ -1,3 +1,4 @@
+import ActionMenu from '../components/ActionMenu';
 import FailureNotice from './FailureNotice';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
@@ -743,31 +744,33 @@ export default function SessionPanel({
           </span>
         </div>
         <div className="session-heading-actions">
-          {session && (
-            <SessionMigration
-              key={sessionId}
-              session={session}
-              disabled={blocked || editingName || savingName}
-              onBusy={(value) => {
-                migrationPending.current = value;
-                onBusy(value);
-              }}
-            />
-          )}
-          {session && onOpenSession && (
-            <span title={hasDraft ? '请先发送或清除未提交的内容，再创建分支' : undefined}>
-              <ForkSession
-                source={{ kind: 'session', id: sessionId }}
-                sourceName={session.name}
-                preferredWorkspaceId={workspaceId}
-                requireModelCredential
-                disabled={blocked || hasDraft || editingName}
-                onBusy={onBusy}
-                onOpenSession={onOpenSession}
+          <ActionMenu label="会话操作">
+            {session && (
+              <SessionMigration
+                key={sessionId}
+                session={session}
+                disabled={blocked || editingName || savingName}
+                onBusy={(value) => {
+                  migrationPending.current = value;
+                  onBusy(value);
+                }}
               />
-            </span>
-          )}
-          <SessionSharing key={sessionId} sessionId={sessionId} />
+            )}
+            {session && onOpenSession && (
+              <span title={hasDraft ? '请先发送或清除未提交的内容，再创建分支' : undefined}>
+                <ForkSession
+                  source={{ kind: 'session', id: sessionId }}
+                  sourceName={session.name}
+                  preferredWorkspaceId={workspaceId}
+                  requireModelCredential
+                  disabled={blocked || hasDraft || editingName}
+                  onBusy={onBusy}
+                  onOpenSession={onOpenSession}
+                />
+              </span>
+            )}
+            <SessionSharing key={sessionId} sessionId={sessionId} />
+          </ActionMenu>
           <Button
             type="text"
             size="small"

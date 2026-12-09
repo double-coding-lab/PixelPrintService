@@ -1,3 +1,4 @@
+import EditImageResources from './EditImageResources';
 import FileTypeIcon from '../components/FileTypeIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Input, Tree, Segmented } from 'antd';
@@ -8,7 +9,7 @@ import VersionsPanel from './VersionsPanel';
 import ValidationNotice from './ValidationNotice';
 import type { FileList } from './types';
 import Icon from '../components/Icon';
-import { buildSourceFileTree, directoryKeys } from './fileTree';
+import { buildSourceFileTree, directoryKeys, isPreviewImage } from './fileTree';
 import EditWorkspace from './EditWorkspace';
 import DesignReferencePanel from './DesignReferencePanel';
 import type { InspectorSourceRequest } from './PreviewInspector';
@@ -29,6 +30,7 @@ export default function FilesPanel({
   busy?: boolean;
   validationState?: Record<string, unknown> | null;
 }) {
+  const [resourceView, setResourceView] = useState<string | number>('files');
   const [view, setView] = useState<string | number>('preview');
   const [sourceSearch, setSourceSearch] = useState<
     (InspectorSourceRequest & { requestId: string }) | undefined
@@ -43,6 +45,12 @@ export default function FilesPanel({
   const [expanded, setExpanded] = useState<string[]>([]);
   const initialized = useRef(false);
   const displayFiles = useMemo(() => [...(list?.files ?? []), ...(list?.webpFiles ?? [])], [list]);
+  const images = displayFiles.filter(isPreviewImage).map((file) => ({
+    path: file.path,
+    size: file.size,
+    mimeType: file.mimeType ?? 'application/octet-stream',
+    url: file.url ?? null,
+  }));
   const tree = useMemo(
     () => buildSourceFileTree(list?.files ?? [], list?.webpFiles ?? [], search),
     [list, search],
@@ -129,7 +137,26 @@ export default function FilesPanel({
           loading={loading}
         />
       )}
-      <div className="files-layout" hidden={view !== 'source'}>
+      {view === 'source' && (
+        <div className="session-resource-switch">
+          <Segmented
+            size="small"
+            aria-label="源码资源分类"
+            value={resourceView}
+            onChange={setResourceView}
+            options={[
+              { label: '文件目录', value: 'files' },
+              { label: `图片 ${images.length}`, value: 'images' },
+            ]}
+          />
+        </div>
+      )}
+      {view === 'source' && resourceView === 'images' && (
+        <div className="session-image-gallery">
+          <EditImageResources key={sessionId} images={images} label="会话图片资源" />
+        </div>
+      )}
+      <div className="files-layout" hidden={view !== 'source' || resourceView !== 'files'}>
         <nav className="file-list" aria-label="会话文件">
           <div className="file-tree-heading">
             <h3>

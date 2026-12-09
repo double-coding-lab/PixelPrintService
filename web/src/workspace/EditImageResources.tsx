@@ -4,13 +4,19 @@ import type { EditImageResource } from '../../../src/functions/d2c/edit/imageRes
 import { formatFileSize } from './fileTree';
 
 /** 图片只读导航独立于源码模型，查看与放大图片不会修改编辑副本或触发编译。 */
-export default function EditImageResources({ images }: { images: EditImageResource[] }) {
+export default function EditImageResources({
+  images,
+  label = '副本图片资源',
+}: {
+  images: EditImageResource[];
+  label?: string;
+}) {
   const [query, setQuery] = useState('');
   const rows = images.filter((image) =>
     image.path.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
-    <section className="edit-image-resources" aria-label="副本图片资源">
+    <section className="edit-image-resources" aria-label={label}>
       <div className="edit-image-heading">
         <span>图片资源 · {images.length}</span>
         <small>只读</small>
