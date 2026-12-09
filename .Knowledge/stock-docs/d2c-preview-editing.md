@@ -118,3 +118,7 @@ Monaco 支持目录、源码编辑、全文搜索和源码定位。选择入口�
 预览的宿主输入守卫、参与构建文件判定和固定编译模板对锁文件使用精确全名匹配。package-lock.json、npm-shrinkwrap.json、pnpm-lock.yaml/yml、yarn.lock、bun.lock/bun.lockb与package.json继续受保护；大小写和嵌套目录采用同一规则。正常图片bundle-block.png和bundle-block-2x.png可导入、打包并参与预览输入及失效摘要，文件名包含bun或lock片段本身不构成拒绝依据。其他配置、路径及资源限额边界保持。
 
 本次故障在编译前返回PREVIEW_INVALID_INPUT：旧bun通配规则同时命中bundle前缀和block内的lock片段。使用文件清单复现后修正三处规则，专项验证主服务/模板一致、真实H5图片编译及真正锁文件拒绝。发布须同时携带服务端与固定预览模板，重启后刷新旧失败预览；无需修改业务图片名或数据库。
+
+## 查看入口精简
+
+会话管理与预览工具分别收纳；源码资源可直接浏览缩略图，设计稿按原图查看。边界见[会话操作与资源浏览](../topics/d2c-preview-editing.md#会话操作与资源浏览)。
