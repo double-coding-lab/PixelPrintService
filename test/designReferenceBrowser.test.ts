@@ -14,7 +14,7 @@ const playwright = fileURLToPath(
 
 /** 验证列表更新与图片重试相互独立，同修订更新不丢失已显示的图片。 */
 test(
-  '设计稿截图：列表自动更新保留原图，失败可重试，窄面板仅保留全屏操作',
+  '设计稿截图：列表自动更新保留原图，失败可重试，窄面板直接看图且支持放大',
   {
     skip:
       process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
@@ -84,16 +84,18 @@ test(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 900, height: 960 } });
     await page.goto(`http://127.0.0.1:${address.port}`);
-    const fullscreen = page.getByRole('button', { name: '全屏预览', exact: true });
-    await page.waitForFunction(
-      () => !document.querySelector('.phone-preview-shell')?.classList.contains('is-pending'),
-    );
+    assert.equal(await page.getByRole('button', { name: '全屏预览', exact: true }).count(), 0);
+    await page.waitForFunction(() => {
+      const image = document.querySelector<HTMLImageElement>('.design-reference-canvas img');
+      return !!image?.complete && image.naturalWidth > 0;
+    });
     await page
       .locator('.design-reference-canvas img')
       .evaluate((image: HTMLElement) => (image.dataset.original = 'yes'));
     assert.equal(await page.getByRole('button', { name: '检查更新', exact: true }).count(), 0);
     await page.evaluate(() => (window as any).startRefresh());
-    assert.equal(await fullscreen.isEnabled(), true);
+    assert.equal(await page.locator('.phone-preview-shell').count(), 0);
+    assert.equal(await page.getByText('手机预览', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('status').count(), 0);
     await page.evaluate(() => (window as any).finishRefresh());
     assert.equal(
@@ -102,9 +104,10 @@ test(
     );
     await page.evaluate(() => (window as any).finishRefresh(2));
     await page.getByText('图片修订 r2', { exact: true }).waitFor();
-    await page.waitForFunction(
-      () => !document.querySelector('.phone-preview-shell')?.classList.contains('is-pending'),
-    );
+    await page.waitForFunction(() => {
+      const image = document.querySelector<HTMLImageElement>('.design-reference-canvas img');
+      return !!image?.complete && image.naturalWidth > 0;
+    });
     for (const width of [540, 360]) {
       await page.setViewportSize({ width, height: 960 });
       if (width === 540 && process.env.PIXELPRINT_SCREENSHOT) {
@@ -117,24 +120,18 @@ test(
         );
         await page.screenshot({ path: process.env.PIXELPRINT_SCREENSHOT });
       }
-      const boxes = await page
-        .locator('.design-reference-actions button')
-        .evaluateAll((buttons: HTMLElement[]) =>
-          buttons.map((button) => {
-            const box = button.getBoundingClientRect();
-            return { top: box.top, right: box.right };
-          }),
-        );
-      assert.equal(boxes.length, 1);
-      assert.ok(boxes.every((box: { right: number }) => box.right <= width));
+      assert.equal(await page.locator('.design-reference-actions button').count(), 0);
+      const box = await page.locator('.design-reference-canvas img').boundingBox();
+      assert.ok(box && box.width <= width && box.height > box.width);
     }
     await page.evaluate(() => (window as any).mount({ broken: true }));
     await page.getByText('设计稿截图暂不可用', { exact: true }).waitFor();
     broken = false;
     await page.getByRole('button', { name: '重新加载图片', exact: true }).click();
-    await page.waitForFunction(
-      () => !document.querySelector('.phone-preview-shell')?.classList.contains('is-pending'),
-    );
+    await page.waitForFunction(() => {
+      const image = document.querySelector<HTMLImageElement>('.design-reference-canvas img');
+      return !!image?.complete && image.naturalWidth > 0;
+    });
     assert.equal(await page.getByText('设计稿截图暂不可用', { exact: true }).count(), 0);
     await page.evaluate(() => (window as any).mount());
     assert.equal(await page.getByRole('button', { name: /刷新|检查更新/ }).count(), 0);

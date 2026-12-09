@@ -245,6 +245,7 @@ test(
     assert.equal(writes, 0);
     await page.goto(base + '/workbench/one/sessions/one-old');
     await t.test('未发布会话从最新进度创建分支，失败可重试，成功进入目标工作区', async () => {
+      await page.getByRole('button', { name: '会话操作', exact: true }).click();
       const fork = page.getByRole('button', { name: '创建分支并继续', exact: true });
       await draft.fill('未发送的消息');
       assert.equal(await fork.isDisabled(), true);
@@ -287,6 +288,7 @@ test(
       await page.waitForURL(base + '/workbench/one/sessions/one-old');
     });
     await t.test('在原工作区创建分支后，会话列表刷新并选中新分支', async () => {
+      await page.getByRole('button', { name: '会话操作', exact: true }).click();
       await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
       const destination = dialog.getByLabel('个人工作区');
@@ -301,6 +303,7 @@ test(
     });
     await t.test('当前工作区未就绪时预选首个可用个人工作区', async () => {
       currentWorkspaceReady = false;
+      await page.getByRole('button', { name: '会话操作', exact: true }).click();
       await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
       const destination = dialog.getByLabel('个人工作区');
