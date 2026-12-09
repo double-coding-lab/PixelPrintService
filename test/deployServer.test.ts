@@ -20,6 +20,7 @@ const runtimeFiles = [
   'scripts/pip-environment.mjs',
   'scripts/prepare-preview.mjs',
   'preview-browser/build.sh',
+  'preview-browser/verify-fonts.mjs',
 ];
 
 /** Exercise the actual deploy script with isolated command boundaries; no SSH or live Docker. */
@@ -34,6 +35,7 @@ async function fixture(
     proxy?: boolean;
     buildNoProxy?: string;
     rebuild?: boolean;
+    fontChange?: boolean;
     extraInput?: boolean;
   } = {},
 ) {
@@ -138,6 +140,8 @@ async function fixture(
     options.rebuild ? 'different' : signature,
   );
   await writeFile(path.join(app, '.runtime/runtime-image'), 'sha256:111111');
+  if (options.fontChange)
+    await writeFile(path.join(source, 'preview-browser/verify-fonts.mjs'), 'changed font check');
   const run = () =>
     spawnSync('bash', [script, release], {
       input: execFileSync('cat', [archive]),
@@ -235,4 +239,11 @@ test('declared public build inputs retain readable modes despite private deploym
     (await readFile(path.join(f.app, '.runtime/deployed-commit'), 'utf8')).trim(),
     release,
   );
+});
+
+test('changed browser font verification invalidates the runtime image fingerprint', async (t) => {
+  const f = await fixture(t, { fontChange: true });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(await readFile(f.log, 'utf8'), /build .*Dockerfile.runtime/);
 });
