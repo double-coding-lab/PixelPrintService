@@ -1,0 +1,24 @@
+test/defaultSessionBrowser.test.ts
+  s_cf05011a651109::t_8c885e069f071f 248,291,306
+test/designReferenceBrowser.test.ts
+  s_cf05011a651109::t_8c885e069f071f 17,87-91,97-98,107-110,123-125,131-134
+test/sessionUiCompactBrowser.test.ts
+  s_cf05011a651109::t_aca31233886044 31-131,139
+  s_cf05011a651109::t_60f4ddd2ffd622 138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "4e2dde765b66b425db0faecce455dc2615b9dbca",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
