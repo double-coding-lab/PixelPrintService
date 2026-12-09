@@ -62,6 +62,14 @@ if remaining <= 0 then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', remaining)
 return 1`;
 
+/** 索引和票据使用固定绝对期限，TIME + PX 兼容 Redis 6.0。 */
+const PUT = `
+local t = redis.call('TIME')
+local remaining = tonumber(ARGV[2]) - (tonumber(t[1])*1000 + math.floor(tonumber(t[2])/1000))
+if remaining <= 0 then redis.call('DEL', KEYS[1]); return 1 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', remaining)
+return 1`;
+
 const failedRedisCommands = new WeakMap<object, string>();
 const diagnosticCommands = new Set(['GET', 'SET', 'DEL', 'EVAL']);
 
@@ -103,10 +111,11 @@ export function createRedisEditStore(redis: RedisClient, prefix = 'pixelprint:ed
   /** 辅助定位与短票据同样交由 Redis 到期，不保存源码到索引。 */
   async function put(name: string, value: unknown, expiresAt: string) {
     await command(name, [
-      'SET',
+      'EVAL',
+      PUT,
+      '1',
       name,
       JSON.stringify(value),
-      'PXAT',
       String(Date.parse(expiresAt)),
     ]);
   }
