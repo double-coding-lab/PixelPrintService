@@ -62,6 +62,14 @@ if remaining <= 0 then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', remaining)
 return 1`;
 
+const failedRedisCommands = new WeakMap<object, string>();
+const diagnosticCommands = new Set(['GET', 'SET', 'DEL', 'EVAL']);
+
+/** 只保留固定命令名，不记录Redis键、Lua参数、源码或票据。 */
+export function redisFailureCommand(error: unknown) {
+  return error && typeof error === 'object' ? failedRedisCommands.get(error) : undefined;
+}
+
 /**
  * 主 agent 接线：createRedisEditStore(app.redis)，不创建连接、不关闭 app.redis。
  * 使用标准 Redis sendCommand 执行原子 Lua，不依赖客户端私有字段。
@@ -69,9 +77,15 @@ return 1`;
  */
 export function createRedisCommand(redis: RedisClient, reason = 'REDIS_ATOMIC_UNAVAILABLE') {
   return async (_key: string, args: string[]) => {
-    const client = redis;
-    if (!client || typeof client.sendCommand !== 'function') throw new Error(reason);
-    return client.sendCommand(args);
+    try {
+      const client = redis;
+      if (!client || typeof client.sendCommand !== 'function') throw new Error(reason);
+      return await client.sendCommand(args);
+    } catch (error) {
+      if (error && typeof error === 'object' && diagnosticCommands.has(args[0]))
+        failedRedisCommands.set(error, args[0]);
+      throw error;
+    }
   };
 }
 
