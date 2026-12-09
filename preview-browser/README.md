@@ -27,3 +27,5 @@ Linux 部署以官方 `node:24-bookworm` 为底座，使用 Playwright `install 
 Chromium 使用 `chromiumSandbox:false` 以兼容部署容器；页面 CSP 和 iframe sandbox 继续保留。服务和浏览器进程共享宿主资源，部署方可用容器或 systemd 为整个进程树设置资源限额。截图入口只传递 PATH、临时目录、LANG 与固定浏览器路径，不传递业务密钥、NODE_OPTIONS 或代理。取消、超时及退出会回收浏览器后代进程。
 
 截图视口固定为指定宽度和 900px 高，滚动触发懒加载后以 CDP 截取长图，最长 12000px、PNG 最大 10 MiB；超限裁切并返回 truncated。运行错误、缺图、嵌套滚动裁切各自报告，截图成功不等于视觉还原验收通过。
+
+构建仅安装锁定Playwright对应的Chromium Headless Shell及FFmpeg；capture与启动检查显式使用同一可执行文件。保留中文字体和系统库，Docker依赖层在源码复制前准备，安装后清理apt下载缓存。

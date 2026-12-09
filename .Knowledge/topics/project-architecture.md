@@ -1,6 +1,6 @@
 ---
 id: project-architecture
-revision: 19
+revision: 20
 summary: "Fastify全栈入口、宣传首页、登录、数据连接与部署"
 primary: module
 confidence: inferred
@@ -84,3 +84,11 @@ Node.js 24 在一个 Fastify 应用中提供公开宣传首页、React 工作台
 ## 首页帮助入口
 
 首页顶部导航只保留“使用指南”帮助入口，正文继续提供流程说明及使用指南链接；站内更新日志与工作台入口独立保留。
+
+## CI缓存与镜像层复用
+
+- GitHub Actions将npm缓存固定到工作区`.npm`，根、预览模板、浏览器和插件锁文件共同参与缓存键；安装完成后清理`.npm/_cacache/tmp`内Git临时工作区，保留下载内容与索引。仅CI执行，软链接父目录不向外遍历。
+- Dockerfile的runtime-deps阶段按各自锁文件分层安装根、模板和浏览器依赖，并在复制业务源码前准备Pillow、系统库与浏览器。builder负责编译，runtime从依赖阶段组装源码和dist；业务改动可复用未变的依赖层。
+- 浏览器安装和capture显式选择锁定Playwright对应的Headless Shell，保留FFmpeg、中文字体、动态库检查及截图验收；Pillow和npm下载缓存、apt索引在安装层内清理。
+- 默认Docker输入和服务端发布覆盖均排除npm缓存、根文档、测试及本地Agent目录；运行依赖、平台模板、源码及dist保留。运行指纹包含字体校验脚本，环境准备变化触发重建。
+- Docker缓存依赖构建节点保留相应层；新节点或锁文件变化仍需安装。缓存与真实浏览器回归不代替Linux镜像构建和发布耗时验收，仓库上传异常独立排查。
