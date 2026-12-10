@@ -65,14 +65,15 @@
   flex-wrap: wrap;
   gap: 6px 10px;
   padding: 10px 16px;
-  color: #78818e;
-  font-size: 13px;
+  color: #81868e;
+  font-size: 12px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .execution-progress strong {
-  color: #465367;
-  font-weight: 500;
+  color: inherit;
+  font-weight: 400;
 }
 
 .execution-progress-dot {
@@ -124,14 +125,14 @@
   overflow: hidden;
   margin-top: 4px;
   line-height: 1.6;
-  font-size: 12px;
+  font-size: 11px;
 }
 .execution-progress-file {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 11px;
   color: #8b94a2;
 }
 
@@ -155,6 +156,7 @@
 .from-user .user-message-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
   padding-top: 4px;
   opacity: 0;
   transition: opacity 120ms ease;

@@ -47,8 +47,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #81868e;
-  font-size: 12px;
+  color: #465367;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 20px;
 }
 .queued-message-meta {

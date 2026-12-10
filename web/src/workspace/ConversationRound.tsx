@@ -1,5 +1,7 @@
 import { formatTime } from './time';
 import React, { type ReactNode } from 'react';
+import { App, Button } from 'antd';
+import Icon from '../components/Icon';
 import TimelineActivity from './TimelineActivity';
 import LazyDetails from './LazyDetails';
 import { formatRoundDuration, projectConversationRound } from './roundProjection';
@@ -22,6 +24,21 @@ export default function ConversationRound({
   renderMessage: (entry: TimelineEntry) => ReactNode;
   renderUserActions?: (entry: TimelineEntry) => ReactNode;
 }) {
+  const { message: feedback } = App.useApp();
+
+  /** 复制消息原文，保留换行与链接；浏览器拒绝剪贴板时给出可操作提示。 */
+  async function copyMessage(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      void feedback.success({ key: 'copy-user-message', content: '消息已复制' });
+    } catch {
+      void feedback.error({
+        key: 'copy-user-message',
+        content: '复制失败，请选择文字后手动复制',
+      });
+    }
+  }
+
   const round = projectConversationRound(entries, active);
   if (!entries.length || (!round.answer && !round.foreground.length && !round.process.length))
     return null;
@@ -73,9 +90,26 @@ export default function ConversationRound({
           <time dateTime={Number.isFinite(at) ? entry.at : undefined}>{formatTime(entry.at)}</time>
         </div>
         {renderMessage(entry)}
-        {isMessage && entry.data.role === 'user' && renderUserActions && (
-          <div className="user-message-actions">{renderUserActions(entry)}</div>
-        )}
+        {isMessage &&
+          entry.data.role === 'user' &&
+          (renderUserActions ||
+            (typeof entry.data.text === 'string' && entry.data.text.trim())) && (
+            <div className="user-message-actions">
+              {typeof entry.data.text === 'string' && entry.data.text.trim() && (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<Icon name="copy" />}
+                  aria-label="复制消息"
+                  title="复制消息"
+                  onClick={() => void copyMessage(entry.data.text as string)}
+                >
+                  复制
+                </Button>
+              )}
+              {renderUserActions?.(entry)}
+            </div>
+          )}
       </li>
     );
   }

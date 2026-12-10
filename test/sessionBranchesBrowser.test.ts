@@ -318,6 +318,24 @@ test(
     const link = bubble.getByRole('link', { name: 'https://example.com/a?b=1&c=2', exact: true });
     assert.equal(await link.getAttribute('target'), '_blank');
     assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+    await page.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => {
+        if (window.denyCopy) throw new Error('Clipboard permission denied');
+        window.copiedUserMessage = text;
+      } }
+    })`);
+    const copy = bubble.getByRole('button', { name: '复制消息', exact: true });
+    await copy.click();
+    assert.equal(
+      await page.evaluate(() => (window as any).copiedUserMessage),
+      original + '\n[javascript](javascript:alert(1))\n<script>alert(1)</script>',
+    );
+    await page.getByText('消息已复制', { exact: true }).waitFor();
+    await page.evaluate(() => ((window as any).denyCopy = true));
+    await copy.click();
+    await page.getByText('复制失败，请选择文字后手动复制', { exact: true }).waitFor();
+    assert.equal(forks.length, 0, '复制消息不会创建分支或发送请求');
     assert.equal(await bubble.locator('a[href^="javascript:"]').count(), 0);
     assert.equal(await bubble.locator('script').count(), 0);
     // 409不降级到当前代码；重试沿用请求编号，仍固定beforeMessageId。
@@ -485,6 +503,7 @@ test(
     await page.reload();
     await input.waitFor();
     const imageOnly = page.locator('.from-user');
+    assert.equal(await imageOnly.getByRole('button', { name: '复制消息' }).count(), 0);
     await imageOnly.getByAltText('聊天图片').waitFor();
     await imageOnly.getByRole('button', { name: '从此处创建分支', exact: true }).click();
     const priorSends = sends.length;
