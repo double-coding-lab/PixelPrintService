@@ -104,3 +104,27 @@
 .versions-panel > .ant-pagination {
   flex-shrink: 0;
 }
+
+.version-runtime-cover {
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  overflow: hidden;
+  border: 1px solid #edf0f5;
+  border-radius: 8px;
+  background: #f7f9fc;
+  color: #8590a1;
+  font-size: 12px;
+}
+.version-runtime-cover .ant-image {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.version-runtime-cover .ant-image-img {
+  width: auto;
+  max-width: 100%;
+  height: 112px;
+  object-fit: contain;
+  object-position: top;
+}

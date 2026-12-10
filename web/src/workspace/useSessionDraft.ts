@@ -14,7 +14,7 @@ async function currentActor(signal: AbortSignal): Promise<string | undefined> {
   return typeof user?.userId === 'string' ? user.userId : undefined;
 }
 
-/** 输入即保存，无卸载写回或永久事件监听；只接收聊天文本，不接收凭据或图片。 */
+/** 文本输入即保存；附件元数据仅在身份确认后从内存交接，不持久化凭据或图片载荷。 */
 export function useSessionDraft(workspaceId: string, sessionId: string) {
   const draft = useMemo(() => createSessionDraft(workspaceId, sessionId), [workspaceId, sessionId]);
   const [, refresh] = useReducer((value: number) => value + 1, 0);
@@ -38,6 +38,8 @@ export function useSessionDraft(workspaceId: string, sessionId: string) {
   }, [draft]);
   return {
     text: draft.text,
+    attachments: draft.attachments,
+    takeAttachments: () => draft.takeAttachments(),
     setText(value: string) {
       draft.setText(value);
       refresh();

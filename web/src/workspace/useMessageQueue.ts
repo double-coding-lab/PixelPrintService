@@ -20,6 +20,7 @@ export function useMessageQueue(sessionId: string, revision: number) {
   const current = useRef(sessionId);
   current.current = sessionId;
   const mutation = useRef(false);
+  const readGeneration = useRef(0);
   const path = `/sessions/${id(sessionId)}/message-queue`;
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   useEffect(() => {
@@ -30,14 +31,16 @@ export function useMessageQueue(sessionId: string, revision: number) {
   }, [sessionId]);
   useEffect(() => {
     const controller = new AbortController();
+    const generation = ++readGeneration.current;
     data<{ items: QueuedMessage[] }>(path, { signal: controller.signal }).then(
       (result) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || generation !== readGeneration.current) return;
         setItems(result.items);
         setError('');
       },
       (reason) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
+        if (!controller.signal.aborted && generation === readGeneration.current)
+          setError(errorMessage(reason));
       },
     );
     return () => controller.abort();
@@ -47,6 +50,7 @@ export function useMessageQueue(sessionId: string, revision: number) {
   async function write(url: string, init: RequestInit) {
     if (mutation.current) throw new Error('消息队列正在更新，请稍后重试');
     mutation.current = true;
+    readGeneration.current++;
     setPending(true);
     setError('');
     try {
@@ -67,7 +71,7 @@ export function useMessageQueue(sessionId: string, revision: number) {
     pending,
     error,
     refresh,
-    submit: (input: QueueInput, mode: 'queue' | 'guidance') =>
+    submit: (input: QueueInput, mode: 'queue' | 'guidance' = 'queue') =>
       write(path, { method: 'POST', body: JSON.stringify({ ...input, mode }) }),
     remove: (queueId: string) => write(`${path}/${id(queueId)}`, { method: 'DELETE' }),
     sendNow: (queueId: string) =>

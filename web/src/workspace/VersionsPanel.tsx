@@ -1,7 +1,10 @@
 import { formatTime } from './time';
-import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Pagination, Popover, Tag } from 'antd';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Image, Input, Modal, Pagination, Popover, Tag } from 'antd';
 import Icon from '../components/Icon';
+import { safeMarkdownImageUrl } from '../components/MarkdownMessage';
+import ForkSession from './ForkSession';
+import { SessionBranchContext } from './SessionBranchContext';
 import { data, errorMessage, id, type ApiError } from './api';
 import type { VersionMetadata, VersionPage, VersionSaveRequest } from './types';
 
@@ -47,12 +50,38 @@ export function startVersionSave(sessionId: string, request: VersionSaveRequest)
 
 /** 本人列表必须返回原请求 ID；缺失时不能创建新 ID 冒充同一版本重试。 */
 export function versionRetryRequest(version: VersionMetadata): VersionSaveRequest | null {
-  if (!version.clientRequestId || version.error?.retryable === false) return null;
+  if (versionUnavailable(version) || !version.clientRequestId || version.error?.retryable === false)
+    return null;
   return {
     clientRequestId: version.clientRequestId,
     name: version.name,
     baseFileRevision: version.sourceFileRevision,
   };
+}
+
+/** 服务端保留期统一为 epoch 毫秒，不接收秒数或字符串日期的隐式转换。 */
+function versionExpiry(version: VersionMetadata): number | null {
+  const value = version.retention?.expiresAt;
+  return typeof value === 'number' && Number.isFinite(new Date(value).getTime()) ? value : null;
+}
+
+/** 清理状态优先于旧的ready状态；永久规则完全由服务端helper决定。 */
+export function versionUnavailable(version: VersionMetadata, now = Date.now()): boolean {
+  const expiresAt = versionExpiry(version);
+  return (
+    ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(version.error?.reason ?? '') ||
+    (version.retention?.permanent === false && expiresAt !== null && expiresAt <= now)
+  );
+}
+
+/** 截止时间使用实际日期，避免“24小时”文案随刷新造成续期错觉。 */
+export function versionRetentionLabel(version: VersionMetadata, now = Date.now()): string {
+  if (versionUnavailable(version, now)) return '历史已清理';
+  if (version.retention?.permanent) return '永久保留';
+  const expiresAt = versionExpiry(version);
+  return expiresAt !== null
+    ? `${formatTime(new Date(expiresAt).toISOString(), new Date(now))} 过期`
+    : '保留期限待确认';
 }
 
 /** 仅明确的 passed 表示规则检查通过；未知/缺失结果不能由保存成功推断。 */
@@ -71,33 +100,112 @@ export function versionValidationLabel(summary: VersionMetadata['validationSumma
   }
 }
 
+/** 只展示该版本的真实运行截图，不拿设计稿或最新预览补位。 */
+export function VersionRuntimeCover({ version }: { version: VersionMetadata }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const url = safeMarkdownImageUrl(version.coverUrl);
+  const ready = version.captureStatus !== 'pending' && version.captureStatus !== 'failed';
+  return (
+    <div className="version-runtime-cover">
+      {url && ready && failedUrl !== url ? (
+        <Image
+          src={url}
+          alt={`${version.name} · 运行截图`}
+          loading="lazy"
+          onError={() => setFailedUrl(url)}
+          preview={{ cover: '放大运行截图' }}
+        />
+      ) : (
+        <span role={version.captureStatus === 'pending' ? 'status' : undefined}>
+          {version.captureStatus === 'pending'
+            ? '正在生成运行截图…'
+            : version.captureStatus === 'failed' || failedUrl
+              ? '运行截图未能生成'
+              : '暂无运行截图'}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** 展示冻结版本的元数据；ZIP 由同源链接携带浏览器登录态下载。 */
 export function VersionEntry({
   sessionId,
   version,
   disabled,
   retry,
+  onUsed,
 }: {
   sessionId: string;
   version: VersionMetadata;
   disabled: boolean;
   retry: (request: VersionSaveRequest) => void;
+  onUsed?: () => void;
 }) {
   const request = versionRetryRequest(version);
+  const branch = useContext(SessionBranchContext);
+  const [now, setNow] = useState(Date.now);
+  const unavailable = versionUnavailable(version, now);
+  const [openError, setOpenError] = useState('');
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  useEffect(() => {
+    const expiry = versionExpiry(version);
+    if (version.retention?.permanent || expiry === null || expiry <= now) return;
+    // 仅更新本地显示与禁用状态，不发请求，也不延长服务端截止时间。
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(expiry - now + 1, 2147483647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [version.retention?.expiresAt, version.retention?.permanent, now]);
+  /** 点击时保留新窗口，续期失败就关闭；列表、轮询及分支入口不会调用use。 */
+  async function openVersion() {
+    if (openingRef.current || versionUnavailable(version) || disabled) return;
+    openingRef.current = true;
+    setOpening(true);
+    setOpenError('');
+    const preview = window.open('about:blank', '_blank');
+    if (preview) preview.opener = null;
+    try {
+      if (!preview) throw new Error('请允许打开新窗口后重试');
+      await data(`/sessions/${id(sessionId)}/versions/${id(version.versionId)}/use`, {
+        method: 'POST',
+        body: '{}',
+      });
+      preview.location.replace(`/works/versions/${id(version.versionId)}`);
+      onUsed?.();
+    } catch (reason) {
+      preview?.close();
+      setOpenError(errorMessage(reason));
+      onUsed?.();
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
+    }
+  }
   return (
     <li className="version-entry">
       <div className="version-entry-heading">
         <strong>{version.name}</strong>
         <Tag
           color={
-            version.status === 'ready' ? 'green' : version.status === 'failed' ? 'red' : 'gold'
+            unavailable
+              ? 'default'
+              : version.status === 'ready'
+                ? 'green'
+                : version.status === 'failed'
+                  ? 'red'
+                  : 'gold'
           }
         >
-          {version.status === 'ready'
-            ? '已暂存'
-            : version.status === 'failed'
-              ? '暂存失败'
-              : '暂存中'}
+          {unavailable
+            ? '历史已清理'
+            : version.status === 'ready'
+              ? '已暂存'
+              : version.status === 'failed'
+                ? '暂存失败'
+                : '暂存中'}
         </Tag>
       </div>
       <div className="version-entry-meta">
@@ -106,15 +214,39 @@ export function VersionEntry({
         </span>
         <time dateTime={version.createdAt}>{formatTime(version.createdAt)}</time>
         <span>{versionValidationLabel(version.validationSummary)}</span>
+        <span
+          title={
+            versionExpiry(version) !== null
+              ? new Date(versionExpiry(version)!).toLocaleString()
+              : undefined
+          }
+        >
+          {versionRetentionLabel(version, now)}
+        </span>
       </div>
       {version.error?.message && <p className="version-error">{version.error.message}</p>}
+      {!unavailable && <VersionRuntimeCover version={version} />}
+      {openError && (
+        <p className="version-error" role="alert">
+          {openError}
+        </p>
+      )}
       <div className="version-entry-actions">
+        {version.status === 'ready' && branch && (
+          <ForkSession
+            {...branch}
+            source={{ kind: 'session', id: sessionId, versionId: version.versionId }}
+            label="创建聊天分支"
+            size="small"
+            disabled={unavailable || disabled || branch.disabled}
+          />
+        )}
         {version.status === 'ready' && (
           <Button
             size="small"
-            href={`/works/versions/${id(version.versionId)}`}
-            target="_blank"
-            rel="noopener noreferrer"
+            disabled={disabled || unavailable}
+            loading={opening}
+            onClick={() => void openVersion()}
           >
             查看版本
           </Button>
@@ -122,9 +254,18 @@ export function VersionEntry({
         {version.status === 'ready' ? (
           <Button
             size="small"
-            href={`/api/d2c/sessions/${id(sessionId)}/versions/${id(version.versionId)}/archive`}
+            disabled={disabled || unavailable}
+            href={
+              unavailable
+                ? undefined
+                : `/api/d2c/sessions/${id(sessionId)}/versions/${id(version.versionId)}/archive`
+            }
           >
             下载 ZIP
+          </Button>
+        ) : unavailable ? (
+          <Button size="small" disabled>
+            重试
           </Button>
         ) : version.error?.retryable === false ? (
           <small>调整产物后，可手动暂存当前修订。</small>
@@ -137,9 +278,10 @@ export function VersionEntry({
             {version.status === 'saving' ? '重试暂存' : '重试'}
           </Button>
         )}
-        {version.status !== 'ready' && !request && version.error?.retryable !== false && (
-          <small>缺少原请求编号，请刷新列表后重试</small>
-        )}
+        {!unavailable &&
+          version.status !== 'ready' &&
+          !request &&
+          version.error?.retryable !== false && <small>缺少原请求编号，请刷新列表后重试</small>}
       </div>
     </li>
   );
@@ -197,6 +339,19 @@ export default function VersionsPanel({
     );
     return () => controller.abort();
   }, [sessionId, page, reload, refresh]);
+
+  useEffect(() => {
+    if (
+      !list?.rows.some(
+        (version) =>
+          !versionUnavailable(version) &&
+          (version.status === 'saving' || version.captureStatus === 'pending'),
+      )
+    )
+      return;
+    const timer = window.setTimeout(() => setReload((value) => value + 1), 3000);
+    return () => window.clearTimeout(timer);
+  }, [list]);
 
   useEffect(() => {
     if (!pending?.promise) return;
@@ -309,7 +464,7 @@ export default function VersionsPanel({
                 {loading && !list && <p className="versions-hint">正在加载版本…</p>}
                 {!loading && list?.rows.length === 0 && (
                   <p className="versions-hint">
-                    暂无会话版本。首次成功完成 D2C 后，版本会自动保存到作品库。
+                    暂无会话版本。运行完成后会自动暂存，也可手动暂存当前产物。
                   </p>
                 )}
                 {list && (
@@ -321,6 +476,7 @@ export default function VersionsPanel({
                         version={version}
                         disabled={!!pending}
                         retry={submit}
+                        onUsed={() => setReload((value) => value + 1)}
                       />
                     ))}
                   </ul>

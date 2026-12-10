@@ -36,8 +36,9 @@ export default function MessageQueue({
       )}
       {!!items.length && (
         <div className="message-queue-heading">
-          <span>待发送</span>
+          <span>接下来发送</span>
           <span className="message-queue-count">{items.length}</span>
+          <small className="message-queue-hint">当前任务结束后自动发送</small>
         </div>
       )}
       <ol>

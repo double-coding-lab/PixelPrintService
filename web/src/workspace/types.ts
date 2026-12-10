@@ -70,6 +70,13 @@ export type WebpFile = FileInfo & { sourceFileId: string };
 export type FileList = { fileRevision: number; files: FileInfo[]; webpFiles?: WebpFile[] };
 /** 版本为冻结快照；保存状态与规则检查状态分别展示。 */
 export type VersionMetadata = {
+  coverUrl?: string | null;
+  captureStatus?: 'pending' | 'ready' | 'failed';
+  retention?: {
+    permanent: boolean;
+    expiresAt: number | null;
+    lastUsedAt: number | null;
+  };
   versionId: string;
   clientRequestId?: string;
   name: string;
@@ -78,7 +85,7 @@ export type VersionMetadata = {
   sourceFileRevision: number;
   validationSummary: { status?: string; [key: string]: unknown } | null;
   createdAt: string;
-  error?: { message: string; retryable?: boolean } | null;
+  error?: { message: string; reason?: string; retryable?: boolean } | null;
 };
 export type VersionPage = {
   rows: VersionMetadata[];
@@ -159,6 +166,7 @@ export type TimelineEntry = {
   seq: number;
   kind: string;
   runId?: string | null;
+  messageId?: string | null;
   at: string;
   data: {
     validation?: {

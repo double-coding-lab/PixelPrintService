@@ -3,6 +3,7 @@ import FailureNotice from './FailureNotice';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
+import { SessionBranchContext } from './SessionBranchContext';
 import SessionSharing from './SessionSharing';
 import SessionMigration, { SessionMigrationNavigation } from './SessionMigration';
 import { findPagedEntry, revealPagedOverview } from './pagedContent';
@@ -34,7 +35,6 @@ import { createImageDraft, imageTypes, messageInput, type DraftImage } from './a
 import type { Session, TimelineEntry, TimelinePage } from './types';
 import Icon from '../components/Icon';
 import ConversationView, { ConversationDivider } from './ConversationView';
-import { useConfirm } from '../components/useConfirm';
 import MarkdownMessage from '../components/MarkdownMessage';
 import LazyDetails from './LazyDetails';
 import ConversationRound from './ConversationRound';
@@ -77,7 +77,7 @@ export function TimelineEvent({
       <>
         <MessageImages attachments={entry.data.attachments} onLoad={onLayoutChange} />
         {typeof entry.data.text === 'string' && entry.data.text && (
-          <span className="event-content">{entry.data.text}</span>
+          <MarkdownMessage text={entry.data.text} onLayoutChange={onLayoutChange} />
         )}
       </>
     );
@@ -135,7 +135,6 @@ export default function SessionPanel({
   onOpenSession?: (workspaceId: string, sessionId: string) => void;
   onNameChange?: (sessionId: string, name: string) => void;
 }) {
-  const confirm = useConfirm();
   const migrationNavigation = useContext(SessionMigrationNavigation);
   const followMigration = useRef(migrationNavigation?.follow);
   followMigration.current = migrationNavigation?.follow;
@@ -205,7 +204,6 @@ export default function SessionPanel({
   const currentSessionId = useRef(sessionId);
   currentSessionId.current = sessionId;
   const [sending, setSending] = useState(false);
-  const [ending, setEnding] = useState(false);
   const [controlling, setControlling] = useState(false);
   const resumeRequest = useRef<{ runId: string; clientRequestId: string } | null>(null);
   const [sendError, setSendError] = useState('');
@@ -245,7 +243,7 @@ export default function SessionPanel({
   }
   const canQueueMessage = hasMessage && !waiting;
   const actionLabel = canQueueMessage
-    ? session?.activeRunId || queue.items.length
+    ? (session?.activeRunId && !canResume) || queue.items.length
       ? '加入消息队列'
       : '发送给 Agent'
     : canStop
@@ -259,7 +257,7 @@ export default function SessionPanel({
         : '发送给 Agent';
   /** 停止写入服务端状态；继续复用同一请求标识，断网重试不会重复创建轮次。 */
   async function controlRun(action: 'stop' | 'resume') {
-    if (controlling || ending || sending || !session?.activeRunId) return;
+    if (controlling || sending || !session?.activeRunId) return;
     const runId = session.activeRunId;
     if (action === 'resume' && resumeRequest.current?.runId !== runId)
       resumeRequest.current = { runId, clientRequestId: crypto.randomUUID() };
@@ -281,42 +279,7 @@ export default function SessionPanel({
       if (mounted.current) setControlling(false);
     }
   }
-  /** 明确放弃中断轮次的继续执行，保留草稿、文件和历史，再刷新可信会话摘要。 */
-  async function endInterrupted() {
-    if (
-      ending ||
-      sending ||
-      controlling ||
-      session?.activeRunStatus !== 'interrupted' ||
-      !session.activeRunId
-    )
-      return;
-    const runId = session.activeRunId;
-    setEnding(true);
-    setSendError('');
-    onBusy(true);
-    try {
-      if (
-        !(await confirm({
-          title: '结束中断轮次？',
-          content:
-            '已有文件和对话历史会保留。结束后可以继续发送消息或删除会话；不会自动重跑中断的工具，请先核对产物。',
-          okText: '结束中断轮次',
-        }))
-      )
-        return;
-      if (!mounted.current) return;
-      await data(`${path}/end-interrupted`, { method: 'POST', body: JSON.stringify({ runId }) });
-      const latest = await data<Session>(path);
-      acceptSnapshot(latest);
-    } catch (reason) {
-      if (mounted.current) setSendError(errorMessage(reason));
-    } finally {
-      onBusy(false);
-      if (mounted.current) setEnding(false);
-    }
-  }
-  /** 回答后读回可信摘要；晚到响应不能覆盖已收到的新 seq 或另一会话。 */
+  /** 回答后读回可信摘要；晚到响应不能覆盖新 seq 或另一会话。 */
   async function refreshQuestion() {
     const latest = await data<Session>(path);
     acceptSnapshot(latest);
@@ -338,6 +301,12 @@ export default function SessionPanel({
     imageDraft.current = draft;
     return () => draft.dispose();
   }, [sessionId]);
+  useEffect(() => {
+    // 在图片控制器创建、actor核对完成之后交接；上传中的本地图片不会被覆盖。
+    if (draft.attachments.length && imageDraft.current) {
+      imageDraft.current.restore(draft.takeAttachments());
+    }
+  }, [sessionId, draft.attachments]);
   /** 缩放、全屏与列宽变化后仍尊重用户是否正在阅读历史。 */
   const followLayout = useCallback(() => {
     requestAnimationFrame(() => {
@@ -370,8 +339,7 @@ export default function SessionPanel({
   }, []);
   /** 网络失败重试相同内容沿用请求 ID，避免重复排队；收到结果后才清空输入。 */
   async function send(mode?: 'queue' | 'guidance') {
-    if (sendingLock.current || sending || ending || controlling || queue.pending || !session)
-      return;
+    if (sendingLock.current || sending || controlling || queue.pending || !session) return;
     const input = messageInput(prompt, images, pending.current);
     if (!input) return;
     const delivery =
@@ -380,7 +348,10 @@ export default function SessionPanel({
         : {
             clientRequestId: input.clientRequestId,
             mode: mode ?? 'queue',
-            queued: !!session.activeRunId || queue.items.length > 0 || mode === 'guidance',
+            queued:
+              (!!session.activeRunId && !canResume) ||
+              queue.items.length > 0 ||
+              mode === 'guidance',
           };
     if (mode && mode !== delivery.mode) {
       setSendError('上一条发送尚未确认，请先按原方式重试');
@@ -871,6 +842,29 @@ export default function SessionPanel({
                     revision={entries.at(-1)?.seq ?? 0}
                     active={round.active}
                     onLayoutChange={followLayout}
+                    renderUserActions={
+                      session && onOpenSession
+                        ? (entry) =>
+                            entry.messageId ? (
+                              <ForkSession
+                                source={{
+                                  kind: 'session',
+                                  id: sessionId,
+                                  beforeMessageId: entry.messageId,
+                                }}
+                                sourceName={session.name}
+                                requireModelCredential
+                                preferredWorkspaceId={workspaceId}
+                                label="从此处创建分支"
+                                type="text"
+                                size="small"
+                                disabled={blocked || hasDraft || editingName}
+                                onBusy={onBusy}
+                                onOpenSession={onOpenSession}
+                              />
+                            ) : null
+                        : undefined
+                    }
                     renderMessage={(entry) => (
                       <TimelineEvent entry={entry} onLayoutChange={followLayout} />
                     )}
@@ -935,7 +929,6 @@ export default function SessionPanel({
                     session &&
                     !queue.pending &&
                     !sending &&
-                    !ending &&
                     !controlling &&
                     hasMessage &&
                     !imagesBlocked
@@ -964,10 +957,10 @@ export default function SessionPanel({
                 <div className="draft-images" aria-label="待发送截图">
                   {images.map((image) => (
                     <div className="draft-image" key={image.key}>
-                      <img src={image.url} alt={image.file.name} />
+                      <img src={image.url} alt={image.file?.name ?? '分支截图'} />
                       <button
                         type="button"
-                        aria-label={`移除 ${image.file.name}`}
+                        aria-label={`移除 ${image.file?.name ?? '分支截图'}`}
                         disabled={sending}
                         onClick={() => imageDraft.current?.remove(image.key)}
                       >
@@ -1004,7 +997,7 @@ export default function SessionPanel({
               <div className="composer-toolbar">
                 <span className="muted">
                   {canResume
-                    ? '已暂停 · 文件和对话已保留'
+                    ? '已暂停 · 发送新需求，或继续原任务'
                     : session?.activeRunId
                       ? 'Enter 加入队列 · Shift+Enter 换行'
                       : 'Enter 发送 · Shift+Enter 换行'}
@@ -1038,15 +1031,14 @@ export default function SessionPanel({
                       />
                     </>
                   )}
-                  {canResume && (
+                  {canResume && hasMessage && (
                     <Button
                       type="text"
                       size="small"
-                      disabled={sending || controlling || ending}
-                      loading={ending}
-                      onClick={() => void endInterrupted()}
+                      disabled={sending || controlling || queue.pending}
+                      onClick={() => void controlRun('resume')}
                     >
-                      结束本轮
+                      继续原任务
                     </Button>
                   )}
                   <Button
@@ -1059,7 +1051,6 @@ export default function SessionPanel({
                     loading={sending || controlling || stopping || queue.pending}
                     disabled={
                       !session ||
-                      ending ||
                       sending ||
                       controlling ||
                       stopping ||
@@ -1113,15 +1104,30 @@ export default function SessionPanel({
           />
         )}
         {session && (
-          <FilesPanel
-            key={sessionId}
-            sessionId={sessionId}
-            refresh={fileRefresh}
-            versionRefresh={versionRefresh}
-            previewRevision={previewRevision}
-            validationState={!session.activeRunId ? session.validationState : null}
-            busy={!!session.activeRunId && session.activeRunStatus !== 'interrupted'}
-          />
+          <SessionBranchContext.Provider
+            value={
+              onOpenSession
+                ? {
+                    sourceName: session.name,
+                    preferredWorkspaceId: workspaceId,
+                    requireModelCredential: true,
+                    disabled: blocked || hasDraft || editingName,
+                    onBusy,
+                    onOpenSession,
+                  }
+                : null
+            }
+          >
+            <FilesPanel
+              key={sessionId}
+              sessionId={sessionId}
+              refresh={fileRefresh}
+              versionRefresh={versionRefresh}
+              previewRevision={previewRevision}
+              validationState={!session.activeRunId ? session.validationState : null}
+              busy={!!session.activeRunId && session.activeRunStatus !== 'interrupted'}
+            />
+          </SessionBranchContext.Provider>
         )}
       </div>
     </section>

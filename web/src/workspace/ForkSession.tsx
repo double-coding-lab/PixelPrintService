@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Alert, Button, Input, Modal } from 'antd';
+import { Alert, Button, Input, Modal, type ButtonProps } from 'antd';
+import { saveForkAttachments, saveForkDraft } from './sessionDraft';
+import type { MessageAttachment } from './attachments';
 import { data, errorMessage, id, page } from './api';
 import type { Credential, Session, Workspace } from './types';
 
-type ForkSessionProps = {
-  source: { kind: 'plaza' | 'session'; id: string };
+export type ForkSource =
+  | { kind: 'plaza'; id: string }
+  | ({ kind: 'session'; id: string } & (
+      | { versionId: string; beforeMessageId?: never }
+      | { beforeMessageId: string; versionId?: never }
+      | { versionId?: never; beforeMessageId?: never }
+    ));
+export type ForkSessionProps = {
+  source: ForkSource;
+  label?: string;
+  type?: ButtonProps['type'];
+  size?: ButtonProps['size'];
+  className?: string;
   sourceName: string;
   preferredWorkspaceId?: string;
   disabled?: boolean;
@@ -19,8 +32,14 @@ export default function ForkSession(props: ForkSessionProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button disabled={props.disabled} onClick={() => setOpen(true)}>
-        创建分支并继续
+      <Button
+        disabled={props.disabled}
+        type={props.type}
+        size={props.size}
+        className={props.className}
+        onClick={() => setOpen(true)}
+      >
+        {props.label ?? '创建分支并继续'}
       </Button>
       {open && <ForkDialog {...props} onClose={() => setOpen(false)} />}
     </>
@@ -132,7 +151,11 @@ function ForkDialog({
     setPending(true);
     onBusy?.(true);
     setError('');
-    let created: Pick<Session, 'workspaceId' | 'sessionId'>;
+    let created: Pick<Session, 'workspaceId' | 'sessionId'> & {
+      draftMessage?: string;
+      draftAttachments?: MessageAttachment[];
+    };
+    let actor = '';
     try {
       const status = await data<Credential>('/credentials/figma/status');
       if (!mounted.current) return;
@@ -148,6 +171,18 @@ function ForkDialog({
           throw new Error('请先在页面顶部的「模型凭据」中保存本人的模型 Token，再重新检查');
         }
       }
+      if (source.kind === 'session' && source.beforeMessageId) {
+        const response = await fetch('/auth/me', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
+        });
+        if (!response.ok) throw new Error('无法确认当前身份，请刷新后重试');
+        const user = (await response.json()) as { userId?: string };
+        actor = typeof user.userId === 'string' ? user.userId : '';
+        if (!actor) throw new Error('无法确认当前身份，请刷新后重试');
+        if (!mounted.current) return;
+      }
       const path =
         source.kind === 'session'
           ? `/sessions/${id(source.id)}/fork`
@@ -159,6 +194,10 @@ function ForkDialog({
           name: trimmed,
           credentialId: status.credentialId,
           clientRequestId,
+          ...(source.kind === 'session' && source.versionId ? { versionId: source.versionId } : {}),
+          ...(source.kind === 'session' && source.beforeMessageId
+            ? { beforeMessageId: source.beforeMessageId }
+            : {}),
         }),
       });
     } catch (reason) {
@@ -175,13 +214,23 @@ function ForkDialog({
       }
     }
     if (!mounted.current) return;
+    if (actor && typeof created.draftMessage === 'string') {
+      saveForkDraft(actor, created.workspaceId, created.sessionId, created.draftMessage);
+    }
+    if (actor && Array.isArray(created.draftAttachments)) {
+      saveForkAttachments(actor, created.workspaceId, created.sessionId, created.draftAttachments);
+    }
     onClose();
     onOpenSession(created.workspaceId, created.sessionId);
   }
 
   return (
     <Modal
-      title="创建分支并继续"
+      title={
+        source.kind === 'session' && (source.versionId || source.beforeMessageId)
+          ? '创建聊天分支'
+          : '创建分支并继续'
+      }
       open
       onCancel={() => {
         if (!pendingRef.current) onClose();
@@ -263,9 +312,13 @@ function ForkDialog({
         </Button>
         <p className="muted">
           {source.kind === 'session'
-            ? '将复制当前会话最新保存的对话和代码到你的工作区。分支使用你自己的 Figma 凭据'
-            : '将复制公开聊天和当前代码，在你的工作区独立继续，使用你自己的 Figma 凭据'}
-          {requireModelCredential ? '和模型 Token' : ''}。
+            ? source.beforeMessageId
+              ? '恢复这条消息发送前的产物与更早对话。原消息与截图会放入新会话输入框，修改后再发送，不会自动执行。历史基线不可用时无法创建分支。'
+              : source.versionId
+                ? '从这个冻结版本恢复产物和对应的对话历史，新分支不会自动执行。'
+                : '将复制当前会话最新保存的对话和代码到你的工作区。分支使用你自己的 Figma 凭据。'
+            : '将复制公开聊天和当前代码，在你的工作区独立继续，使用你自己的 Figma 凭据。源作品保持不变。'}
+          {requireModelCredential ? '（分支沿用本人模型 Token）' : ''}
         </p>
       </div>
     </Modal>

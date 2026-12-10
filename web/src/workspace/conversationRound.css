@@ -150,3 +150,52 @@
   padding: 0 0 0 12px;
   border-left: 1px solid #edf0f4;
 }
+
+/* 消息操作跟随气泡，键盘聚焦与触屏始终可发现，不遮挡正文。 */
+.from-user .user-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.from-user:hover .user-message-actions,
+.from-user:focus-within .user-message-actions {
+  opacity: 1;
+}
+.user-message-actions .ant-btn {
+  color: #78869a;
+  font-size: 12px;
+}
+.from-user .markdown-message {
+  padding: 12px 16px;
+  border-color: #e2e8f1;
+  border-radius: 14px 14px 4px 14px;
+  background: #f2f5fa;
+  overflow-wrap: anywhere;
+}
+.from-user .markdown-message p {
+  white-space: pre-wrap;
+}
+.from-user .markdown-message a {
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.from-user .event-meta {
+  gap: 10px;
+  padding-inline: 4px;
+}
+@media (hover: none), (max-width: 640px) {
+  .from-user .user-message-actions {
+    opacity: 1;
+  }
+  .from-user {
+    max-width: 96%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .from-user .user-message-actions {
+    transition: none;
+  }
+}

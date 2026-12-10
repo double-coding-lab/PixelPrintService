@@ -13,7 +13,7 @@ export type MessageAttachment = {
 };
 export type DraftImage = {
   key: string;
-  file: File;
+  file?: File;
   url: string;
   status: 'uploading' | 'ready' | 'failed';
   attachment?: MessageAttachment;
@@ -81,6 +81,11 @@ export function createImageDraft({
   let images: DraftImage[] = [];
   let disposed = false;
   const requests = new Map<string, AbortController>();
+  const localUrls = new Set<string>();
+  /** 只释放本控制器创建的blob地址，不操作服务端附件地址。 */
+  function releaseUrl(url: string) {
+    if (localUrls.delete(url)) revokeUrl(url);
+  }
 
   /** 发布新快照，不直接修改 React 正在展示的数组。 */
   function publish() {
@@ -90,7 +95,7 @@ export function createImageDraft({
   /** 失败保留本地缩略图，显式重试才重新上传。 */
   async function start(key: string) {
     const image = images.find((item) => item.key === key);
-    if (!image || disposed) return;
+    if (!image?.file || disposed) return;
     requests.get(key)?.abort();
     const controller = new AbortController();
     requests.set(key, controller);
@@ -119,12 +124,59 @@ export function createImageDraft({
   function clear() {
     for (const request of requests.values()) request.abort();
     requests.clear();
-    for (const image of images) revokeUrl(image.url);
+    for (const image of images) releaseUrl(image.url);
     images = [];
     publish();
   }
 
   return {
+    /** 仅接受新会话同源API附件DTO，合并已有上传；不读取图像、不上传、不创建File。 */
+    restore(attachments: readonly MessageAttachment[]) {
+      if (disposed) return;
+      let message = '';
+      for (const item of attachments) {
+        if (
+          !item ||
+          typeof item.attachmentId !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,128}$/.test(item.attachmentId) ||
+          item.url !== `/api/d2c/sessions/${id(sessionId)}/attachments/${id(item.attachmentId)}` ||
+          !imageTypes.includes(item.mimeType) ||
+          !Number.isSafeInteger(item.size) ||
+          item.size <= 0 ||
+          item.size > maxImageBytes ||
+          !Number.isSafeInteger(item.width) ||
+          item.width <= 0 ||
+          !Number.isSafeInteger(item.height) ||
+          item.height <= 0
+        ) {
+          message = '分支截图信息无效，请重新创建分支或选择截图';
+          continue;
+        }
+        if (images.some((image) => image.attachment?.attachmentId === item.attachmentId)) continue;
+        if (images.length >= maxImages) {
+          message = '每条消息最多 4 张图片，保留了已有截图；部分分支截图未恢复';
+          continue;
+        }
+        images = [
+          ...images,
+          {
+            key: `restored:${item.attachmentId}`,
+            url: item.url,
+            status: 'ready',
+            attachment: {
+              attachmentId: item.attachmentId,
+              url: item.url,
+              mimeType: item.mimeType,
+              width: item.width,
+              height: item.height,
+              size: item.size,
+            },
+          },
+        ];
+      }
+      if (message) onError(message);
+      publish();
+    },
     /** 粘贴和文件选择共用校验；超额不会替换已有图片。 */
     add(files: File[]) {
       if (disposed) return;
@@ -140,7 +192,9 @@ export function createImageDraft({
           continue;
         }
         const key = crypto.randomUUID();
-        images = [...images, { key, file, url: createUrl(file), status: 'uploading' }];
+        const url = createUrl(file);
+        localUrls.add(url);
+        images = [...images, { key, file, url, status: 'uploading' }];
         void start(key);
       }
       onError(message);
@@ -150,7 +204,7 @@ export function createImageDraft({
       requests.get(key)?.abort();
       requests.delete(key);
       const image = images.find((item) => item.key === key);
-      if (image) revokeUrl(image.url);
+      if (image) releaseUrl(image.url);
       images = images.filter((item) => item.key !== key);
       publish();
     },

@@ -13,12 +13,14 @@ export default function ConversationRound({
   onLayoutChange,
   revision,
   renderMessage,
+  renderUserActions,
 }: {
   entries: TimelineEntry[];
   active: boolean;
   onLayoutChange: () => void;
   revision?: number;
   renderMessage: (entry: TimelineEntry) => ReactNode;
+  renderUserActions?: (entry: TimelineEntry) => ReactNode;
 }) {
   const round = projectConversationRound(entries, active);
   if (!entries.length || (!round.answer && !round.foreground.length && !round.process.length))
@@ -71,6 +73,9 @@ export default function ConversationRound({
           <time dateTime={Number.isFinite(at) ? entry.at : undefined}>{formatTime(entry.at)}</time>
         </div>
         {renderMessage(entry)}
+        {isMessage && entry.data.role === 'user' && renderUserActions && (
+          <div className="user-message-actions">{renderUserActions(entry)}</div>
+        )}
       </li>
     );
   }
