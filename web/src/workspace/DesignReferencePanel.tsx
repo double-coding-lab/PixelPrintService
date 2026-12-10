@@ -101,23 +101,58 @@ function ReferenceImage({ file }: { file: FileInfo }) {
   );
 }
 
-/** 会话读取当前稳定文件，版本读取冻结文件；均不重新下载 Figma 或生成截图。 */
+/** 会话可显式重新生成基准，冻结版本仅展示已有文件。 */
 export default function DesignReferencePanel({
   files,
   loading = false,
+  busy = false,
+  onRegenerate,
 }: {
   files?: FileInfo[];
   loading?: boolean;
+  busy?: boolean;
+  onRegenerate?: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
   const images = designReferenceFiles(files);
   const file = images.find((image) => image.fileId === selected) ?? images[0];
   return (
     <section className="design-reference-panel" aria-label="原设计稿截图">
+      {onRegenerate && (
+        <div className="design-reference-actions">
+          <Button
+            loading={submitting || busy}
+            disabled={loading || busy || submitting}
+            onClick={async () => {
+              if (submitting || busy) return;
+              setSubmitting(true);
+              setError('');
+              setNotice('');
+              try {
+                await onRegenerate();
+                setNotice('已开始生成，进度可在对话中查看。');
+              } catch (reason) {
+                setError(reason instanceof Error ? reason.message : '提交失败，请重试');
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+          >
+            重新生成
+          </Button>
+        </div>
+      )}
+      {error && <Alert type="error" showIcon title={error} />}
+      {notice && <Alert type="info" showIcon title={notice} />}
       {loading && !file ? (
         <Skeleton active paragraph={{ rows: 4 }} />
       ) : !file ? (
-        <Empty description="暂无原设计稿截图。Agent 保存完整目标根的设计基准后，会显示在这里。" />
+        <Empty
+          description={onRegenerate ? '暂无设计稿截图，点击重新生成即可。' : '暂无原设计稿截图。'}
+        />
       ) : (
         <>
           {images.length > 1 && (

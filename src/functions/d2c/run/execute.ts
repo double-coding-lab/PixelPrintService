@@ -35,6 +35,8 @@ import { createRunLeases, type RunLease } from './leases';
 import { createRunPersistence } from './persistence';
 import { createGenerationTools } from './tools';
 import { restoreExecutionWorkspace } from './workspace';
+import { regenerateDesignReferenceCommand } from '../../../shared/designReferenceCommand';
+import { regenerateDesignReference } from './regenerateDesignReference';
 
 /**
  * 执行一个已领取轮次：读取固定输入、恢复临时工作区、运行 SDK，再保存校验并结算。
@@ -400,6 +402,29 @@ export async function executeGenerationRun(input: {
         },
       }),
     );
+    if (editText === regenerateDesignReferenceCommand && !snapshot.interaction) {
+      const count = await regenerateDesignReference({
+        figmaUrl: snapshot.figmaUrl,
+        tools: runtime.tools,
+        record: (entry) => boundary('STORAGE_FAILED', 'storage', () => persistence.record(entry)),
+      });
+      const text = `已重新生成并保存 ${count} 张设计稿截图，页面代码保持不变。`;
+      await boundary('STORAGE_FAILED', 'storage', () =>
+        persistence.record({
+          kind: 'message',
+          text,
+          sdkItem: { role: 'assistant', content: text, status: 'completed' },
+        }),
+      );
+      await boundary('STORAGE_FAILED', 'storage', () => persistence.complete({}));
+      await assertLease();
+      await stopHeartbeat();
+      if (signal.aborted)
+        throw executionError(signal.reason, 'WORKER_INTERRUPTED', { stage: 'worker' });
+      if (!(await leases.settle(lease, 'succeeded')))
+        throw new RunExecutionError('LEASE_LOST', { stage: 'worker' });
+      return;
+    }
     /** SDK 只取得工具接口；稳定历史写入由 persistence 处理，Token 留在可信工具边界。 */
     const result = await runDeepGeneration({
       inspectDelivery: (required) =>

@@ -13,6 +13,7 @@ import { buildSourceFileTree, directoryKeys, isPreviewImage } from './fileTree';
 import EditWorkspace from './EditWorkspace';
 import DesignReferencePanel from './DesignReferencePanel';
 import type { InspectorSourceRequest } from './PreviewInspector';
+import { regenerateDesignReferenceCommand } from '../../../src/shared/designReferenceCommand';
 
 /** 文件列表均可选择查看；文本内容只读，元数据修订驱动预览刷新。 */
 export default function FilesPanel({
@@ -44,6 +45,7 @@ export default function FilesPanel({
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<string[]>([]);
   const initialized = useRef(false);
+  const regenerateRequest = useRef<string | null>(null);
   const displayFiles = useMemo(() => [...(list?.files ?? []), ...(list?.webpFiles ?? [])], [list]);
   const images = displayFiles.filter(isPreviewImage).map((file) => ({
     path: file.path,
@@ -135,6 +137,18 @@ export default function FilesPanel({
           key={`design:${sessionId}`}
           files={listSessionId === sessionId ? list?.files : undefined}
           loading={loading}
+          busy={busy}
+          onRegenerate={async () => {
+            regenerateRequest.current ??= crypto.randomUUID();
+            await data(`/sessions/${id(sessionId)}/messages`, {
+              method: 'POST',
+              body: JSON.stringify({
+                clientRequestId: regenerateRequest.current,
+                content: regenerateDesignReferenceCommand,
+              }),
+            });
+            regenerateRequest.current = null;
+          }}
         />
       )}
       {view === 'source' && (
