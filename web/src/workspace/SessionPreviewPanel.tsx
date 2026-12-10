@@ -287,6 +287,7 @@ export default function SessionPreviewPanel({
         <PreviewInspector inspector={inspector} onLocateSource={onLocateSource} />
         <PhonePreview
           preview={phone}
+          settingsMode="popover"
           toolbarStart={entrySelector}
           loading={
             shown && loading && !waiting

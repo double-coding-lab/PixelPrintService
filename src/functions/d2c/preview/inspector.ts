@@ -233,7 +233,7 @@ export function injectPreviewInspector(
     `<script nonce="${nonce}" data-pixelprint-inspector>{const __name=(value)=>value;(${installInspector.toString()})();}</script>`;
   /** 基础留白由工作台外层承担；低优先级重置允许生成页面显式定义自身布局。 */
   const baseline =
-    '<style data-pixelprint-preview-base>:where(html,body){margin:0;padding:0}</style>';
+    '<style data-pixelprint-preview-base>:where(html,body){margin:0;padding:0}*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}</style>';
   const html = content.toString('utf8').replace(/<head(?:\s[^>]*)?>/i, (head) => head + baseline);
   const closingBody = /<\/body\s*>\s*(?:<\/html\s*>)?\s*$/i.exec(html);
   return Buffer.from(

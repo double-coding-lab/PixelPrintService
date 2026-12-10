@@ -165,11 +165,13 @@ export default function PhonePreview({
   preview,
   children,
   toolbarStart,
+  settingsMode = 'inline',
   loading,
 }: {
   preview: PhonePreviewState;
   children: ReactNode;
   toolbarStart?: ReactNode;
+  settingsMode?: 'inline' | 'popover';
   loading?: PreviewLoadingState;
 }) {
   const [preset, setPreset] = useState<string>('standard');
@@ -202,7 +204,7 @@ export default function PhonePreview({
     available.paddingX,
     available.paddingY,
   ).scale;
-  const floatingSettings = !!toolbarStart && !preview.fullscreen;
+  const floatingSettings = settingsMode === 'popover' && !preview.fullscreen;
   useEffect(() => {
     if (!stage.current) return;
     const element = stage.current;
