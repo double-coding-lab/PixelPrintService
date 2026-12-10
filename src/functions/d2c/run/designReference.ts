@@ -4,6 +4,26 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { resolveWorkspacePath } from '../utils/paths';
 
+/** 画布链接可保存其顶层页面；只穿过 Section，不把页面内部图层当作完整基准。 */
+export function isDesignReferenceRoot(
+  boundNodeId: string,
+  screenshotNodeId: string,
+  cache: unknown,
+): boolean {
+  if (boundNodeId === screenshotNodeId) return true;
+  if (!cache || typeof cache !== 'object' || !('node' in cache)) return false;
+  const root = cache.node as { id?: unknown; type?: unknown; children?: unknown } | null;
+  if (!root || root.id !== boundNodeId || root.type !== 'CANVAS') return false;
+  const pending = Array.isArray(root.children) ? [...root.children] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== 'object' || node.visible === false) continue;
+    if (node.type === 'FRAME' && node.id === screenshotNodeId) return true;
+    if (node.type === 'SECTION' && Array.isArray(node.children)) pending.push(...node.children);
+  }
+  return false;
+}
+
 /** 基准图与切图分目录，避免被当成页面运行素材或补切清单。 */
 export function designReferencePaths(fileKey: string, nodeId: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(fileKey) || !/^\d+:\d+$/.test(nodeId))

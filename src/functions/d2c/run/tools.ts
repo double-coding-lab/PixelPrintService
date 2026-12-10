@@ -70,7 +70,11 @@ import {
   RuleImageMappingError,
   type RuleImage,
 } from './rulesWorkspace';
-import { designReferencePaths, persistDesignReference } from './designReference';
+import {
+  designReferencePaths,
+  isDesignReferenceRoot,
+  persistDesignReference,
+} from './designReference';
 import {
   requiredRnImages,
   imageSliceExpectations,
@@ -1520,11 +1524,35 @@ export async function createGenerationTools(input: {
         argv.push(`--depth=${args.depth}`);
       if (filename) argv.push(`--filename=${filename}`);
       if (args.format) argv.push(`--format=${args.format}`);
-      const rootScreenshot =
+      let rootScreenshot =
         command === 'screenshot' &&
         nodeId === defaultNode &&
         !!boundDesign &&
         sameTarget(target, boundDesign);
+      if (
+        command === 'screenshot' &&
+        !rootScreenshot &&
+        nodeId &&
+        defaultNode &&
+        boundDesign &&
+        sameTarget(target, boundDesign)
+      ) {
+        try {
+          const cache = JSON.parse(
+            await fs.readFile(
+              await resolveWorkspacePath(
+                restored.workspace,
+                `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`,
+              ),
+              'utf8',
+            ),
+          );
+          rootScreenshot = isDesignReferenceRoot(defaultNode, nodeId, cache);
+        } catch (error) {
+          if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
+            throw error;
+        }
+      }
       if (rootScreenshot) {
         argv.push('--tag=whole', `--scale=${args.scale ?? 1}`);
         /** 删除准确临时目标，失败脚本不能借旧同名图报告本次保存成功。 */
