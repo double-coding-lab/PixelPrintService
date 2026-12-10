@@ -379,8 +379,8 @@ export function createSessionService(mysql: Sequelize) {
   }
   return {
     /** 跨全部有权工作区分页返回所有状态的会话元信息。 */
-    all(identity: string, page = 1, pageSize = 20) {
-      return listAllSessions(mysql, identity, page, pageSize);
+    all(identity: string, page = 1, pageSize = 20, query = '') {
+      return listAllSessions(mysql, identity, page, pageSize, query);
     },
     /** 跨工作区的活动会话快捷入口沿用当前服务持有的数据库与权限。 */
     active(userId: string, page = 1, pageSize = 20) {

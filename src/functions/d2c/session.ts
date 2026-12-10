@@ -522,13 +522,14 @@ export default async function sessionRoutes(
   });
   /** CLI 全状态会话入口，权限范围与活动会话入口一致。 */
   app.get('/sessions', async (request) => {
-    const { page, pageSize } = z
+    const { page, pageSize, q } = z
       .object({
         page: z.coerce.number().int().min(1).max(1000000).default(1),
+        q: z.string().trim().max(100).default(''),
         pageSize: z.coerce.number().int().min(1).max(50).default(20),
       })
       .parse(request.query);
-    const result = await service.all((await request.getUser()).userId, page, pageSize);
+    const result = await service.all((await request.getUser()).userId, page, pageSize, q);
     return responseData.pagination({ rows: result.items, total: result.total });
   });
 

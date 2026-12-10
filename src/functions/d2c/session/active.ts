@@ -1,4 +1,4 @@
-import { Op, Transaction, type Sequelize } from 'sequelize';
+import { Op, Transaction, col, fn, where, type Sequelize } from 'sequelize';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cRun } from '@/models/D2cRun';
@@ -84,7 +84,13 @@ export async function listActiveSessions(
 }
 
 /** 全状态列表先分页会话，再有界读取当前轮次或最新历史轮次；全程仅投影轻量元数据。 */
-export async function listAllSessions(mysql: Sequelize, identity: string, page = 1, pageSize = 20) {
+export async function listAllSessions(
+  mysql: Sequelize,
+  identity: string,
+  page = 1,
+  pageSize = 20,
+  query = '',
+) {
   requireIdentifier(identity);
   if (
     !Number.isSafeInteger(page) ||
@@ -95,6 +101,9 @@ export async function listAllSessions(mysql: Sequelize, identity: string, page =
     pageSize > 50
   )
     throw new SessionError(422, 'INVALID_PAGE', '分页参数无效');
+  if (typeof query !== 'string' || query.length > 100)
+    throw new SessionError(422, 'INVALID_SEARCH', '搜索内容最多100个字符');
+  const keyword = query.trim().toLowerCase();
   return mysql.transaction(
     { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
     async (transaction) => {
@@ -106,6 +115,9 @@ export async function listAllSessions(mysql: Sequelize, identity: string, page =
       if (!workspaces.length) return { items: [], total: 0 };
       const result = await (mysql.models.D2cSession as typeof D2cSession).findAndCountAll({
         where: {
+          ...(keyword
+            ? { [Op.and]: [where(fn('LOCATE', keyword, fn('LOWER', col('name'))), { [Op.gt]: 0 })] }
+            : {}),
           workspaceId: {
             [Op.in]: workspaces
               .map((row) => row.workspaceId)

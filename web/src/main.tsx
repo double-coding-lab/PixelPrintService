@@ -1,3 +1,4 @@
+import SessionSearch from './workspace/SessionSearch';
 import './components/actionMenu.css';
 import './workspace/sessionResources.css';
 import { createAppHistory, readAppRoute, type AppRoute } from './workspace/appRoutes';
@@ -267,6 +268,11 @@ function App() {
           )}
         </div>
         <div className="header-actions">
+          <SessionSearch
+            blocked={busy}
+            currentSessionId={!works.active ? selection.sessionId : ''}
+            onSelect={select}
+          />
           <RecentSessions
             blocked={busy}
             currentSessionId={!works.active ? selection.sessionId : ''}
