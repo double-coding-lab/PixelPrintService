@@ -1,4 +1,3 @@
-import ActionMenu from '../components/ActionMenu';
 import PhonePreview, {
   PhonePreviewButton,
   PhonePreviewSettingsButton,
@@ -227,18 +226,16 @@ export default function SessionPreviewPanel({
             />
           </Tooltip>
         )}
-        <ActionMenu label="预览工具">
-          <Button
-            size="small"
-            onClick={() => {
-              setRetry((value) => value + 1);
-              setTicketRetry((value) => value + 1);
-            }}
-          >
-            刷新
-          </Button>
-          <PreviewInspectorButton inspector={inspector} />
-        </ActionMenu>
+        <Button
+          size="small"
+          onClick={() => {
+            setRetry((value) => value + 1);
+            setTicketRetry((value) => value + 1);
+          }}
+        >
+          刷新
+        </Button>
+        <PreviewInspectorButton inspector={inspector} />
         <PhonePreviewSettingsButton preview={phone} />
         <PhonePreviewButton preview={phone} />
       </div>
