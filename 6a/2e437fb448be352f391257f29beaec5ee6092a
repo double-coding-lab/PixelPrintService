@@ -1,0 +1,45 @@
+web/src/workspace/attachments.ts
+  s_f084de538b079d::t_028a70409d3b68 16,84-88,98,127,133-179,195-197,207
+web/src/workspace/types.ts
+  s_f084de538b079d::t_028a70409d3b68 73-79,88,169
+web/src/workspace/useMessageQueue.ts
+  s_f084de538b079d::t_028a70409d3b68 23,34,37,42-43,53,74
+web/src/workspace/versions.css
+  s_f084de538b079d::t_028a70409d3b68 107-130
+web/src/workspace/useSessionDraft.ts
+  s_f084de538b079d::t_028a70409d3b68 17,41-42
+web/src/workspace/VersionsPanel.tsx
+  s_f084de538b079d::t_028a70409d3b68 2-3,5-7,53-54,62-86,103-130,137,143,146-186,193-199,202-208,217-225,228-233,235-243,247-249,257-262,266-269,281-284,343-355,467,479
+web/src/workspace/sessionDraft.ts
+  s_f084de538b079d::t_028a70409d3b68 1,4-48,95-104,108-110,114
+web/src/workspace/SessionBranchContext.tsx
+  s_f084de538b079d::t_028a70409d3b68 1-5
+web/src/workspace/conversationRound.css
+  s_f084de538b079d::t_028a70409d3b68 153-201
+web/src/workspace/ForkSession.tsx
+  s_f084de538b079d::t_028a70409d3b68 3-5,9-21,35-42,154-158,174-185,197-200,217-222,229-233,315-321
+web/src/workspace/MessageQueue.tsx
+  s_f084de538b079d::t_028a70409d3b68 39,41
+web/src/workspace/ConversationRound.tsx
+  s_f084de538b079d::t_028a70409d3b68 16,23,76-78
+web/src/workspace/SessionPanel.tsx
+  s_f084de538b079d::t_028a70409d3b68 6,80,246,260,282,304-309,342,351-354,845-867,960,963,1000,1034,1038-1039,1041,1107-1130
+web/src/workspace/messageQueue.css
+  s_f084de538b079d::t_028a70409d3b68 110-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "6a2e437fb448be352f391257f29beaec5ee6092a",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
