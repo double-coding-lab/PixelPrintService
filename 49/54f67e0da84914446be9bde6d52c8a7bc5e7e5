@@ -1,0 +1,33 @@
+docs/D2C生成与验收流程.md
+  s_f084de538b079d::t_9eab799927f149 429
+.Knowledge/manifest-routing.json
+  s_f084de538b079d::t_9eab799927f149 166
+docs/系统能力清单.md
+  s_f084de538b079d::t_9eab799927f149 46-47
+docs/架构与流程图.md
+  s_f084de538b079d::t_9eab799927f149 224,227-231,234-236
+.Knowledge/matchers/m-d2c-session-plaza.json
+  s_f084de538b079d::t_9eab799927f149 39-43
+docs/使用指南.md
+  s_f084de538b079d::t_9eab799927f149 127,169-171,193
+.Knowledge/topics/d2c-session-plaza.md
+  s_f084de538b079d::t_9eab799927f149 3-4,143-154
+.Knowledge/topics/d2c-preview-editing.md
+  s_f084de538b079d::t_9eab799927f149 3,165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "4954f67e0da84914446be9bde6d52c8a7bc5e7e5",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
