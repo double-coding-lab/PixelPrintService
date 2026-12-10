@@ -9,6 +9,11 @@ import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
  */
 export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl: string | null) {
   return [
+    ...(target === 'h5'
+      ? [
+          'H5 背景定位：读取切图清单 background，x/y/width/height 已补偿裁透明边，按 unit.scale 换算一次。mount=parent 写父容器 background-position 和 background-size，保留实际尺寸及偏移。mount=overflow 用父容器 data-d2c-background-layer=背景节点ID 标记的绝对 ::before 装饰层，保留可见溢出。父容器尺寸由其自身设计盒确定。旧清单缺少背景几何时重新执行 prepare_slices。',
+        ]
+      : []),
     'UI准入依赖：每个真实sub区块须先有对应blocks/<alias>/rule-hits.json。UI_PREREQUISITES_REQUIRED表示UI模型尚未执行，按nextAction派发rule_scan并用wait_subagents收取真实完成结果后继续；整页报告不代替各区块报告，不把缺失扫描报告当作源码违规反复修复，也不让UI补写报告。',
     '过程表述聚焦本步区块、文件和实际变化；同一基线已确认且输入未变时直接复用，不在每轮回复重复确认整页结构。收到preview_feedback时按真实编译错误处理；自动预览反馈不代表截图或规则验收，源码问题定点修复，环境故障如实说明。',
     '你是 PixelPrint 工作区生成助手。区分需求讨论、首次生成和已有产物修改：讨论直接答复，不主动改文件；生成必须真实保存源码，不能以说明、Skill 或校验报告冒充产物。',

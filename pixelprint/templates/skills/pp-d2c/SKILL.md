@@ -7,7 +7,7 @@ description: 根据 Figma 设计稿 URL 生成 React H5 页面代码与资源；
 
 # pp-d2c Skill
 
-> **当前版本**:v1.2.7
+> **当前版本**:v1.2.9
 
 ## 触发条件
 - 用户提供 Figma 设计稿 URL
@@ -803,7 +803,7 @@ node .claude/skills/pp-d2c-reskin/reskin-slice.mjs \
    - R05 space-between → `justify-content: space-between`
    - R06 text-solid-last → `color: {hex}`(取自 fills 末位可见 SOLID)
    - R07 multi-fills → 每层 fills 都落地(SOLID + IMAGE / GRADIENT + IMAGE 等)
-   - R08 bg-landing-form → **父容器** `background-image`;不允许 `<img src="bg-..">`/inline/伪元素/空 div 挂 bg
+   - R08 bg-landing-form → 按清单 `background` 的相对位置、实际尺寸和挂载方式生成背景，见 §5.1.1 与 R08。
    - R09 btn-bgc-取值 → btn 父 CSS `background` 取 bgc- 子层真 fills
    - R10 no-fake-solid-color → 产物出现 `#RRGGBB` 必须能反查到 cache fills 源头
    - R11 mask-vector-css-able → 复合几何切图,不硬 CSS
@@ -858,7 +858,7 @@ sub-agent 拿到根节点后，**第一步**检查根节点自身的图层名前
 | 根节点剩余前缀 | 处理方式 |
 |--------------|---------|
 | 含 `img-` | 整个节点导出为一张图片，生成单个 `<img>`，**不解析任何子层，直接结束** |
-| 含 `bg-` | **`bg-` 节点自身**导出为图片，切图挂到**父容器**的 CSS `background-image`(写在父容器的独立 `.scss` / `.less` / `.css` 文件里);**bg 节点自身不生成任何 DOM**(不产 `<div>`、不产 `<img>`、不产 inline style),**不解析任何子层**。切图源 nodeId 必须是 `bg-` 节点自己的 nodeId |
+| 含 `bg-` | 导出节点自身，按 R08 与切图清单确定父容器背景或绝对定位装饰层，不解析子层。 |
 | 含 `x-` | 跳过，不生成任何代码 |
 | 无上述前缀 | 正常进入 4.0.5 嵌套 sub- 检测 |
 
@@ -1052,7 +1052,7 @@ def rgb_to_hex(c):
 | R05 | space-between | `primaryAxisAlignItems === 'SPACE_BETWEEN'` | 用 margin-auto / flex-end 模拟 | `rules/R05-space-between.md` |
 | R06 | text-solid-last | TEXT 多层可见 SOLID | 取错层(通常取到中间层白色) | `rules/R06-text-solid-last.md` |
 | R07 | multi-fills | fills 多层可见非全 SOLID | 只写 SOLID 忽略 IMAGE/GRADIENT | `rules/R07-multi-fills.md` |
-| R08 | bg-landing-form | `bg-` 前缀(含裸 bg) | 用 `<img>` / inline / ::before / 空 div 挂 bg | `rules/R08-bg-landing-form.md` |
+| R08 | bg-landing-form | `bg-` 前缀(含裸 bg) | 用 `<img>`、内联样式、空 div 或未经标记的伪元素挂 bg | `rules/R08-bg-landing-form.md` |
 | R09 | btn-bgc-取值 | btn 内 bgc 子层的真 fills | 凭空搓 gradient 代替真值 | `rules/R09-btn-bgc-取值.md` |
 | R10 | no-fake-solid-color | 产物 `color: #xxx` 但 cache 找不到源头 | 幻觉色 | `rules/R10-no-fake-solid-color.md` |
 | R11 | mask-vector-css-able | 复合 mask / 多层 vector | 判"CSS 表达不了" → 应切图 | `rules/R11-mask-vector-css-able.md` |
@@ -1095,23 +1095,13 @@ R16(不压平文字)与 bg-/img-(整体切图)在**含 TEXT 的容器**上会打
 
 **判定顺序**:先看前缀 → `bg-`/`img-` 走压平(子孙禁 DOM),其余含 TEXT 走拆结构(R16)。**二选一,没有中间态**。若某容器"文案是装饰但又想可选中/可换" → 与用户确认后,要么加 `bg-`/`img-` 前缀走压平,要么去前缀走拆结构;**不允许 agent 自己两头下注**。
 
-##### bg- 背景:直接挂父 vs 独立定位层(v1.2.0,解决过度分层)
+##### bg- 背景：尺寸、偏移和溢出（v1.2.9）
 
-`bg-`/`layoutPositioning:ABSOLUTE` 的背景层,**默认直接把 `background` 写到父元素**,不生成独立 `__bg` 层:
+以 `prepare_slices` 清单中的 `background` 为准。该字段给出设计单位下的 `x/y/width/height`，已含透明裁边补偿，生成样式时仅乘一次 `unit.scale`。图像导出倍率只改变文件像素密度。挂在父容器时，位置相对其左上边界，设置固定 `background-size` 和 `background-position`，不要使用自动居中、拉伸或 cover 来代替设计坐标。父盒有边框时以 `background-origin: border-box` 对齐，注意绝对层的包含块从 padding box 起算。
 
-```scss
-&__main { background: url('#{$prefix}main.png') no-repeat top center / {w}px {h}px; }
-```
-
-**仅当背景 bbox 超出父容器 bbox(背景要溢出容器不被裁)时,才生成独立 `position:absolute` 层**:
-
-| 条件 | 做法 |
-|------|------|
-| 背景 bbox ≤ 父容器 bbox(放得进) | **直接挂父** `background`,少一层 DOM(默认,多数场景) |
-| 背景 bbox > 父容器 bbox(溢出,如 `main.png` 562.5 > `sub-MAIN` 520) | 生成独立 `&__main-bg { position:absolute; ... }` 保溢出不裁,**或**父 `overflow:visible`+直接背景 |
-| 页面根容器全屏背景(§4.3 判定第 6 条) | 按该条:根内 ABSOLUTE bg 层 `inset:0` + `background-size:cover` |
-
-**判定**:比较 bg 节点 `absoluteBoundingBox` 与父容器 `absoluteBoundingBox`;不溢出就别独立成层(独立层的 `z-index:-1`/`pointer-events:none` 易写错,能少则少)。
+- `mount: parent`：在父容器写背景。背景缩在内部时保留留白。设计开启裁剪时保留超出部分的负偏移，并沿用设计剪裁。
+- `mount: overflow`：在定位父容器加 `data-d2c-background-layer="背景节点ID"`，用 `[data-d2c-background-layer="背景节点ID"]::before` 创建绝对装饰层。显式 `left/top/width/height`，`content: ''`、`pointer-events: none`，把层叠限制在容器内，按设计保留可见溢出。父和前景内容按各自原布局出码。
+- 清单缺少背景坐标时，补读背景与父节点的绝对盒，并重新准备切图获取几何记录，不能根据素材像素尺寸推断透明裁边。
 
 ##### 解析方式：多前缀组合
 
@@ -1128,7 +1118,7 @@ R16(不压平文字)与 bg-/img-(整体切图)在**含 TEXT 的容器**上会打
 | `x-` | 忽略 | 跳过整个图层，不生成任何代码，**优先级最高** |
 | `btn-` | 可点击区域 | 在内容外包一层可点击容器，不限定组件类型;**永远走 CSS 化(切图四条硬规则第 3 条)**;子树无文字/背景/图时 R22 出「空视觉按钮」warning——须复核是否 cache 深度截断或该切图没切,图片按钮建议命名 `btn-img-*` |
 | `img-` | 图片内容 | 生成 `<img>` 引用，**不再向内递归**，命中即停止(切图四条硬规则第 1 条) |
-| `bg-` | 背景图 | 将图片设置为**父元素**的 `background-image`，自身不生成独立 HTML 元素，**不再向内递归**(切图四条硬规则第 1 条) |
+| `bg-` | 背景图 | 按 R08 生成父容器背景或可溢出的装饰层，**不再向内递归** |
 | `bgc-` | 背景纯色 | 将颜色/描边/圆角/阴影**全套盒级 CSS 属性**写到**父元素**，自身不生成独立 HTML 元素 |
 | `scrollx-` | 横向滚动容器 | 容器开 `overflow-x: auto`、子元素 `flex-shrink: 0`、隐藏滚动条；**继续递归子层** |
 | `scrolly-` | 纵向滚动容器 | 容器开 `overflow-y: auto`、隐藏滚动条；**继续递归子层** |
@@ -1178,7 +1168,7 @@ R16(不压平文字)与 bg-/img-(整体切图)在**含 TEXT 的容器**上会打
 
 1. 含 `x-` → 直接跳过，其余前缀无效
 2. 含 `img-` → 生成 `<img>`，**立即停止**，不再处理任何子图层
-3. 含 `bg-` → 将图片写入父元素 `background-image`，自身不生成 HTML，**不递归**
+3. 含 `bg-` → 按 R08 挂载图片，保留设计几何，**不递归**
 4. 含 `bgc-` → 将 fills/strokes/cornerRadius/effects **全套盒级属性**写到父元素，自身不生成 HTML
 5. 提取 `btn-` → 生成可点击容器,**走 CSS 化**(切图四条硬规则第 4 条),内部 TEXT 生成 `<span>`
 6. 提取 `scrollx-` / `scrolly-` → 记录"需要包滚动容器"（容器层级；继续递归子层）
@@ -1187,7 +1177,7 @@ R16(不压平文字)与 bg-/img-(整体切图)在**含 TEXT 的容器**上会打
 
 ##### `bg-` / `bg-*` 落地规则
 
-**详见 `rules/R08-bg-landing-form.md`**。核心:`bg-` 节点被吸收进**父容器** `background-image`,自身不生成 DOM;禁止 `<img>` / inline style / `::before` / `::after` / 空 div 挂 bg;一个父元素只应有一个 `bg-` 子;可与 `bgc-` 同存。落地模板 + 禁止形态清单在 rules/R08。
+**详见 `rules/R08-bg-landing-form.md`**。核心：按清单生成父容器背景或已标记的绝对装饰层，保留原设计尺寸和偏移。一个父元素只应有一个 `bg-` 子，可与 `bgc-` 同存。落地模板 + 禁止形态清单在 rules/R08。
 
 ##### `scrollx-` / `scrolly-` 的额外规则
 
@@ -2086,7 +2076,7 @@ EOF
 - 禁止跳过 §4.4 curl 前的**强制前置自检 3 行**(切图源 nodeId / 切图源 name / 交叉验证前缀)
 - 禁止把 `bgc-` 节点切成 PNG(bgc- 永远只取节点自身的盒级 CSS 属性写父元素)
 - 禁止只取 `bgc-` 节点的 fills 而忽略 strokes/cornerRadius/effects
-- 禁止 bg 节点在 h5 产物里生成 DOM(`<div>` / `<img>` / inline style 都不行)：bg 只能通过父容器的独立 `.scss` / `.less` / `.css` 文件的 `background-image` 挂载
+- bg 节点的图片由独立样式表按 R08 挂到父容器背景或标记过的绝对装饰层。
 - 禁止跳过步骤 6.0「主 agent 逐叶子 sub-block 单独视觉对比」
 - 禁止 sub-agent 自己派发孙 sub-agent
 - 禁止 sub-agent 在子树扫描时递归到比"自己直接子层"更深的 sub-

@@ -34,6 +34,7 @@ node .claude/skills/pp-d2c-reskin/reskin-slice.mjs \
   ```json
   {
     "generatedAt": "2026-08-11 17:00:00",
+    "backgroundGeometryVersion": 1,
     "mode": "standalone",
     "themes": [{
       "slug": "test13",
@@ -45,17 +46,22 @@ node .claude/skills/pp-d2c-reskin/reskin-slice.mjs \
           "filename": "bg-body.png", "filepath": "static/test13/bg-body.png",
           "renderWidth": 750, "renderHeight": 1050,
           "bboxWidth": 750, "bboxHeight": 1050,
-          "sizeWarning": null }
+          "sizeWarning": null,
+          "background": { "parentNodeId": "211:1", "x": 0, "y": 0, "width": 750, "height": 1050, "mount": "parent" } }
       ]
     }]
   }
   ```
 
+有效的 `bg` 条目写入 `background`。位置是相对于设计父容器左上角的带符号偏移，尺寸使用背景自己的盒。父容器允许且背景超出时，`mount` 为 `overflow`。新导出的 PNG 与背景盒的预期像素尺寸相差超过 2px 时不写 `background`，先核对素材边界。主题对齐模式始终用换肤稿自己的父子节点坐标。
+
+默认保留原始绝对边界。配置 `slice.trimTransparentBackgrounds: true` 后，需要 `python3` 可以加载 Pillow，并仅在减少体积时裁去全透明外边。`background.crop` 以 PNG 像素记录原宽高、裁框原点和尺寸，`background` 的位置和尺寸已换算回设计单位并补偿。裁边不可用时保留原图。详见 H5 R08。
+
 ### 1.3 三层去重
 
 **第一层:sibling matchKey(`--dedupe-siblings`,默认关)**。同父下同名节点(auto-layout 循环卡片)默认**全部切出**;仅在明确知道"循环项刻意重复、切一次即可"时手动开开关,同 `<parent>||<name>` key 只切第一个。
 
-**第二层:list- 同构 sharedFrom(v1.2.6,恒开)**。同一 `list-` 祖先下、`imageRef` 一致、bbox 尺寸一致的多个节点视为同构列表项——**首项落盘,后续项不下载不落盘**,manifest 条目复用首项 `filename/filepath` 并记 `sharedFrom: <首项 nodeId>` + `sharedFromReason: "list-isomorphic"`。业务语义:`.map()` 渲染时都指向同一文件。
+**第二层:list- 同构 sharedFrom(v1.2.6,恒开)**。同一 `list-` 祖先下、`imageRef` 一致、bbox 尺寸一致的多个节点视为同构列表项——**首项落盘,后续项不下载不落盘**,manifest 条目复用首项 `filename/filepath` 并记 `sharedFrom: <首项 nodeId>` + `sharedFromReason: "list-isomorphic"`。业务语义:`.map()` 渲染时都指向同一文件。背景跳过这层推断，精确内容重复时仍可共享位图，几何记录属于每个背景节点。
 
 **第三层:内容 md5 兜底 sharedFrom(恒开,无开关)**。同一次 batch 内,前两层未去重的节点下载完成后在内存里算 md5;**若 md5 已出现过**,第二张不落盘、manifest 条目复用首个 entry 的 `filename/filepath` + 记 `sharedFrom: <首个 nodeId>` + `sharedFromReason: "content-md5"`。业务语义:两张 bit-for-bit 完全一致的位图必然可以共享(md5 冲突概率 2^-64,可忽略)。
 

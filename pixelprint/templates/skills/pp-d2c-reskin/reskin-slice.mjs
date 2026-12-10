@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // reskin-slice.mjs — pp-d2c-reskin skill 主脚本
 //
-// 定位:完全独立的切图 skill,只依赖 Node 18+ 内置能力(fetch),不 spawn 任何兄弟 skill 的脚本。
+// 定位:完全独立的切图 skill,默认只依赖 Node 18+ 内置能力；可选透明裁边使用 Python 3 和 Pillow。
 //
 // 两种工作模式:
 //   1. 有基线(--base <url> 或读到 .d2c-cache/last-page.json):按基线切图清单去每套 --theme 稿子
@@ -20,11 +20,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const CWD = process.cwd()
 const FIGMA_API = 'https://api.figma.com'
 const MAX_RETRIES = 3
+const EXPORT_SCALE = 2
+const TRIM_SCRIPT = fileURLToPath(new URL('./trim-background.py', import.meta.url))
+const MAX_TRIM_BYTES = 30_000_000
 
 // ─── util ───────────────────────────────────────────────────────
 
@@ -170,26 +175,7 @@ async function figmaFetch(pathAndQuery, token) {
   throw lastErr
 }
 
-async function downloadToFile(url, destPath) {
-  let lastErr
-  for (let i = 0; i < MAX_RETRIES; i++) {
-    try {
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`download HTTP ${res.status}`)
-      const buf = Buffer.from(await res.arrayBuffer())
-      ensureDir(path.dirname(destPath))
-      fs.writeFileSync(destPath, buf)
-      return
-    } catch (e) {
-      lastErr = e
-      if (i < MAX_RETRIES - 1) await sleep(Math.pow(2, i) * 1000)
-    }
-  }
-  throw lastErr
-}
-
-// v1.2.7 内容 md5 去重变体:只下载到内存 buffer,由调用方决定"落盘 vs 复用首个 entry"
-// 与 downloadToFile 共享同一份重试策略与错误语义;写盘由主循环里显式 fs.writeFileSync 完成
+// 下载后先按原始 PNG 读尺寸，再决定裁边和复用。
 async function downloadToBuffer(url) {
   let lastErr
   for (let i = 0; i < MAX_RETRIES; i++) {
@@ -214,23 +200,8 @@ async function fetchNodeTree(fileKey, nodeId, token) {
   return doc
 }
 
-// 单节点导出为 PNG,直接落到指定路径
-async function exportImageToPath(fileKey, nodeId, token, destPath, scale = 2) {
-  const q = new URLSearchParams({
-    ids: nodeId,
-    format: 'png',
-    scale: String(scale),
-    use_absolute_bounds: 'true',
-  })
-  const resp = await figmaFetch(`/v1/images/${fileKey}?${q.toString()}`, token)
-  const url = resp.images?.[nodeId]
-  if (!url) throw new Error(`Figma /v1/images 未返回 ${nodeId} 的 URL`)
-  await downloadToFile(url, destPath)
-}
-
-// v1.2.7 内容 md5 去重专用:REST 取 URL → 下载到 buffer,不落盘;
-// 调用方拿到 buffer 后算 md5 决定"命中即丢 buf 复用首个" 或 "未命中则写盘"
-async function exportImageToBuffer(fileKey, nodeId, token, scale = 2) {
+// 单节点按自身绝对边界导出为 PNG
+async function exportImageToBuffer(fileKey, nodeId, token, scale = EXPORT_SCALE) {
   const q = new URLSearchParams({
     ids: nodeId,
     format: 'png',
@@ -243,45 +214,76 @@ async function exportImageToBuffer(fileKey, nodeId, token, scale = 2) {
   return await downloadToBuffer(url)
 }
 
-// 读 PNG 前 24 字节的 IHDR chunk 拿宽高 (纯 Node fs, 无第三方依赖)
-// 用于 v1.1.0 bg 溢出检测: 断言导出的 png 尺寸 ≈ node.absoluteBoundingBox * scale
-function readPngDimensions(pngPath) {
-  const fd = fs.openSync(pngPath, 'r')
-  try {
-    const buf = Buffer.alloc(24)
-    fs.readSync(fd, buf, 0, 24, 0)
-    // PNG signature: 89 50 4E 47 0D 0A 1A 0A + IHDR chunk (length[4] "IHDR" width[4] height[4])
-    if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
-      throw new Error('not a PNG file')
-    }
-    const width = buf.readUInt32BE(16)
-    const height = buf.readUInt32BE(20)
-    return { width, height }
-  } finally {
-    fs.closeSync(fd)
-  }
+function readPngDimensions(buf) {
+  if (buf.length < 24 || buf.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
+      buf.toString('ascii', 12, 16) !== 'IHDR') return null
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  return width && height ? { width, height } : null
 }
 
-// 断言 png 尺寸 ≈ node bbox * scale (容差 4px 覆盖亚像素舍入)
-// 返回 null = 通过; 返回 string = 违规原因
-function assertPngSize(pngPath, node, scale) {
-  if (!node || !node.absoluteBoundingBox) return null
-  const bb = node.absoluteBoundingBox
-  const expectedW = Math.round(bb.width * scale)
-  const expectedH = Math.round(bb.height * scale)
-  let actual
-  try {
-    actual = readPngDimensions(pngPath)
-  } catch (e) {
-    return `PNG 读取失败: ${e.message}`
-  }
+function pngSizeWarning(actual, box) {
+  if (!box) return null
+  if (!actual) return 'PNG 读取失败：文件缺少有效的尺寸'
+  const expectedW = Math.round(box.width * EXPORT_SCALE)
+  const expectedH = Math.round(box.height * EXPORT_SCALE)
   const dx = Math.abs(actual.width - expectedW)
   const dy = Math.abs(actual.height - expectedH)
-  const TOL = 4
-  if (dx > TOL || dy > TOL) {
+  if (dx > 4 || dy > 4) {
     return `png ${actual.width}x${actual.height} 与 node bbox ${expectedW}x${expectedH} 相差 dx=${dx} dy=${dy} (兄弟节点溢出到 renderBounds?)`
   }
   return null
+}
+
+function backgroundGeometry(node, parent, actual) {
+  const box = node.boundingBox
+  const host = parent?.absoluteBoundingBox
+  if (!box || !host || !actual || !(box.width > 0 && box.height > 0 && host.width > 0 && host.height > 0)) return
+  if (![box.x, box.y, box.width, box.height, host.x, host.y, host.width, host.height].every(Number.isFinite)) return
+  if (Math.abs(actual.width - box.width * EXPORT_SCALE) > 2 ||
+      Math.abs(actual.height - box.height * EXPORT_SCALE) > 2) return
+  const x = box.x - host.x
+  const y = box.y - host.y
+  const overflow = x < -0.01 || y < -0.01 || x + box.width > host.width + 0.01 ||
+    y + box.height > host.height + 0.01
+  return {
+    parentNodeId: parent.id,
+    x,
+    y,
+    width: box.width,
+    height: box.height,
+    mount: parent.clipsContent !== true && overflow ? 'overflow' : 'parent',
+  }
+}
+
+function trimBackgroundImage(buf, original, background) {
+  if (buf.length > MAX_TRIM_BYTES) return
+  const result = spawnSync('python3', [TRIM_SCRIPT], {
+    input: buf,
+    timeout: 15_000,
+    maxBuffer: MAX_TRIM_BYTES + 16,
+  })
+  if (result.status !== 0 || result.stdout.length < 40) return
+  const data = result.stdout
+  const x = data.readUInt32BE(0)
+  const y = data.readUInt32BE(4)
+  const width = data.readUInt32BE(8)
+  const height = data.readUInt32BE(12)
+  const image = data.subarray(16)
+  const dimensions = readPngDimensions(image)
+  if (image.length >= buf.length || width !== dimensions?.width || height !== dimensions?.height ||
+      x + width > original.width || y + height > original.height) return
+  return {
+    image,
+    background: {
+      ...background,
+      x: background.x + x * background.width / original.width,
+      y: background.y + y * background.height / original.height,
+      width: width * background.width / original.width,
+      height: height * background.height / original.height,
+      crop: { originalWidth: original.width, originalHeight: original.height, x, y, width, height },
+    },
+  }
 }
 
 // ─── 前缀匹配 + 图层遍历 ─────────────────────────────────────
@@ -302,7 +304,7 @@ function imageRefKeyOf(node) {
   return refs.length ? refs.sort().join(',') : null
 }
 
-function collectSliceNodes(node, prefixes, out = [], pathStack = [], parentName = null, listAncestor = null) {
+function collectSliceNodes(node, prefixes, out = [], pathStack = [], parent = null, listAncestor = null) {
   if (!node) return out
   const name = node.name || ''
   if (isSliceName(name, prefixes)) {
@@ -313,7 +315,8 @@ function collectSliceNodes(node, prefixes, out = [], pathStack = [], parentName 
     out.push({
       id: node.id,
       name,
-      parentName,
+      parentName: parent?.name || null,
+      backgroundParent: isSliceName(name, ['bg']) ? parent : null,
       pathStack: [...pathStack, name],
       renderBounds,
       boundingBox,
@@ -325,7 +328,7 @@ function collectSliceNodes(node, prefixes, out = [], pathStack = [], parentName 
   const childListAncestor = name.startsWith('list-') ? node.id : listAncestor
   if (Array.isArray(node.children)) {
     for (const child of node.children) {
-      collectSliceNodes(child, prefixes, out, [...pathStack, name], name, childListAncestor)
+      collectSliceNodes(child, prefixes, out, [...pathStack, name], node, childListAncestor)
     }
   }
   return out
@@ -411,6 +414,7 @@ async function main() {
 
   const config = JSON.parse(fs.readFileSync(path.join(projectRoot, 'pp-d2c.config.json'), 'utf8'))
   const assetsDir = (config.images?.assetsDir || 'static/').replace(/^\//, '')
+  const trimTransparentBackgrounds = config.slice?.trimTransparentBackgrounds === true
 
   const token = loadFigmaToken(projectRoot, config)
   if (!token) die('FIGMA_TOKEN 未配置,请在项目根 .env 写 FIGMA_TOKEN=xxx')
@@ -519,6 +523,10 @@ async function main() {
 
     // 决定这套稿子要切哪些位
     let sliceItems, missNames = []
+    const selfList = collectSliceNodes(themeDoc, args.prefixes)
+    const backgrounds = new Map(selfList
+      .filter(node => node.backgroundParent)
+      .map(node => [node.id, node]))
 
     if (hasBase) {
       // 建换肤稿匹配表:同 matchKey 下的多个节点按遍历顺序收成数组
@@ -560,7 +568,6 @@ async function main() {
       }
     } else {
       // standalone:直接扫当前稿子;同结构 dedup 受 --dedupe-siblings 控制
-      const selfList = collectSliceNodes(themeDoc, args.prefixes)
       let dedupedSelf = selfList
       if (args.dedupeSiblings) {
         const seenKeys = new Set()
@@ -600,9 +607,11 @@ async function main() {
     for (const item of sliceItems) {
       // 同 list- 容器内 imageRef+bbox 尺寸一致的非首项:不再导出,清单条目复用首项文件并记 sharedFrom;
       // 无 list- 祖先或无 imageRef 时不去重(保守,多切不丢)——默认路径零行为变化
-      const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null
-      const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null
-      const groupKey = item.listAncestor && item.imageRefKey && bbW != null
+      const bgNode = backgrounds.get(item.nodeId)
+      const box = bgNode?.boundingBox || item.boundingBox
+      const bbW = box ? Math.round(box.width) : null
+      const bbH = box ? Math.round(box.height) : null
+      const groupKey = !isSliceName(item.name, ['bg']) && item.listAncestor && item.imageRefKey && bbW != null
         ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}` : null
       if (groupKey && listShared.has(groupKey)) {
         const first = listShared.get(groupKey)
@@ -627,7 +636,18 @@ async function main() {
       const destAbs = path.join(outDirAbs, `${item.filename}.png`)
       try {
         // v1.2.7 改为"下载到 buffer → 算 md5 → 决定落盘 or 复用" 的两步式
-        const buf = await exportImageToBuffer(themeFileKey, item.nodeId, token)
+        let buf = await exportImageToBuffer(themeFileKey, item.nodeId, token)
+        const actual = readPngDimensions(buf)
+        const warn = pngSizeWarning(actual, box)
+        if (warn) {
+          console.log(`    ⚠️  尺寸告警: ${warn}`)
+          sizeWarnings.push({ nodeId: item.nodeId, name: item.name, reason: warn })
+        }
+        let background = bgNode && backgroundGeometry(bgNode, bgNode.backgroundParent, actual)
+        if (background && trimTransparentBackgrounds) {
+          const trimmed = trimBackgroundImage(buf, actual, background)
+          if (trimmed) ({ image: buf, background } = trimmed)
+        }
         const md5 = crypto.createHash('md5').update(buf).digest('hex')
 
         // 内容 md5 兜底去重:同批次内不同 nodeId 拉回同一份位图 → 复用首个 entry,不再写第二份物理文件
@@ -645,31 +665,22 @@ async function main() {
             renderHeight: first.renderHeight,
             bboxWidth: bbW,      // 用当前 item 自己的 bbox(下游按 nodeId 读,不用 first 的)
             bboxHeight: bbH,
-            sizeWarning: null,
+            sizeWarning: warn,
+            ...(background ? { background } : {}),
             sharedFrom: first.nodeId,
             sharedFromReason: 'content-md5',
           })
           continue
         }
 
-        // md5 未命中 → 落盘(等价于旧路径的 exportImageToPath 效果)
+        // md5 未命中 → 落盘
         ensureDir(path.dirname(destAbs))
         fs.writeFileSync(destAbs, buf)
         const destRel = path.relative(projectRoot, destAbs)
-        const rb = item.renderBounds
-        // aligned-to-base 场景下 item.renderBounds 未透传(用的是换肤稿节点),不打 render 尺寸
+        const rb = bgNode?.renderBounds || item.renderBounds
         const rTag = rb ? `  render=${Math.round(rb.width)}x${Math.round(rb.height)}` : ''
         console.log(`  · hit   ${item.name}  →  ${destRel}   (nodeId=${item.nodeId}${rTag})`)
         hits.push({ name: item.name, path: destRel })
-
-        // v1.1.0 bg 溢出检测: png 尺寸应 ≈ node bbox × scale
-        // 主要针对 bg-* 前缀: 如果 Figma 把兄弟节点溢出烤进 png, png 尺寸会明显大于 bbox
-        const pseudoNode = item.boundingBox ? { absoluteBoundingBox: item.boundingBox } : null
-        const warn = pseudoNode ? assertPngSize(destAbs, pseudoNode, 2) : null
-        if (warn) {
-          console.log(`    ⚠️  尺寸告警: ${warn}`)
-          sizeWarnings.push({ nodeId: item.nodeId, name: item.name, reason: warn })
-        }
 
         const entry = {
           nodeId: item.nodeId,
@@ -679,9 +690,10 @@ async function main() {
           filepath: destRel,
           renderWidth: rb ? Math.round(rb.width) : null,
           renderHeight: rb ? Math.round(rb.height) : null,
-          bboxWidth: item.boundingBox ? Math.round(item.boundingBox.width) : null,
-          bboxHeight: item.boundingBox ? Math.round(item.boundingBox.height) : null,
-          sizeWarning: warn || null,
+          bboxWidth: bbW,
+          bboxHeight: bbH,
+          sizeWarning: warn,
+          ...(background ? { background } : {}),
         }
         manifestEntries.push(entry)
         if (groupKey) listShared.set(groupKey, entry)
@@ -726,6 +738,7 @@ async function main() {
     } catch { /* 无 config 按需确认 */ }
     const manifest = {
       generatedAt: stamp,
+      backgroundGeometryVersion: 1,
       mode: hasBase ? 'aligned-to-base' : 'standalone',
       themes: reports
         .filter(r => !r.error)

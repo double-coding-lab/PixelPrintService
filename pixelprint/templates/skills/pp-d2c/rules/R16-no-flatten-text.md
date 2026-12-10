@@ -28,7 +28,7 @@
   - TEXT 子节点 → `<span>` / `<p>` 展开
   - `btn-` 子节点 → `<button>` + CSS 化
   - `img-` 子节点 → `<img>` 引用切图
-  - `bg-` 子节点 → 挂父容器 `background-image`
+  - `bg-` 子节点 → 按 R08 写背景尺寸、偏移和挂载方式
   - 无前缀装饰性 vector 子树 → 走 R03 隐式切图
 
 **assets.txt 端**:

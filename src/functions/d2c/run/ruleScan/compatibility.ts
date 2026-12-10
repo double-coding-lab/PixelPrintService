@@ -2,13 +2,13 @@
 export const RULE_SOURCE_SHA256: Record<string, Record<string, string>> = {
   h5: {
     'R01-fixed-position.md': '82fb6f27529e862bc7f8a0c976c4fc80da713198c32ef5198167bb789c234973',
-    'R02-fills-image.md': '9258214a50039ff968bfae1b434ef62fa2df2684bbf0d2a8309c6e5b5edfed6d',
+    'R02-fills-image.md': 'cb683dff2b015dd19777d2cd70e674d5b1592a4de794a0995c3ead9a9cf6ee3c',
     'R03-implicit-image.md': '55d5ed270206784c76cba7979e5c3f13c027bebd000f2ca0367098d08c594b12',
     'R04-text-gradient.md': '79b0c980be0f5cabe2d54745f718d5379f7a0f871b6fdc491200aa0985441b74',
     'R05-space-between.md': 'd31f55efe6837bec3631b0d41820d638bb8dced778fe85bde53af3bf5daf7d87',
     'R06-text-solid-last.md': 'b29920c7ec9d3681cd6ef707df732a2e4963c968d650ff20c663e53f604accb2',
     'R07-multi-fills.md': 'd7c3a7cff4196e71f4ef76df57960dbfe79ed5e3bb20ae3d4788252ced708562',
-    'R08-bg-landing-form.md': '95e3ff47ef5ed0a80d096287550c089743298b428df6507575cfe83a1fdf925a',
+    'R08-bg-landing-form.md': '46cb244fafa3007b562cb1ea3ffff580c36bc3a93fbf37d967347c3c1818468a',
     'R09-btn-bgc-取值.md': '7509d7e9d6a032754305a2eb6a927697d03e534f61d386e68e6f0331aa3f1d1d',
     'R10-no-fake-solid-color.md':
       '1d33af9bd9532148d3018564a228b7d8d3c6b6f1df5ebbe80d9f2122b98edfc3',
@@ -18,7 +18,7 @@ export const RULE_SOURCE_SHA256: Record<string, Record<string, string>> = {
     'R13-unit-scale.md': 'f54bd68bea48454860c7e62a24f855b3ea5a562d3d065fb2e39d5d9c7c327b07',
     'R14-fixed-z-index.md': 'f0f5a2716b30cc8f2c5c78c1ab7feef043869af95ef235dc139ea4156ab36df3',
     'R15-同构 map 渲染.md': 'a7fe9d2f8dcff7f8eef174603844e6800babd03163f58ae43eded974419af341',
-    'R16-no-flatten-text.md': '920cd42a68615f40295bdc2577d882e61c22722193ee43c4a168eba7567048af',
+    'R16-no-flatten-text.md': 'f20ef09a65c07a0543c9d1dfb15d77898bd58eecc61ff991ae52c6673edfe62a',
     'R17-no-baked-dom.md': '140aef8620e15e8a9c0e19557c598a8fac8cda4008fd0c5ef52461da45e4b8bb',
     'R18-flex-direction.md': '1610eeb1d3ed9e705272a4cf6102a70eb978b1a81371bf7c094068b5bc5ff317',
     'R19-padding.md': 'ddc40cfbc3f042696720129960e7617f5323a6feff22dfb846fcea9c6fe855db',
@@ -27,7 +27,7 @@ export const RULE_SOURCE_SHA256: Record<string, Record<string, string>> = {
     'R22-empty-visual-btn.md': '6b0d40695a7578bb60ddf151004c575edd04e3c7fb312d3befcf747c017cd814',
     'R23-size-fidelity.md': '5c989744713d1db5b65a0d344d1fabdc6ca89c428bb36899830623b826bb9392',
     'R24-baseline-align.md': '0511662e4c2295cbd147f6d134f900c5126152aab97229992ab219aea8f10834',
-    'README.md': '89126532b54f51ddbe379e7e39dba8e8e432828f10c3330848d5890215f6f512',
+    'README.md': '530a9db3ee70ad7e47058e2cb75f0bfb8acaca41ff1b3f1b00cd6d64ea47e422',
   },
   rn: {
     'R01-fixed-position.md': 'f06d6e3ba6834e464f28e0d1a63316d8b526a54cae46ceb3fde79fee27af1096',

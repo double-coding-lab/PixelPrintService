@@ -24,7 +24,7 @@
 - (b) 父容器 `<div className={styles.foo} data-node-id="{id}"></div>`(后台图,配合 SCSS background)
 
 **SCSS 端** (方式 b 时):
-- `.foo { background-image: url("...xxx.png"); background-size: cover|100% 100%; }`
+- CSS 通过 `background-image` 引用切图；bg 节点的实际尺寸和偏移按 R08。
 
 **反例扫描**:
 - assets.txt 缺记录 → violation

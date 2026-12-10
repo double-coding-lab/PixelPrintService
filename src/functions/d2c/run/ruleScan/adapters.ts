@@ -113,7 +113,7 @@ const H5_EXPECTED: Record<string, string> = {
   R04: '文字用 span 承载真实渐变/图案；background 后设置 background-clip: text、-webkit-background-clip: text、color: transparent。',
   R05: '父容器 display:flex，按主轴设置方向，justify-content:space-between，align-items:center；不用 margin:auto 模拟。',
   R07: '保留每层可见 fills；CSS background 图层与 Figma 顺序相反，保留颜色、透明度和混合方式。',
-  R08: '背景切图写父容器 background-image + background-size；父挂背景 nodeId，不单独生成 img/空 div/伪元素。',
+  R08: '按切图清单 background 的尺寸及有符号偏移出码；mount=parent 写父容器 background-image、background-position 和 background-size，mount=overflow 按 R08 用标记过的绝对装饰层。',
   R09: '按钮 background 取 bgc 子层全部真实 fills 的渐变，不编造色或用纯色替代。',
   R11: '模型判断 CSS 可表达性；复杂几何无法表达则整体切图，简单矩形/圆形用 CSS。',
   R12: 'flat 合并后检查类名冲突，使用 block 语义前缀；独立 CSS Modules 隔离时豁免。',

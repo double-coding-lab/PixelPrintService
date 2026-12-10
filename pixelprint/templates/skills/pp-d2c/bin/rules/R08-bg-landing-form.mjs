@@ -4,7 +4,7 @@
 //   - jsx: <img ... src=".../bg-..." ... />  或  <img ... src=".../bg.<ext>" ... />
 //   - jsx: style={{ ... background... }}
 //   - jsx: className="...-bg..." 里空 div (无 children) 且挂 bg
-//   - scss: ::before / ::after { ... background-image ... }
+//   - scss: only explicitly marked, visible overflow may use an absolute decoration layer.
 
 export const id = 'R08';
 export const name = 'bg-landing-form';
@@ -52,20 +52,53 @@ export function check({ cache, product, config, classMap }) {
     }
   }
 
-  // scss 反向扫 ::before / ::after 挂 background-image
+  // A dedicated layer needs real design evidence, an owning element, and a non-interactive style.
   for (const s of product.style) {
-    // 简易: 检索 ::before { ... background-image ... } 块
-    const pseudoRe = /::(before|after)\s*\{([\s\S]*?)\}/g;
-    let m;
-    while ((m = pseudoRe.exec(s.content)) !== null) {
-      if (/background-image\s*:/i.test(m[2]) || /background\s*:[^;]*url\(/i.test(m[2])) {
-        const idx = s.content.slice(0, m.index).split('\n').length;
-        violations.push(mkV(id, s.rel, idx, m[0].slice(0, 200), `::${m[1]} 挂 background-image 应改为父节点直接 background`, bgNodes[0]));
-      }
+    const pseudoRe = /([^{};]+)::(before|after)\s*\{([^{}]*)\}/g;
+    for (const m of s.content.matchAll(pseudoRe)) {
+      const [, selector, pseudo, body] = m;
+      if (!/background-image\s*:/i.test(body) && !/background\s*:[^;]*url\(/i.test(body))
+        continue;
+      const marker = /^\s*\[data-d2c-background-layer=(["'])([^"']+)\1\]\s*$/.exec(
+        selector.replace(/\/\*[\s\S]*?\*\//g, ''),
+      );
+      const nodeId = marker?.[2];
+      const node = nodeId && cache.nodes[nodeId];
+      const parent = node?._parentId && cache.nodes[node._parentId];
+      const owner = nodeId && product.jsx.some((file) =>
+        [...file.content.matchAll(/data-d2c-background-layer=(["'])([^"']+)\1/g)]
+          .some((attribute) => attribute[2] === nodeId),
+      );
+      if (
+        pseudo === 'before' &&
+        owner &&
+        bgNodes.some((bg) => bg.nodeId === nodeId) &&
+        !node._hidden &&
+        !node._inBakedSubtree &&
+        overflowsWithoutClipping(node, parent) &&
+        /(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i.test(body) &&
+        /(?:^|;)\s*pointer-events\s*:\s*none\s*(?:;|$)/i.test(body) &&
+        /(?:^|;)\s*content\s*:\s*(?:""|'')\s*(?:;|$)/i.test(body)
+      ) continue;
+      violations.push(mkV(
+        id, s.rel, s.content.slice(0, m.index).split('\n').length, m[0].slice(0, 200),
+        '只有设计允许可见溢出的真实背景可用标记过的绝对 ::before 装饰层；其余按设计尺寸与偏移挂父背景',
+        bgNodes.find((bg) => bg.nodeId === nodeId) ?? bgNodes[0],
+      ));
     }
   }
 
   return violations;
+}
+
+function overflowsWithoutClipping(node, parent) {
+  const child = node.absoluteBoundingBox;
+  const host = parent?.absoluteBoundingBox;
+  if (!child || !host || parent.clipsContent === true) return false;
+  const x = child.x - host.x;
+  const y = child.y - host.y;
+  return x < -0.01 || y < -0.01 || x + child.width > host.width + 0.01 ||
+    y + child.height > host.height + 0.01;
 }
 
 function mkV(rule, file, line, snippet, expected, bgNode) {
