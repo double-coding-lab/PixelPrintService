@@ -1,0 +1,66 @@
+test/plazaFork.test.ts
+  s_f084de538b079d::t_a8996845c69609 43-44,170-179,1006-1255
+test/versionFileSnapshots.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-95
+test/helpers/sessionStore.ts
+  s_f084de538b079d::t_a8996845c69609 118,120-133,143,167,345-358,361-362
+test/firstGenerationVersion.test.ts
+  s_f084de538b079d::t_a8996845c69609 94,104,112,115,140,162-200,202-203,206,226
+test/runSettlementHooks.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-111
+test/sharingRoutes.test.ts
+  s_f084de538b079d::t_a8996845c69609 491-513
+test/versionCapture.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-413
+test/versionRetention.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-554
+test/versionService.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-699
+test/sessionBranchesBrowser.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-539
+test/sessionMessages.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-437
+test/sessionImageFeedback.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-274
+test/versionUi.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-450
+test/toolHistoryRecovery.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-524
+test/storageDelete.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-306
+test/interruptedRun.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-116
+test/sessionMessageContinuation.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-438
+test/messageQueue.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-480
+test/contentPreview.test.ts
+  s_f084de538b079d::t_a8996845c69609 246-277
+test/helpers/sqlExpression.ts
+  s_f084de538b079d::t_a8996845c69609 8-34
+test/queueHistoryMetadata.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-151
+test/sessionDraft.test.ts
+  s_f084de538b079d::t_a8996845c69609 3-7,153-233
+  s_f084de538b079d::t_6a6e9f8079ddcd 234
+test/versionSnapshots.test.ts
+  s_f084de538b079d::t_a8996845c69609 1-450
+test/sessionDraftBrowser.test.ts
+  s_f084de538b079d::t_a8996845c69609 49,61,133-134,243
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "780575fbd6f75c8a617b2221fe07ecc7e2e63948",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
