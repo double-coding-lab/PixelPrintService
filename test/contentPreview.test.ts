@@ -243,6 +243,38 @@ test('版本预览从冻结version_file引用解析正文，保持版本公开�
   );
 });
 
+test('自动版本后台构建不续期，取票才续期，到期后旧预览票据也不可读取', async (t) => {
+  const f = await fixture(t);
+  const expiresAt = Date.now() + 60_000;
+  const version = {
+    versionId: 'version-auto',
+    sessionId: f.id,
+    workspaceId: 'workspace-a',
+    clientRequestId: 'auto:run:preview',
+    createdAt: new Date(),
+    status: 'ready',
+    target: 'h5',
+    archiveObject: { fileName: 'source.zip' },
+    sourceFileRevision: 1,
+    manifestHash: 'frozen',
+    resourceRevisionId: 'resource-a',
+    configSnapshot: { config: {}, retention: { permanent: false, expiresAt } },
+  };
+  f.tables.D2cVersion.push(version);
+  f.tables.D2cVersionFile.push({ ...f.tables.D2cFile[0], versionId: version.versionId });
+  const queued = await f.preview.create(userId, version.versionId, entryPath);
+  await f.preview.work(new AbortController().signal);
+  await f.preview.get(userId, queued.previewId);
+  assert.equal(version.configSnapshot.retention.expiresAt, expiresAt);
+  const ticket = await f.preview.ticket(userId, queued.previewId);
+  assert.ok(version.configSnapshot.retention.expiresAt > expiresAt);
+  version.configSnapshot.retention.expiresAt = Date.now() - 1;
+  await assert.rejects(
+    f.preview.asset('h5', queued.previewId, ticket.url.split('/')[3], 'index.html'),
+    { reason: 'VERSION_EXPIRED' },
+  );
+});
+
 test('未装配runtime的旧inline快照及空字符串继续构建与编辑', async (t) => {
   const f = await fixture(t, false);
   const empty = {

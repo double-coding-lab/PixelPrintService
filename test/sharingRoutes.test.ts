@@ -488,3 +488,26 @@ test('作品未知故障提供排查编号并记录脱敏根因，权限错误�
   assert.equal(missing.json().data.requestId, undefined);
   assert.deepEqual(denied.logs, []);
 });
+
+test('历史分支只接收单一固定起点，不允许客户端提交文件或对话边界', async (t) => {
+  const f = await forkRouteFixture();
+  t.after(() => f.app.close());
+  const req = { ...forkRequest, headers, url: '/api/d2c/sessions/source-session/fork' };
+  for (const selector of [{ versionId: 'frozen-version' }, { beforeMessageId: 'source-message' }]) {
+    const response = await f.app.inject({ ...req, payload: { ...req.payload, ...selector } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(f.calls.at(-1)?.[3], { ...req.payload, ...selector });
+  }
+  for (const extra of [
+    { versionId: 'one', beforeMessageId: 'two' },
+    { versionId: '../another-session' },
+    { beforeMessageId: '' },
+    { throughSeq: 300 },
+    { configSnapshot: { chatContext: { throughSeq: 300 } } },
+    { files: [{ content: 'forged' }] },
+  ]) {
+    const response = await f.app.inject({ ...req, payload: { ...req.payload, ...extra } });
+    assert.equal(response.statusCode, 422, response.body);
+  }
+  assert.equal(f.calls.length, 2);
+});

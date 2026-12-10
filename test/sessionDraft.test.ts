@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSessionDraft } from '../web/src/workspace/sessionDraft';
+import {
+  createSessionDraft,
+  saveForkAttachments,
+  saveForkDraft,
+} from '../web/src/workspace/sessionDraft';
 
 function fixture() {
   const values = new Map<string, string>();
@@ -145,4 +149,86 @@ test('普通HTTP环境缺少randomUUID时仍可输入、恢复和成功清理草
     if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
     else Reflect.deleteProperty(globalThis, 'crypto');
   }
+});
+
+test('分支原文导航前保存，只有对应actor/会话可读取且不覆盖身份加载时输入', () => {
+  const { storage, open } = fixture();
+  saveForkDraft('alice', 'w1', 'fork', '原需求\nhttps://example.com', () => storage);
+  assert.equal(open('bob', 'w1', 'fork').text, '');
+  assert.equal(open('alice', 'w1', 'fork').text, '原需求\nhttps://example.com');
+  assert.equal(open('alice', 'w1', 's1').text, '');
+  saveForkDraft('alice', 'w1', 'typing', '原需求', () => storage);
+  const typing = createSessionDraft('w1', 'typing', () => storage);
+  typing.setText('新输入');
+  typing.bindActor('alice');
+  assert.equal(typing.text, '新输入');
+  saveForkDraft('', 'w1', 'anonymous', '不能存储', () => storage);
+  assert.equal(open('alice', 'w1', 'anonymous').text, '');
+});
+
+test('浏览器存储禁用时，分支草稿仍按actor在内存中交接一次', () => {
+  const disabled = () => {
+    throw new Error('disabled');
+  };
+  saveForkDraft('alice', 'w', 'fork-memory', '保留原文', disabled);
+  const bob = createSessionDraft('w', 'fork-memory', disabled);
+  bob.bindActor('bob');
+  assert.equal(bob.text, '');
+  const alice = createSessionDraft('w', 'fork-memory', disabled);
+  alice.bindActor('alice');
+  assert.equal(alice.text, '保留原文');
+  const next = createSessionDraft('w', 'fork-memory', disabled);
+  next.bindActor('alice');
+  assert.equal(next.text, '');
+});
+
+test('分支附件只在actor/工作区/会话内存交接，不写storage也不被未知身份取走', () => {
+  const { storage, values, open } = fixture();
+  const image = {
+    attachmentId: 'new-image',
+    url: '/api/d2c/sessions/attachment-fork/attachments/new-image',
+    mimeType: 'image/png',
+    width: 1,
+    height: 1,
+    size: 10,
+  };
+  saveForkDraft('alice', 'w1', 'attachment-fork', '', () => storage);
+  saveForkAttachments('alice', 'w1', 'attachment-fork', [image]);
+  const unknown = createSessionDraft('w1', 'attachment-fork', () => storage);
+  assert.deepEqual(unknown.attachments, []);
+  assert.deepEqual(unknown.takeAttachments(), []);
+  assert.deepEqual(open('bob', 'w1', 'attachment-fork').takeAttachments(), []);
+  assert.deepEqual(open('alice', 'other', 'attachment-fork').takeAttachments(), []);
+  assert.deepEqual(open('alice', 'w1', 'other').takeAttachments(), []);
+  const correct = open('alice', 'w1', 'attachment-fork');
+  correct.setText('后来输入不覆盖');
+  assert.deepEqual(correct.takeAttachments(), [image]);
+  assert.deepEqual(correct.takeAttachments(), []);
+  assert.equal(correct.text, '后来输入不覆盖');
+  assert.ok(![...values.values()].join('').includes('new-image'));
+  assert.ok(![...values.values()].join('').includes('/attachments/'));
+  saveForkAttachments('', 'w1', 'attachment-fork', [image]);
+  assert.deepEqual(correct.attachments, []);
+});
+
+test('图文分支同时交接原文与截图，领取附件不改写文本草稿', () => {
+  const { storage, open, values } = fixture();
+  const text = '按这张截图调整标题\nhttps://example.com';
+  const image = {
+    attachmentId: 'graph-copy',
+    url: '/api/d2c/sessions/graph-fork/attachments/graph-copy',
+    mimeType: 'image/png',
+    width: 20,
+    height: 30,
+    size: 100,
+  };
+  saveForkDraft('alice', 'w1', 'graph-fork', text, () => storage);
+  saveForkAttachments('alice', 'w1', 'graph-fork', [image]);
+  const draft = open('alice', 'w1', 'graph-fork');
+  assert.equal(draft.text, text);
+  assert.deepEqual(draft.takeAttachments(), [image]);
+  assert.equal(draft.text, text);
+  draft.setText('修改后的需求');
+  assert.equal(open('alice', 'w1', 'graph-fork').text, '修改后的需求');
+  assert.ok(![...values.values()].join('').includes('graph-copy'));
 });

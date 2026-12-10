@@ -40,6 +40,8 @@ function fixture() {
     clientRequestId: randomUUID(),
   };
   const tables: Record<string, Row[]> = {
+    D2cVersion: [],
+    D2cVersionFile: [],
     D2cSessionShare: [{ shareId, sessionId: 'source-session', enabled: true }],
     D2cWorkspace: [
       { workspaceId: 'source-workspace', createdUserId: 'author', teamId: null },
@@ -165,7 +167,16 @@ function fixture() {
       {
         async findOne(options: Row) {
           queries.push({ table, operation: 'findOne', options });
-          return select(table, { ...options, limit: 1 })[0] ?? null;
+          const row = select(table, { ...options, limit: 1 })[0] ?? null;
+          if (row && table === 'D2cVersion')
+            row.update = async (values: Row) => {
+              Object.assign(
+                tables[table].find((value) => value.versionId === row.versionId)!,
+                values,
+              );
+              Object.assign(row, values);
+            };
+          return row;
         },
         async findAll(options: Row) {
           queries.push({ table, operation: 'findAll', options });
@@ -991,4 +1002,255 @@ test('a retry after branch deletion cannot recreate it or return an unusable ses
   await assert.rejects(f.direct(), rejects(409, 'FORK_DELETED'));
   const next = await f.direct({ clientRequestId: randomUUID() });
   assert.notEqual(next.sessionId, first.sessionId);
+});
+
+/** 版本保存独立文件行；源会话随后变化不能参与历史分支的输入。 */
+function pinnedVersion(
+  f: ReturnType<typeof fixture>,
+  boundary: 'before' | 'after',
+  throughSeq: number,
+  messageId?: string,
+) {
+  const versionId = randomUUID();
+  const row = {
+    versionId,
+    sessionId: 'source-session',
+    workspaceId: 'source-workspace',
+    clientRequestId: messageId ? `auto:before:${messageId}` : `auto:run:${randomUUID()}`,
+    status: 'ready',
+    target: 'h5',
+    sourceFileRevision: 2,
+    createdAt: new Date(),
+    manifestHash: sha('[]'),
+    configSnapshot: {
+      chatContext: {
+        boundary,
+        throughSeq,
+        ...(messageId ? { messageId } : {}),
+        figmaUrl: 'https://figma.com/design/frozen-design',
+      },
+    },
+  };
+  f.tables.D2cVersion.push(row);
+  return row;
+}
+
+function frozenFile(f: ReturnType<typeof fixture>, versionId: string, content: string) {
+  f.tables.D2cVersionFile.push({
+    versionId,
+    path: 'src/App.tsx',
+    pathHash: sha('src/App.tsx'),
+    kind: 'source',
+    content,
+    objectLocator: null,
+    mimeType: 'text/plain',
+    size: Buffer.byteLength(content),
+    sha256: sha(content),
+  });
+  const version = f.tables.D2cVersion.find((row) => row.versionId === versionId)!;
+  version.manifestHash = sha(
+    JSON.stringify(
+      f.tables.D2cVersionFile.filter((row) => row.versionId === versionId)
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+        .map((row) => [row.path, row.kind, row.size, row.sha256]),
+    ),
+  );
+}
+
+test('版本分支从冻结文件与固定聊天序号恢复，来源后续更新不污染产物', async () => {
+  const f = accessibleFixture();
+  f.file('src/App.tsx', 'latest page must not be copied');
+  f.message(1, 'older requirement');
+  f.message(2, 'older response');
+  f.message(3, 'newer response must not be copied');
+  const version = pinnedVersion(f, 'after', 2);
+  frozenFile(f, version.versionId, 'frozen page');
+  f.beforeTransaction(() => {
+    f.tables.D2cSession[0].fileRevision = 30;
+    f.tables.D2cSession[0].timelineSeq = 40;
+    f.tables.D2cSession[0].figmaUrl = 'https://figma.com/design/newer';
+  });
+  const result = await f.direct({ versionId: version.versionId });
+  const files = f.tables.D2cFile.filter((row) => row.sessionId === result.sessionId);
+  assert.deepEqual(
+    files.map((row) => row.content),
+    ['frozen page'],
+  );
+  const messages = f.tables.D2cTimeline.filter((row) => row.sessionId === result.sessionId);
+  assert.deepEqual(
+    messages.slice(1).map((row) => row.displayPayload.text),
+    ['older requirement', 'older response'],
+  );
+  assert.equal(messages[0].sdkItem.forkSource.versionId, version.versionId);
+  assert.equal(
+    f.tables.D2cSession.find((row) => row.sessionId === result.sessionId)!.figmaUrl,
+    'https://figma.com/design/frozen-design',
+  );
+});
+
+test('用户消息分支恢复发送前基线，原消息只返回可编辑草稿，幂等重试不重复建会话', async () => {
+  const f = accessibleFixture();
+  f.file('src/App.tsx', 'newest page');
+  f.message(1, 'first request');
+  f.message(2, 'first reply');
+  const selected = f.message(3, 'change color to blue', {
+    displayPayload: { role: 'user', text: 'change color to blue' },
+  });
+  f.message(4, 'blue page delivered');
+  const version = pinnedVersion(f, 'before', 2, selected.messageId);
+  frozenFile(f, version.versionId, 'before blue page');
+  const first = await f.direct({ beforeMessageId: selected.messageId });
+  const retry = await f.direct({ beforeMessageId: selected.messageId });
+  assert.deepEqual(retry, first);
+  assert.equal(first.draftMessage, 'change color to blue');
+  assert.equal(f.tables.D2cSession.length, 2);
+  const history = f.tables.D2cTimeline.filter((row) => row.sessionId === first.sessionId);
+  assert.deepEqual(
+    history.slice(1).map((row) => row.displayPayload.text),
+    ['first request', 'first reply'],
+  );
+  assert.equal(
+    f.tables.D2cFile.find((row) => row.sessionId === first.sessionId)!.content,
+    'before blue page',
+  );
+  assert.equal(f.tables.D2cRun.length, 1, '创建分支不执行模型或继承旧run');
+});
+
+test('首条消息的真实空基线可分支；历史缺少快照不能用最新代码冒充', async () => {
+  const f = accessibleFixture();
+  f.file('src/App.tsx', 'latest source');
+  const first = f.message(1, 'first request');
+  await assert.rejects(
+    f.direct({ beforeMessageId: first.messageId }),
+    rejects(409, 'BASELINE_UNAVAILABLE'),
+  );
+  pinnedVersion(f, 'before', 0, first.messageId);
+  const result = await f.direct({ beforeMessageId: first.messageId });
+  assert.equal(result.fileRevision, 0);
+  assert.equal(result.draftMessage, 'first request');
+  assert.equal(f.tables.D2cFile.filter((row) => row.sessionId === result.sessionId).length, 0);
+});
+
+test('版本来源与历史边界必须匹配，版本删除或撤权时创建整体回滚', async () => {
+  for (const axis of ['wrong-session', 'no-history', 'deleted', 'permission']) {
+    const f = accessibleFixture();
+    f.file();
+    const version = pinnedVersion(f, 'after', 0);
+    frozenFile(f, version.versionId, 'frozen');
+    if (axis === 'wrong-session') version.sessionId = 'another-session';
+    if (axis === 'no-history') version.configSnapshot = {} as never;
+    if (axis === 'deleted')
+      f.beforeTransaction(() => {
+        f.tables.D2cVersion.length = 0;
+      });
+    if (axis === 'permission')
+      f.beforeTransaction(() => {
+        f.tables.D2cTeamMember.length = 0;
+      });
+    await assert.rejects(f.direct({ versionId: version.versionId }));
+    assert.equal(f.tables.D2cSession.length, 1);
+    assert.equal(f.tables.D2cFile.filter((row) => row.sessionId !== 'source-session').length, 0);
+  }
+});
+
+test('多条消息共享同一产物快照，各自只记录版本引用与独立聊天截止位置', async () => {
+  const f = accessibleFixture();
+  f.file('src/App.tsx', 'latest must not leak');
+  f.message(1, 'first request');
+  f.message(2, 'same page');
+  const version = pinnedVersion(f, 'after', 2);
+  frozenFile(f, version.versionId, 'shared frozen page');
+  const beforeOne = f.message(3, 'explain this page', {
+    displayPayload: { role: 'user', text: 'explain this page' },
+    sdkItem: { branchBaseline: { versionId: version.versionId, throughSeq: 2 } },
+  });
+  f.message(4, 'explanation only');
+  const beforeTwo = f.message(5, 'change this page', {
+    displayPayload: { role: 'user', text: 'change this page' },
+    sdkItem: { branchBaseline: { versionId: version.versionId, throughSeq: 4 } },
+  });
+  const one = await f.direct({ beforeMessageId: beforeOne.messageId });
+  const two = await f.direct({
+    beforeMessageId: beforeTwo.messageId,
+    clientRequestId: randomUUID(),
+  });
+  assert.equal(f.tables.D2cVersion.length, 1);
+  assert.equal(f.tables.D2cVersionFile.length, 1);
+  assert.deepEqual(
+    f.tables.D2cFile.filter((row) => row.sessionId !== 'source-session').map((row) => row.content),
+    ['shared frozen page', 'shared frozen page'],
+  );
+  assert.deepEqual(
+    f.tables.D2cTimeline.filter((row) => row.sessionId === one.sessionId)
+      .slice(1)
+      .map((row) => row.displayPayload.text),
+    ['first request', 'same page'],
+  );
+  assert.deepEqual(
+    f.tables.D2cTimeline.filter((row) => row.sessionId === two.sessionId)
+      .slice(1)
+      .map((row) => row.displayPayload.text),
+    ['first request', 'same page', 'explain this page', 'explanation only'],
+  );
+  assert.equal(two.draftMessage, 'change this page');
+});
+
+test('到期或手删基线不能从旧消息分支，也不能借用最新产物恢复', async () => {
+  for (const reason of ['VERSION_EXPIRED', 'VERSION_DELETED']) {
+    const f = accessibleFixture();
+    f.file('src/App.tsx', 'latest source');
+    const version = pinnedVersion(f, 'after', 0);
+    frozenFile(f, version.versionId, 'old source');
+    const message = f.message(1, 'retry old request', {
+      displayPayload: { role: 'user', text: 'retry old request' },
+      sdkItem: { branchBaseline: { versionId: version.versionId, throughSeq: 0 } },
+    });
+    Object.assign(version, {
+      ...(reason === 'VERSION_DELETED' ? { status: 'failed', error: { reason } } : {}),
+      configSnapshot: {
+        ...version.configSnapshot,
+        retention: { permanent: false, expiresAt: Date.now() - 1 },
+      },
+    });
+    await assert.rejects(f.direct({ beforeMessageId: message.messageId }), rejects(410, reason));
+    assert.equal(f.tables.D2cSession.length, 1);
+    assert.equal(f.tables.D2cFile.length, 1);
+  }
+});
+
+test('纯截图需求分支保留未发送的草稿图片，不继承原消息且幂等重试不复制图片对象', async () => {
+  const f = accessibleFixture();
+  const { row: original, ref } = f.attachment();
+  const selected = f.tables.D2cTimeline.find((row) => row.messageId === original.messageId)!;
+  selected.displayPayload.text = '';
+  const version = pinnedVersion(f, 'before', 0, selected.messageId);
+  selected.sdkItem = { branchBaseline: { versionId: version.versionId, throughSeq: 0 } };
+  const first = await f.direct({ beforeMessageId: selected.messageId });
+  const again = await f.direct({ beforeMessageId: selected.messageId });
+  assert.deepEqual(again, first);
+  assert.equal(first.draftMessage, '');
+  assert.equal(first.draftAttachments?.length, 1);
+  const draft = first.draftAttachments![0];
+  assert.notEqual(draft.attachmentId, ref.attachmentId);
+  assert.equal(draft.url, `/api/d2c/sessions/${first.sessionId}/attachments/${draft.attachmentId}`);
+  const copy = f.tables.D2cMessageAttachment.find(
+    (row) => row.attachmentId === draft.attachmentId,
+  )!;
+  assert.equal(copy.messageId, null);
+  assert.equal(copy.userId, 'viewer');
+  assert.ok(copy.expiresAt > new Date());
+  assert.deepEqual(copy.objectLocator, original.objectLocator);
+  assert.equal(f.tables.D2cTimeline.filter((row) => row.sessionId === first.sessionId).length, 1);
+  assert.equal(f.tables.D2cMessageAttachment.length, 2);
+});
+
+test('历史基线缺失原设计绑定时拒绝分支，不回退到会话最新设计稿', async () => {
+  const f = accessibleFixture();
+  const version = pinnedVersion(f, 'after', 0);
+  delete (version.configSnapshot.chatContext as Record<string, unknown>).figmaUrl;
+  await assert.rejects(
+    f.direct({ versionId: version.versionId }),
+    rejects(409, 'BASELINE_UNAVAILABLE'),
+  );
+  assert.equal(f.tables.D2cSession.length, 1);
 });

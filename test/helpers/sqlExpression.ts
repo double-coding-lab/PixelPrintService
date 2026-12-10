@@ -5,6 +5,33 @@ export function matchesSqlExpression(
   row: Record<string, any>,
   condition: any,
 ): boolean | undefined {
+  // 版本期限查询是固定服务端表达式；明确模拟其 JSON 标量和毫秒时钟，未知 SQL 仍拒绝。
+  if (
+    typeof condition?.val === 'string' &&
+    /^\(`(?:D2cVersion|dependent)`\.`clientRequestId` IS NULL OR/.test(condition.val.trim())
+  ) {
+    const sql = condition.val as string;
+    const clock = sql.match(/> (\d+)\)$/);
+    const legacy = sql.match(/clientRequestId` = '([^']+)'/);
+    if (!clock || !legacy || !sql.includes("'$.retention.expiresAt'"))
+      throw new Error('Unsupported version retention SQL');
+    const request = row.clientRequestId;
+    const config = row.configSnapshot?.retention;
+    if (
+      request == null ||
+      request === legacy[1] ||
+      !['auto:run:', 'auto:before:', 'auto:baseline:'].some((prefix) =>
+        String(request).startsWith(prefix),
+      ) ||
+      config?.permanent === true
+    )
+      return true;
+    const expiry =
+      config?.expiresAt == null
+        ? new Date(row.createdAt).getTime() + 86400000
+        : Number(config.expiresAt);
+    return Number.isFinite(expiry) && expiry > Number(clock[1]);
+  }
   if (!condition || !('attribute' in condition) || !('comparator' in condition)) return undefined;
   /** 模拟 SQL 函数的 NULL 传播和列读取，不套用业务权限比较函数。 */
   function evaluate(expression: any): any {

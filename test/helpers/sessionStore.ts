@@ -115,9 +115,22 @@ export function sessionStore() {
     });
   }
   /** 事务写入必须先锁工作区；会话派生写入还必须持有会话锁。 */
-  function checkWrite(table: string, options: Row, values: Row = {}) {
+  function checkWrite(table: string, options: Row, values: Row = {}, current?: Row) {
     assert.ok(options.transaction);
-    if (table === 'D2cTeamMember') {
+    const bookkeeping =
+      table === 'D2cVersion' &&
+      locks.includes('D2cVersionBookkeeping') &&
+      current &&
+      Object.keys(values).length === 1 &&
+      Object.hasOwn(values, 'configSnapshot');
+    if (bookkeeping) {
+      const before = clone(current.configSnapshot ?? {}),
+        after = clone(values.configSnapshot ?? {});
+      delete before.retention;
+      delete after.retention;
+      assert.deepEqual(after, before, '根版本记账只能修改retention');
+      assert.ok(locks.includes('D2cVersion'));
+    } else if (table === 'D2cTeamMember') {
       assert.ok(locks.includes('D2cTeam'), '成员写入须持有团队锁');
     } else if (table === 'D2cTeam') {
       // 团队创建没有既有工作区；插入后即持有新团队行，随后才能写 owner 成员。
@@ -127,6 +140,7 @@ export function sessionStore() {
     assert.equal(options.transaction.sequelize, mysql);
     assert.equal(options.transaction.finished, undefined);
     if (
+      !bookkeeping &&
       [
         'D2cFile',
         'D2cTimeline',
@@ -150,7 +164,7 @@ export function sessionStore() {
   function instance(table: string, row: Row, values = row) {
     return Object.assign(clone(values), {
       async update(values: Row, options: Row) {
-        checkWrite(table, options, values);
+        checkWrite(table, options, values, row);
         if (table === 'D2cSession') assert.ok(locks.includes('D2cSession'));
         if (table === 'D2cVersion') assert.ok(locks.includes('D2cVersion'));
         assertUnique(table, { ...row, ...values }, row);
@@ -329,8 +343,23 @@ export function sessionStore() {
             if (table === 'D2cVersion' && options.where?.status === 'ready')
               locks.push('D2cReadyVersion');
             if (
+              table === 'D2cVersion' &&
+              JSON.stringify(options.attributes) ===
+                JSON.stringify([
+                  'id',
+                  'versionId',
+                  'status',
+                  'clientRequestId',
+                  'createdAt',
+                  'configSnapshot',
+                  'error',
+                ])
+            )
+              locks.push('D2cVersionBookkeeping');
+            if (
               ['D2cVersion', 'D2cVersionFile'].includes(table) &&
-              !locks.includes('D2cReadyVersion')
+              !locks.includes('D2cReadyVersion') &&
+              !(table === 'D2cVersion' && locks.includes('D2cVersionBookkeeping'))
             ) {
               assert.ok(options.transaction);
               assert.ok(locks.includes('D2cWorkspace'));

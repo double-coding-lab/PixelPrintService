@@ -91,7 +91,7 @@ test('concurrent successful settlement freezes once for the requester, survives 
   assert.deepEqual((await Promise.all([settle(), settle()])).sort(), [false, true]);
   assert.equal(f.tables.D2cRun[0].status, 'succeeded');
   const row = f.tables.D2cVersion[0];
-  assert.equal(row.clientRequestId, FIRST_GENERATION_REQUEST_ID);
+  assert.equal(row.clientRequestId, `auto:run:${lease.runId}`);
   assert.equal(row.createdUserId, actor);
   assert.equal(row.status, 'saving');
   assert.equal(f.tables.D2cVersionFile[0].content, source);
@@ -101,7 +101,7 @@ test('concurrent successful settlement freezes once for the requester, survives 
   assert.equal(row.status, 'failed');
   assert.equal(f.tables.D2cRun[0].status, 'succeeded');
   f.failUploads(false);
-  await f.versions.save(actor, f.id, { clientRequestId: FIRST_GENERATION_REQUEST_ID });
+  await f.versions.save(actor, f.id, { clientRequestId: row.clientRequestId });
   assert.equal(row.status, 'ready');
   assert.equal(f.uploaded.length, 1);
   // The gallery physically removes both version tables. Its authorization has a separate suite.
@@ -109,9 +109,10 @@ test('concurrent successful settlement freezes once for the requester, survives 
   f.tables.D2cVersion.splice(0);
   assert.equal(f.tables.D2cVersion.length, 0);
   const next = await f.run('重新生成页面');
+  await next.persistence.write('index.tsx', source.replace('Generated', 'New generation'));
   const nextRevision = await next.persistence.complete({}, passed);
   assert.ok(await f.leases.settle(next.lease, 'succeeded', undefined, nextRevision));
-  assert.equal(f.tables.D2cVersion.length, 0);
+  assert.equal(f.tables.D2cVersion.length, 1);
   await assert.rejects(
     f.versions.enqueue(actor, f.id, { clientRequestId: FIRST_GENERATION_REQUEST_ID }),
     { reason: 'VERSION_NOT_FOUND' },
@@ -136,7 +137,7 @@ test('oversized or unarchivable first generation records the version failure and
     assert.equal(version.error.reason, reason);
     assert.equal(version.error.retryable, false);
     await assert.rejects(
-      f.versions.save(actor, f.id, { clientRequestId: FIRST_GENERATION_REQUEST_ID }),
+      f.versions.save(actor, f.id, { clientRequestId: `auto:run:${lease.runId}` }),
       { reason: 'VERSION_NOT_ARCHIVABLE' },
     );
     assert.equal(f.tables.D2cVersionFile.length, 0);
@@ -158,39 +159,51 @@ test('oversized or unarchivable first generation records the version failure and
 });
 
 for (const originCase of ['legacy session', 'fork with copied source']) {
-  test(originCase + ' cannot turn an edit or discussion into first generation', async () => {
-    const f = await fixture();
-    const files = createFileService(f.mysql, () => f.runtime.d2c.limits);
-    await files.create(actor, f.id, { path: 'index.tsx', content: source, baseFileRevision: 0 });
-    if (originCase === 'fork with copied source') {
-      // Forks copy source bytes and conversation, without copying the original file-change history.
-      f.tables.D2cTimeline = f.tables.D2cTimeline.filter((entry) => entry.kind !== 'file_changed');
-    }
-    const { lease, persistence, origin } = await f.run('把标题改成新版');
-    assert.equal(origin, 'existing');
-    await persistence.write('index.tsx', source.replace('Generated', 'Edited'));
-    await persistence.complete({}, passed);
-    for (const generationRequired of [true, false])
-      assert.equal(
-        completedFirstGeneration({
-          origin,
-          wroteSource: true,
-          generationRequired,
-          resumed: false,
-          validation: passed,
-        }),
-        false,
+  test(
+    originCase +
+      ' freezes edits and successful discussion results independently of first-generation detection',
+    async () => {
+      const f = await fixture();
+      const files = createFileService(f.mysql, () => f.runtime.d2c.limits);
+      await files.create(actor, f.id, { path: 'index.tsx', content: source, baseFileRevision: 0 });
+      if (originCase === 'fork with copied source') {
+        // Forks copy source bytes and conversation, without copying the original file-change history.
+        f.tables.D2cTimeline = f.tables.D2cTimeline.filter(
+          (entry) => entry.kind !== 'file_changed',
+        );
+      }
+      const { lease, persistence, origin } = await f.run('把标题改成新版');
+      assert.equal(origin, 'existing');
+      await persistence.write('index.tsx', source.replace('Generated', 'Edited'));
+      await persistence.complete({}, passed);
+      for (const generationRequired of [true, false])
+        assert.equal(
+          completedFirstGeneration({
+            origin,
+            wroteSource: true,
+            generationRequired,
+            resumed: false,
+            validation: passed,
+          }),
+          false,
+        );
+      await f.leases.settle(lease, 'succeeded');
+      const qa = await f.run('解释这段代码');
+      assert.equal(qa.origin, 'existing');
+      await qa.persistence.complete({});
+      await f.leases.settle(qa.lease, 'succeeded');
+      assert.equal(f.tables.D2cVersion.length, 1);
+      assert.equal(f.tables.D2cVersion[0].clientRequestId, `auto:run:${lease.runId}`);
+      assert.ok(
+        !f.tables.D2cVersion.some(
+          (version) => version.clientRequestId === `auto:run:${qa.lease.runId}`,
+        ),
       );
-    await f.leases.settle(lease, 'succeeded');
-    const qa = await f.run('解释这段代码');
-    assert.equal(qa.origin, 'existing');
-    await qa.persistence.complete({});
-    await f.leases.settle(qa.lease, 'succeeded');
-    assert.equal(f.tables.D2cVersion.length, 0);
-  });
+    },
+  );
 }
 
-test('incomplete run keeps its origin for explicit recovery; discussion, stale checks and lost leases never publish', async () => {
+test('incomplete run keeps its origin for recovery; failed and lost leases never publish and database failures roll back', async () => {
   const f = await fixture();
   const first = await f.run('生成页面');
   await first.persistence.write('index.tsx', source);
@@ -210,6 +223,7 @@ test('incomplete run keeps its origin for explicit recovery; discussion, stale c
   for (const status of ['not_checked', 'stale', 'failed'])
     assert.equal(completedFirstGeneration({ ...proof, validation: { ...passed, status } }), false);
   assert.ok(completedFirstGeneration(proof));
+  await retry.persistence.write('index.tsx', source.replace('Generated', 'Recovered'));
   const revision = await retry.persistence.complete({}, passed);
   assert.equal(await f.leases.settle(first.lease, 'succeeded', undefined, revision), false);
   f.failNext(

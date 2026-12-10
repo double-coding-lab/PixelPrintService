@@ -46,6 +46,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
         loader: 'tsx',
       },
       bundle: true,
+      loader: { '.css': 'empty' },
       write: false,
       platform: 'browser',
       format: 'iife',
@@ -57,8 +58,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
           setup(build) {
             build.onResolve(
               {
-                filter:
-                  /^\.\/(FilesPanel|SessionSharing|SessionCaptainPanel|DiagnosticsPanel|ExecutionProgress)$/,
+                filter: /^\.\/(FilesPanel|SessionSharing|DiagnosticsPanel|ExecutionProgress)$/,
               },
               (args) => ({ path: args.path, namespace: 'stub' }),
             );
@@ -130,8 +130,8 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
       if (path === '/users/me') {
         await identityGate;
         if (identityFailure) return route.fulfill({ status: 503, json: { success: false } });
-        data = { eid: actor };
-      } else if (path === '/credentials/figma/status')
+        data = { userId: actor };
+      } else if (path === '/credentials/figma/status' || path === '/credentials/model/status')
         data = { configured: true, credentialId: 'credential-secret-never-cached' };
       else if (path === '/teams')
         return route.fulfill({ json: { success: true, rows: [], total: 0 } });
@@ -240,6 +240,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     await input.press('Enter');
     await page.waitForFunction(() => (window as any).busy);
     await page.evaluate(() => (window as any).setVisible(false));
+    await input.waitFor({ state: 'hidden' });
     await page.evaluate(() => (window as any).setVisible(true));
     await input.waitFor();
     await input.fill('后来的新输入');
