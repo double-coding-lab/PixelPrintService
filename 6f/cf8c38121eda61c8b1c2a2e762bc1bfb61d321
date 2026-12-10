@@ -1,0 +1,38 @@
+src/functions/d2c/run/slices.ts
+  s_f084de538b079d::t_f2020fec898d25 456-457
+  s_f084de538b079d::t_8c22382fa32b46 14,455,458-467,562-574
+src/functions/d2c/run/errors.ts
+  s_f084de538b079d::t_46d6b72a34d53a 89-92
+src/functions/d2c/run/sliceDiagnostics.ts
+  s_f084de538b079d::t_73626be08312e5 24
+src/functions/d2c/run/sliceNetwork.ts
+  s_f084de538b079d::t_ce7866fabbc624 90,108,158
+src/functions/d2c/run/toolFeedback.ts
+  s_f084de538b079d::t_84df3072fa3ec2 63-66
+test/nativeSlices.test.ts
+  s_f084de538b079d::t_4d4e30bc3366d1 464-529
+test/sliceDiagnostics.test.ts
+  s_f084de538b079d::t_205d3e41aacf5b 34
+test/sliceNetwork.test.ts
+  s_f084de538b079d::t_425a4e70a70394 191,210,226,281-317
+web/src/workspace/timeline.ts
+  s_f084de538b079d::t_f144635b64e455 77-80
+web/src/workspace/types.ts
+  s_f084de538b079d::t_5ea243a4bb69bd 128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "6fcf8c38121eda61c8b1c2a2e762bc1bfb61d321",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
