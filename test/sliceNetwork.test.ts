@@ -188,7 +188,7 @@ test('Figma非成功响应在后台保留状态、节点和代理使用信息', 
   }
 });
 
-/** 网络失败耗尽原有三次重试后，保留真实底层码与尝试次数。 */
+/** 网络失败耗尽五次请求后，保留真实底层码与尝试次数。 */
 test('切图网络重试耗尽保留原因且不泄漏上游异常正文', async (t) => {
   const mock = new MockAgent();
   mock.disableNetConnect();
@@ -207,7 +207,7 @@ test('切图网络重试耗尽保留原因且不泄漏上游异常正文', async
     .get('https://api.figma.com')
     .intercept({ path: '/v1/files/private/nodes?ids=1%3A2' })
     .replyWithError(Object.assign(new Error('private-token and url'), { code: 'ECONNRESET' }))
-    .times(3);
+    .times(5);
   const network = createSliceNetwork({
     proxyUrl: 'http://127.0.0.1:8888',
     allowedHosts: ['api.figma.com'],
@@ -223,7 +223,7 @@ test('切图网络重试耗尽保留原因且不泄漏上游异常正文', async
         const report = diagnoseRunFailure(error.failure);
         assert.equal(report.failure.code, 'NETWORK_TIMEOUT');
         assert.equal(report.diagnostics.slice?.reason, 'NETWORK_ERROR');
-        assert.equal(report.diagnostics.slice?.attempt, 3);
+        assert.equal(report.diagnostics.slice?.attempt, 5);
         assert.equal(report.diagnostics.slice?.proxyUsed, true);
         assert.equal(report.diagnostics.causeCode, 'ECONNRESET');
         assert.doesNotMatch(JSON.stringify(report), /private|https:/);
@@ -272,6 +272,43 @@ test('社区版未配置代理时直连请求并记录proxyUsed=false', async (t
         assert.doesNotMatch(JSON.stringify(report), /private|https:/);
         return true;
       },
+    );
+    mock.assertNoPendingInterceptors();
+  } finally {
+    await network.close();
+  }
+});
+
+test('服务端临时失败在第五次恢复时继续切图，不提前要求用户处理', async (t) => {
+  const mock = new MockAgent();
+  mock.disableNetConnect();
+  t.mock.method(
+    ProxyAgent.prototype,
+    'dispatch',
+    function (
+      options: Parameters<ProxyAgent['dispatch']>[0],
+      handler: Parameters<ProxyAgent['dispatch']>[1],
+    ) {
+      return mock.dispatch(options, handler);
+    },
+  );
+  t.after(() => mock.close());
+  const api = mock.get('https://api.figma.com');
+  api.intercept({ path: '/v1/files/key/nodes?ids=1%3A2' }).reply(503, '').times(4);
+  api.intercept({ path: '/v1/files/key/nodes?ids=1%3A2' }).reply(200, '{"nodes":{}}');
+  const network = createSliceNetwork({
+    proxyUrl: 'http://127.0.0.1:8888',
+    allowedHosts: ['api.figma.com'],
+    token: 'fixture',
+    signal: new AbortController().signal,
+    uploadBytes: 100,
+  });
+  try {
+    assert.equal(
+      (
+        await network.request('https://api.figma.com/v1/files/key/nodes?ids=1%3A2', 'json')
+      ).toString(),
+      '{"nodes":{}}',
     );
     mock.assertNoPendingInterceptors();
   } finally {

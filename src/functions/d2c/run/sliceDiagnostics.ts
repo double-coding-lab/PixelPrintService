@@ -21,7 +21,7 @@ export const sliceDiagnosticSchema = z.object({
     .optional(),
   statusCode: z.number().int().min(100).max(599).optional(),
   bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-  attempt: z.number().int().min(1).max(3).optional(),
+  attempt: z.number().int().min(1).max(5).optional(),
   proxyUsed: z.boolean().optional(),
 });
 export type SliceDiagnostics = z.infer<typeof sliceDiagnosticSchema>;

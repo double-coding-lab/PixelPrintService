@@ -461,3 +461,69 @@ test('切图诊断区分节点、导出地址、JSON与图片校验失败', asyn
     });
   }
 });
+
+test('上次页面基线缺少目标图层时给模型纠正反馈，保留已完成切图而不误报凭据', async (t) => {
+  const f = await fixture(t);
+  f.healthy();
+  const original = f.input.request;
+  await f.input.saveText(
+    '.d2c-cache/last-page.json',
+    JSON.stringify({ fileKey: 'key', rootNodeId: '9:9' }),
+  );
+  f.input.request = async (address, kind) => {
+    if (new URL(address).searchParams.get('ids') === '9:9')
+      return Buffer.from(
+        JSON.stringify({
+          version: 'v1',
+          nodes: {
+            '9:9': {
+              document: {
+                id: '9:9',
+                name: 'Baseline',
+                children: [
+                  { id: '9:1', name: 'img-first' },
+                  { id: '9:2', name: 'img-second' },
+                  { id: '9:3', name: 'img-third' },
+                ],
+              },
+            },
+          },
+        }),
+      );
+    return original(address, kind);
+  };
+  await assert.rejects(prepareSlices(f.input), (error) => {
+    assert.ok(error instanceof ToolIssue);
+    assert.equal(error.feedback.code, 'SLICE_ALIGNMENT_REQUIRED');
+    assert.equal(error.feedback.action, 'adjust');
+    assert.match(error.feedback.detail!, /img-third/);
+    const report = diagnoseRunFailure(error.failure);
+    assert.equal(report.failure.code, 'SLICE_ALIGNMENT_FAILED');
+    assert.equal(report.diagnostics.slice?.reason, 'MANIFEST_INCOMPLETE');
+    return true;
+  });
+  assert.deepEqual(f.calls, ['2:1', '2:2']);
+  assert.equal(f.saved.length, 2);
+  const result = await prepareSlices({ ...f.input, baseUrl: f.input.figmaUrl });
+  assert.equal(result.manifest.themes[0].miss, 0);
+});
+
+test('导出响应暂缺地址时补取当前节点，成功项不会重复下载或上传', async (t) => {
+  const f = await fixture(t);
+  f.healthy();
+  const original = f.input.request;
+  let attempts = 0;
+  f.input.request = async (address, kind) => {
+    const url = new URL(address);
+    if (url.pathname.startsWith('/v1/images/') && url.searchParams.get('ids') === '2:2') {
+      attempts++;
+      if (attempts < 3) return Buffer.from('{"images":{"2:2":null}}');
+    }
+    return original(address, kind);
+  };
+  const result = await prepareSlices(f.input);
+  assert.equal(attempts, 3);
+  assert.equal(result.manifest.themes[0].miss, 0);
+  assert.deepEqual(f.calls, ['2:1', '2:2']);
+  assert.equal(f.saved.length, 2);
+});

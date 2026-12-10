@@ -87,7 +87,7 @@ export function createSliceNetwork(options: {
                 {},
                 diagnostic('HTTP_ERROR', { statusCode }),
               );
-            if (attempt >= 2)
+            if (attempt >= 4)
               throw toolIssue(
                 'RATE_LIMITED',
                 'FIGMA_REQUEST_FAILED',
@@ -105,7 +105,7 @@ export function createSliceNetwork(options: {
               {},
               diagnostic('HTTP_ERROR', { statusCode }),
             );
-          } else if (attempt >= 2)
+          } else if (attempt >= 4)
             throw toolIssue(
               'NETWORK_RETRY',
               'NETWORK_UNAVAILABLE',
@@ -155,7 +155,7 @@ export function createSliceNetwork(options: {
             {},
             diagnostic('TLS_ERROR', { statusCode, bytes }, error),
           );
-        if (attempt >= 2)
+        if (attempt >= 4)
           throw toolIssue(
             'NETWORK_RETRY',
             'NETWORK_TIMEOUT',

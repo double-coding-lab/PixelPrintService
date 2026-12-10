@@ -74,6 +74,10 @@ const failureReasons = {
   ],
   SCRIPT_FAILED: ['固定脚本执行失败', '请核对脚本依赖、外网代理及设计稿访问权限。'],
   SCRIPT_TIMEOUT: ['固定脚本执行超时', '请检查代理和外网连接，再核对任务执行限额。'],
+  SLICE_ALIGNMENT_FAILED: [
+    '目标主题与切图基线未完整对齐',
+    '请核对切图工具反馈中的缺失图层、基线与目标节点，已完成切图可继续复用。',
+  ],
   FIGMA_REQUEST_FAILED: ['Figma 请求或响应校验失败', '请检查设计稿权限、Figma 凭据与代理连接。'],
   FIGMA_ADDRESS_MISSING: ['会话尚未绑定有效 Figma 地址', '请在会话中配置有效设计稿地址。'],
   CREDENTIAL_UNAVAILABLE: ['Figma 凭据不可用', '请检查本人凭据配置及服务端加密材料。'],

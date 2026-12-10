@@ -11,6 +11,7 @@ import type { SliceProgress } from './sliceProgress';
 import { designTarget, sliceDesignSchema } from './sliceCache';
 import { validateSliceNames } from './sliceNames';
 import { compressImage } from '../utils/compressImage';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const hash = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
 const context = { stage: 'tool', tool: 'prepare_slices' } as const;
@@ -451,13 +452,19 @@ export async function prepareSlices(options: {
       if (shared)
         bytes = await fs.readFile(await resolveWorkspacePath(options.workspace, shared.filepath));
       else {
-        const { value: response, bytes: responseBytes } = await jsonRequest(
-          `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: String(scale), use_absolute_bounds: 'true' })}`,
-          'export_image',
-          item.nodeId,
-        );
-        const address = response?.images?.[item.nodeId];
-        if (typeof address !== 'string')
+        const addressRequest = `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: String(scale), use_absolute_bounds: 'true' })}`;
+        let address = '',
+          responseBytes = 0;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await guard();
+          const result = await jsonRequest(addressRequest, 'export_image', item.nodeId);
+          responseBytes = result.bytes;
+          const value = result.value?.images?.[item.nodeId];
+          address = typeof value === 'string' ? value.trim() : '';
+          if (address || attempt === 2) break;
+          await sleep(500 * 2 ** attempt, undefined, { signal: options.signal });
+        }
+        if (!address)
           throw invalid('export_image', 'EXPORT_URL_MISSING', item.nodeId, responseBytes);
         bytes = await options.request(address, 'image');
         if (
@@ -552,6 +559,19 @@ export async function prepareSlices(options: {
   };
   await options.saveText(manifestPath, JSON.stringify(manifest));
   if (failure) throw failure;
+  if (plan.missing.length)
+    throw toolIssue(
+      'SLICE_ALIGNMENT_REQUIRED',
+      'SLICE_ALIGNMENT_FAILED',
+      context,
+      {
+        detail: `缺失 ${plan.missing.length} 个基线切图槽位：${JSON.stringify(plan.missing.slice(0, 20).map((name) => name.slice(0, 60))).slice(0, 1800)}`,
+      },
+      new SliceDiagnosticError({
+        phase: 'manifest',
+        reason: 'MANIFEST_INCOMPLETE',
+      }),
+    );
   if (completedCount !== total) throw invalid('manifest', 'MANIFEST_INCOMPLETE');
   return { reused: reused > 0, total: entries.length, manifest };
 }

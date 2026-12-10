@@ -31,7 +31,7 @@ test('切图诊断仅投影可信类型的有界白名单字段', () => {
   for (const extra of [
     { statusCode: 999 },
     { bytes: -1 },
-    { attempt: 4 },
+    { attempt: 6 },
     { nodeId: 'private' },
     { reason: 'secret' },
     { phase: 'secret' },
