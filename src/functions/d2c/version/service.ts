@@ -206,6 +206,7 @@ export function createVersionService(
 
   let timer: ReturnType<typeof setInterval> | undefined;
   let recovering: Promise<void> | undefined;
+  let savingCursor: string | undefined;
   let closed = false;
 
   /** 完成状态与时间线同事务保存，通知仅在提交后发布。 */
@@ -234,12 +235,18 @@ export function createVersionService(
     if (closed || recovering) return recovering;
     recovering = (async () => {
       const rows = await findOrderedRows(versions, 'versionId', {
-        where: { status: 'saving' },
-        order: [['createdAt', 'ASC']],
+        where: {
+          status: 'saving',
+          ...(savingCursor ? { versionId: { [Op.gt]: savingCursor } } : {}),
+        },
+        order: [['versionId', 'ASC']],
         limit: 100,
       });
+      // 每次有界扫描继续前进；有效租约或失权记录不能永久挡住后续任务，扫完再从头重查。
+      if (!rows.length) savingCursor = undefined;
       for (const row of rows) {
         if (closed || jobs.size >= 2) break;
+        savingCursor = row.versionId!;
         if (Number(row.error?.leaseUntil ?? 0) > Date.now()) continue;
         try {
           await service.enqueue(row.createdUserId!, row.sessionId!, {

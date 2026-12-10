@@ -17,6 +17,13 @@ export function automaticVersion(version: D2cVersion) {
   return automaticVersionRequest(version.clientRequestId);
 }
 
+/** Sequelize 丢弃直接包裹 Where 实例的 Op.not；先放入条件组再取反。 */
+function outsideRequestPrefix(prefix: string): WhereOptions {
+  return {
+    [Op.not]: { [Op.and]: [sqlWhere(fn('LOCATE', prefix, col('clientRequestId')), 1)] },
+  };
+}
+
 /** 自动快照使用当前来源权限；已删除、已迁移或不可读的来源统一隐藏。 */
 export async function authorizeVersion(
   mysql: Sequelize,
@@ -52,7 +59,7 @@ export function galleryVisibility(): WhereOptions {
       {
         [Op.and]: [
           { clientRequestId: { [Op.ne]: FIRST_GENERATION_REQUEST_ID } },
-          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:run:', col('clientRequestId')), 1) },
+          outsideRequestPrefix('auto:run:'),
         ],
       },
       { clientRequestId: null },
@@ -76,10 +83,7 @@ export function visibleVersion(): WhereOptions {
   return {
     [Op.or]: [
       {
-        [Op.and]: [
-          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:before:', col('clientRequestId')), 1) },
-          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:baseline:', col('clientRequestId')), 1) },
-        ],
+        [Op.and]: [outsideRequestPrefix('auto:before:'), outsideRequestPrefix('auto:baseline:')],
       },
       { clientRequestId: null },
     ],

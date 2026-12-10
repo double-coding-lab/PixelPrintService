@@ -588,6 +588,82 @@ test('后台恢复扫描接回过期租约，只使用冻结快照；关闭后�
   );
 });
 
+for (const blocker of ['active', 'unavailable']) {
+  test(`恢复扫描跨过100条${blocker}记录，后续过期claim仍可继续打包`, async () => {
+    const f = await fixture();
+    f.storage.faults.upload = true;
+    await assert.rejects(
+      f.service.save(userId, f.id, f.input),
+      errorCode('VERSION_SAVE_FAILED', 503),
+    );
+    const row = f.tables.D2cVersion[0];
+    row.versionId = 'recover-target';
+    row.status = 'saving';
+    row.error = { attemptId: 'exited', leaseUntil: Date.now() - 1 };
+    for (const file of f.tables.D2cVersionFile) file.versionId = row.versionId;
+    for (let index = 0; index < 100; index++) {
+      f.tables.D2cVersion.push({
+        ...structuredClone(row),
+        versionId: `blocker-${String(index).padStart(3, '0')}`,
+        clientRequestId: `blocker-${index}`,
+        createdAt: new Date(0),
+        createdUserId: blocker === 'active' ? userId : 'removed-owner',
+        error: {
+          attemptId: 'other-worker',
+          leaseUntil: blocker === 'active' ? Date.now() + 60000 : 0,
+        },
+      });
+    }
+    f.storage.faults.upload = false;
+    try {
+      await f.service.recover();
+      await f.service.drain();
+      assert.equal(f.tables.D2cVersion[0].status, 'saving');
+      await f.service.recover();
+      await f.service.drain();
+      assert.equal(f.tables.D2cVersion[0].status, 'ready');
+      assert.equal(f.tables.D2cVersionFile.length, 3);
+      assert.equal(f.storage.uploads.length, 2);
+    } finally {
+      await f.service.close();
+    }
+  });
+}
+
+test('失败状态事件写入异常时保留原claim可恢复，通知异常不回滚终态', async () => {
+  const f = await fixture();
+  let notifications = 0;
+  const service = createVersionService(f.mysql, {
+    readLimits: () => f.runtime.d2c.limits,
+    binary: () => f.storage.client,
+    notify() {
+      notifications++;
+      throw new Error(secret);
+    },
+  });
+  f.storage.faults.upload = true;
+  f.failNext('D2cTimeline');
+  const accepted = await service.enqueue(userId, f.id, f.input);
+  await service.drain();
+  const row = f.tables.D2cVersion[0];
+  assert.equal(row.status, 'saving');
+  assert.ok(row.error.attemptId);
+  assert.equal(notifications, 0);
+  row.error.leaseUntil = Date.now() - 1;
+  await service.recover();
+  await service.drain();
+  assert.equal(f.tables.D2cVersion[0].status, 'failed');
+  assert.equal(notifications, 1);
+  assert.equal((await service.list(userId, f.id)).rows[0].status, 'failed');
+  f.storage.faults.upload = false;
+  const retried = await service.enqueue(userId, f.id, f.input);
+  await service.drain();
+  assert.equal(retried.versionId, accepted.versionId);
+  assert.equal(f.tables.D2cVersion[0].status, 'ready');
+  assert.equal(notifications, 2);
+  await service.close();
+});
+
 for (const name of [undefined, '', ' \t\n ']) {
   test(`可选名称 ${JSON.stringify(name)} 自动命名；失败及成功重试复用原名称和快照`, async () => {
     const f = await fixture();
