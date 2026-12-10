@@ -1,3 +1,10 @@
+import {
+  backgroundGeometry,
+  backgroundGeometrySchema,
+  isBackgroundSlice,
+  type BackgroundCrop,
+} from './backgroundGeometry';
+import { trimBackground } from './trimBackground';
 import { selectSliceScale } from './sliceScale';
 import { SliceDiagnosticError, type SliceDiagnostics } from './sliceDiagnostics';
 import fs from 'node:fs/promises';
@@ -26,6 +33,7 @@ const entrySchema = z.object({
   bboxWidth: z.number().nullable(),
   bboxHeight: z.number().nullable(),
   sizeWarning: z.string().nullable(),
+  background: backgroundGeometrySchema.optional(),
   scale: z.number().positive().max(4).optional(),
   sharedFrom: z.string().optional(),
   sharedFromReason: z.string().optional(),
@@ -60,6 +68,7 @@ export async function prepareSlices(options: {
   slug: string;
   assetsDir: string;
   figmaBase?: number;
+  trimTransparentBackgrounds?: boolean;
   scope: string;
   signal: AbortSignal;
   request: (url: string, kind: 'json' | 'image') => Promise<Buffer>;
@@ -190,6 +199,7 @@ export async function prepareSlices(options: {
   const scope = hash(
     JSON.stringify([
       'server-slices-v1',
+      ...(options.trimTransparentBackgrounds ? ['trim-transparent-backgrounds'] : []),
       options.scope,
       design,
       { root: current.root, revision: current.revision[1] ?? current.revision[0] },
@@ -200,11 +210,13 @@ export async function prepareSlices(options: {
   );
   // Ancestor properties may affect rendering; sibling subtrees do not invalidate an export.
   const nodeInputs = new Map<string, unknown>();
+  const backgroundNodes = new Map<string, { node: FigmaSliceNode; parent: FigmaSliceNode }>();
   /** Include rendering ancestors and the full exported subtree, excluding sibling subtrees. */
-  function indexNodes(node: FigmaSliceNode, ancestors: unknown[] = []) {
+  function indexNodes(node: FigmaSliceNode, ancestors: unknown[] = [], parent?: FigmaSliceNode) {
+    if (parent && isBackgroundSlice(node.name)) backgroundNodes.set(node.id, { node, parent });
     const { children: _children, ...properties } = node;
     nodeInputs.set(node.id, [ancestors, node]);
-    for (const child of node.children ?? []) indexNodes(child, [...ancestors, properties]);
+    for (const child of node.children ?? []) indexNodes(child, [...ancestors, properties], node);
   }
   indexNodes(current.root);
   const hasRevision = current.revision.some(
@@ -221,7 +233,8 @@ export async function prepareSlices(options: {
       item.nodeId,
       hash(
         JSON.stringify([
-          'server-slice-v2',
+          isBackgroundSlice(item.name) ? 'server-background-v1' : 'server-slice-v2',
+          ...(isBackgroundSlice(item.name) ? [options.trimTransparentBackgrounds === true] : []),
           options.scope,
           design,
           target,
@@ -411,6 +424,7 @@ export async function prepareSlices(options: {
     JSON.stringify({
       design,
       currentEntriesVersion: 2,
+      backgroundGeometryVersion: 1,
       history: { entries: [...retained, ...historical] },
       themes: [{ slug: options.slug, outDir, hit: 0, miss: total, confirmed: true, entries: [] }],
     }),
@@ -418,13 +432,14 @@ export async function prepareSlices(options: {
   await progress('exporting');
   for (const item of plan.items) {
     await guard();
+    const background = backgroundNodes.get(item.nodeId);
     const scale = scales.get(item.nodeId)!;
     const destination = assertArtifactPath(`${outDir}/${item.filename}.png`);
     const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null;
     const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null;
     // Keep HEAD's existing within-batch list-isomorphic optimization unchanged.
     const group =
-      item.listAncestor && item.imageRefKey && bbW !== null
+      !isBackgroundSlice(item.name) && item.listAncestor && item.imageRefKey && bbW !== null
         ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}|${scale}`
         : null;
     const old = previous.find(({ entry }) => entry.nodeId === item.nodeId);
@@ -447,6 +462,7 @@ export async function prepareSlices(options: {
       }
     }
     let bytes: Buffer;
+    let crop: BackgroundCrop | undefined;
     let shared = group ? groups.get(group) : undefined;
     try {
       if (shared)
@@ -474,6 +490,19 @@ export async function prepareSlices(options: {
           bytes.readUInt32BE(20) < 1
         )
           throw invalid('download_image', 'INVALID_IMAGE', item.nodeId, bytes.length);
+        // Trim only when the returned PNG maps to the requested absolute bounds.
+        const bounds = background?.node.absoluteBoundingBox;
+        if (
+          options.trimTransparentBackgrounds &&
+          background &&
+          bounds &&
+          backgroundGeometry(background.node, background.parent) &&
+          Math.abs(bytes.readUInt32BE(16) - bounds.width * scale) <= 2 &&
+          Math.abs(bytes.readUInt32BE(20) - bounds.height * scale) <= 2
+        ) {
+          const trimmed = await trimBackground(bytes, options.signal);
+          if (trimmed) ({ image: bytes, crop } = trimmed);
+        }
         const optimized = await compressImage(destination, bytes, options.signal);
         bytes = optimized.content;
         compression.beforeBytes += optimized.beforeBytes;
@@ -496,9 +525,18 @@ export async function prepareSlices(options: {
       continue;
     }
     await guard();
-    const width = bytes.readUInt32BE(16),
-      height = bytes.readUInt32BE(20);
+    const width = crop?.originalWidth ?? bytes.readUInt32BE(16),
+      height = crop?.originalHeight ?? bytes.readUInt32BE(20);
+    const bounds = background?.node.absoluteBoundingBox;
+    const geometry =
+      background &&
+      bounds &&
+      Math.abs(width - bounds.width * scale) <= 2 &&
+      Math.abs(height - bounds.height * scale) <= 2
+        ? backgroundGeometry(background.node, background.parent, crop)
+        : undefined;
     const entry: Entry = {
+      ...(geometry ? { background: geometry } : {}),
       nodeId: item.nodeId,
       name: item.name,
       parentName: item.parentName ?? null,
@@ -542,6 +580,7 @@ export async function prepareSlices(options: {
   const manifest = {
     design,
     currentEntriesVersion: 2,
+    backgroundGeometryVersion: 1,
     history: { entries: history },
     generatedAt: new Date().toISOString(),
     mode: baseline ? 'aligned-to-base' : 'standalone',

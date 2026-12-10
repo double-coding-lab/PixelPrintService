@@ -1,3 +1,4 @@
+import { isBackgroundSlice } from './backgroundGeometry';
 import { selectSliceScale } from './sliceScale';
 import { subagentBlockDirectory } from './agent/subagentTools';
 import { flatEditTarget, planFlatUpdate, type FlatSourceUpdate } from './flatEntry';
@@ -373,6 +374,13 @@ export async function createGenerationTools(input: {
       }
       // 旧 2 倍小图不能通过完整批次捷径跳过新倍率选择。
       const oldManifest = JSON.parse(content);
+      if (
+        oldManifest.backgroundGeometryVersion !== 1 &&
+        oldManifest.themes?.[0]?.entries?.some((entry: { name?: string }) =>
+          isBackgroundSlice(entry.name ?? ''),
+        )
+      )
+        return null;
       if (
         oldManifest.themes?.[0]?.entries?.some(
           (entry: {
@@ -2325,6 +2333,8 @@ export async function createGenerationTools(input: {
           names: design.names,
           slug,
           figmaBase: executionConfig.unit?.figmaBase,
+          trimTransparentBackgrounds:
+            input.target === 'h5' && executionConfig.slice?.trimTransparentBackgrounds === true,
           assetsDir: executionConfig.images?.assetsDir || 'static/',
           scope: await currentScope(design),
           signal: input.signal,

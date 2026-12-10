@@ -8,6 +8,7 @@ export type FigmaSliceNode = {
   id: string;
   name: string;
   visible?: boolean;
+  clipsContent?: boolean;
   children?: FigmaSliceNode[];
   fills?: ({ type: string; visible?: boolean; imageRef?: string | null } | null)[];
   absoluteBoundingBox?: SliceBounds | null;
