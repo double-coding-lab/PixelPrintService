@@ -1,5 +1,10 @@
 import { projectConfig } from '@/config/project';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, realpath, unlink, writeFile } from 'node:fs/promises';
@@ -28,6 +33,8 @@ export type StorageFileClient = {
     locator: unknown,
     options?: { signal?: AbortSignal; maxBytes?: number },
   ): Promise<Buffer>;
+  /** 删除当前配置范围的可信对象；已不存在时幂等成功。 */
+  deleteFile?(locator: unknown, options?: { signal?: AbortSignal }): Promise<void>;
 };
 export type StorageFailure =
   | 'INVALID_INPUT'
@@ -45,7 +52,7 @@ export class StorageError extends Error {
   readonly code?: number;
   readonly networkCode?: string;
   constructor(
-    public readonly stage: 'config' | 'upload' | 'download',
+    public readonly stage: 'config' | 'upload' | 'download' | 'delete',
     public readonly reason: StorageFailure,
     public readonly statusCode: number,
   ) {
@@ -72,7 +79,7 @@ function validKey(key: unknown): key is string {
 }
 
 /** 按实际系统和 HTTP 状态分类；只有明确不存在才允许创建新对象。 */
-function failure(error: unknown, stage: 'upload' | 'download'): StorageError {
+function failure(error: unknown, stage: 'upload' | 'download' | 'delete'): StorageError {
   if (error instanceof StorageError)
     return error.stage === stage ? error : new StorageError(stage, error.reason, error.statusCode);
   const value = error as { code?: string; name?: string; $metadata?: { httpStatusCode?: number } };
@@ -87,7 +94,8 @@ function failure(error: unknown, stage: 'upload' | 'download'): StorageError {
     return new StorageError(stage, 'ACCESS_DENIED', 403);
   if (value?.code === 'EEXIST' || status === 409 || status === 412)
     return new StorageError(stage, 'CONFLICT', 409);
-  if (value?.code === 'ELOOP') return new StorageError(stage, 'INVALID_INPUT', 400);
+  if (['ELOOP', 'ENOTDIR'].includes(value?.code ?? ''))
+    return new StorageError(stage, 'INVALID_INPUT', 400);
   return new StorageError(stage, 'UNAVAILABLE', 503);
 }
 
@@ -240,6 +248,81 @@ export function createStorageFileClient(
   }
 
   return {
+    /**
+     * 只接受当前目录/公开前缀下的完整对象定位，不允许调用方指定其他 bucket。
+     * 本地拒绝目录及符号链接并核对 inode；S3 固定使用服务器配置的 Bucket/Key。
+     */
+    async deleteFile(value, options = {}) {
+      const { base } = config();
+      const object = value as StorageFileObject & { bucket?: unknown };
+      if (
+        !object ||
+        object.provider !== settings.driver ||
+        !validKey(object.fileName) ||
+        !Number.isSafeInteger(object.size) ||
+        object.size < 1 ||
+        !/^[a-f0-9]{64}$/.test(object.sha256) ||
+        typeof object.mimeType !== 'string' ||
+        !object.mimeType ||
+        (object.bucket !== undefined &&
+          (settings.driver !== 's3' || object.bucket !== settings.bucket)) ||
+        object.url !==
+          new URL(object.fileName.split('/').map(encodeURIComponent).join('/'), base).href
+      )
+        throw new StorageError('delete', 'INVALID_INPUT', 400);
+      const key = object.fileName;
+      const signal = options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
+        : AbortSignal.timeout(15_000);
+      try {
+        signal.throwIfAborted();
+        if (settings.driver === 'local') {
+          const filename = await localPath(key, false);
+          signal.throwIfAborted();
+          const info = await lstat(filename);
+          if (!info.isFile() || info.isSymbolicLink())
+            throw new StorageError('delete', 'INVALID_INPUT', 400);
+          const handle = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
+          try {
+            const opened = await handle.stat();
+            signal.throwIfAborted();
+            if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev)
+              throw new StorageError('delete', 'CONFLICT', 409);
+            if ((await localPath(key, false)) !== filename)
+              throw new StorageError('delete', 'INVALID_INPUT', 400);
+            const current = await lstat(filename);
+            signal.throwIfAborted();
+            if (
+              !current.isFile() ||
+              current.isSymbolicLink() ||
+              current.ino !== opened.ino ||
+              current.dev !== opened.dev
+            )
+              throw new StorageError('delete', 'CONFLICT', 409);
+            await unlink(filename);
+          } finally {
+            await handle.close();
+          }
+        } else {
+          const response = await s3().send(
+            new DeleteObjectCommand({ Bucket: settings.bucket, Key: key }),
+            {
+              abortSignal: signal,
+            },
+          );
+          const status = response.$metadata?.httpStatusCode;
+          if (status !== undefined && status !== 200 && status !== 204)
+            throw failure({ $metadata: { httpStatusCode: status } }, 'delete');
+        }
+        signal.throwIfAborted();
+      } catch (error) {
+        if (options.signal?.aborted) throw new StorageError('delete', 'ABORTED', 499);
+        if (signal.aborted) throw failure(signal.reason, 'delete');
+        const safe = failure(error, 'delete');
+        if (safe.reason === 'NOT_FOUND') return;
+        throw safe;
+      }
+    },
     /** 先读取摘要比较，再以排他写入创建；任何故障均不会覆盖已有稳定键。 */
     async uploadFile(input) {
       const { maxBytes } = config();
