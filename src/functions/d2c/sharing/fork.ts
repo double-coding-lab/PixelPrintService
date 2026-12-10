@@ -1,3 +1,5 @@
+import { hydrateVersionFiles } from '../version/fileSnapshots';
+import { assertVersionAvailable, touchVersion } from '../version/retention';
 import { deadlockTransaction } from '@/common/deadlockTransaction';
 import { createHash, randomUUID } from 'node:crypto';
 import { Op, type Transaction, type Sequelize, type CreationAttributes } from 'sequelize';
@@ -7,6 +9,8 @@ import type { D2cCredential } from '@/models/D2cCredential';
 import type { D2cFile } from '@/models/D2cFile';
 import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cMessageAttachment } from '@/models/D2cMessageAttachment';
+import type { D2cVersion } from '@/models/D2cVersion';
+import type { D2cVersionFile } from '@/models/D2cVersionFile';
 import {
   contentModel,
   prepareTextContent,
@@ -21,6 +25,7 @@ import {
   SessionError,
 } from '../session/access';
 import { displayPayload, figmaAddress } from '../session/service';
+import { attachmentSummary } from '../session/attachments';
 import { sameUser } from '../team/access';
 import { assertArtifactPath } from '../utils/paths';
 import { findOrderedRows } from '../utils/orderedRead';
@@ -31,6 +36,8 @@ export type ForkInput = {
   credentialId: string;
   clientRequestId: string;
   name?: string;
+  versionId?: string;
+  beforeMessageId?: string;
 };
 export type ForkOptions = {
   readLimits?: () => { textFileBytes: number; filesPerSession: number };
@@ -51,7 +58,7 @@ function forkSessionId(parts: string[]) {
 }
 
 /** 公开产物与广场文件树采用同一受控路径范围；固定包、缓存和内部文件不进入分支。 */
-function artifact(file: D2cFile) {
+function artifact(file: Pick<D2cFile, 'kind' | 'path'>) {
   try {
     return (
       ['source', 'asset', 'attachment'].includes(file.kind!) &&
@@ -134,12 +141,34 @@ export async function forkSession(
   const files = mysql.models.D2cFile as typeof D2cFile;
   const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
   const attachments = mysql.models.D2cMessageAttachment as typeof D2cMessageAttachment;
+  const direct = 'sessionId' in from;
+  if (input.versionId && input.beforeMessageId)
+    throw new SessionError(422, 'INVALID_INPUT', '只能选择一个分支起点');
+  if ((input.versionId || input.beforeMessageId) && !direct)
+    throw new SessionError(422, 'INVALID_INPUT', '历史版本分支须从原会话创建');
+  if (input.versionId) requireIdentifier(input.versionId);
+  if (input.beforeMessageId) requireIdentifier(input.beforeMessageId);
+  /** 原消息只作为新会话草稿，不作为已执行历史重新提交。 */
+  async function draftEntry(transaction?: Transaction) {
+    if (!input.beforeMessageId || !direct) return undefined;
+    const entry = await timeline.findOne({
+      where: {
+        sessionId: from.sessionId,
+        messageId: input.beforeMessageId,
+        kind: 'message',
+        completed: true,
+      },
+      transaction,
+    });
+    if (entry?.displayPayload?.role !== 'user' || typeof entry.displayPayload.text !== 'string')
+      throw new SessionError(404, 'MESSAGE_NOT_FOUND', '原消息不存在或不可创建分支');
+    return entry;
+  }
   const workspace = await ownedWorkspace(mysql, userId, input.workspaceId);
   if (workspace.teamId || !sameUser(workspace.createdUserId, userId))
     throw new SessionError(403, 'PERSONAL_WORKSPACE_REQUIRED', '请选择自己的个人工作区');
   if (workspace.status !== 'ready' || !workspace.activeResourceRevisionId)
     throw new SessionError(409, 'WORKSPACE_NOT_READY', '工作区尚未就绪');
-  const direct = 'sessionId' in from;
   function readSource(transaction?: Transaction) {
     return direct
       ? ownedSession(mysql, userId, from.sessionId, transaction, transaction ? 'write' : 'read')
@@ -151,6 +180,8 @@ export async function forkSession(
     direct ? from.sessionId : from.shareId,
     input.workspaceId,
     input.clientRequestId,
+    ...(input.versionId ? ['version', input.versionId] : []),
+    ...(input.beforeMessageId ? ['before', input.beforeMessageId] : []),
   ]);
   async function previousFork(transaction?: Transaction) {
     const row = await sessions.findOne({
@@ -163,11 +194,104 @@ export async function forkSession(
     if (direct) await readSource(transaction);
     if (row.deletedAt)
       throw new SessionError(409, 'FORK_DELETED', '该请求创建的分支已删除，请重新发起创建');
-    return summary(row);
+    return {
+      ...summary(row),
+      ...(input.beforeMessageId
+        ? {
+            draftMessage: (await draftEntry(transaction))?.displayPayload?.text,
+            draftAttachments: await savedDraftAttachments(transaction),
+          }
+        : {}),
+    };
+  }
+  /** 幂等重试只返回本分支尚未发送的图片，不重复创建或借用来源附件身份。 */
+  async function savedDraftAttachments(transaction?: Transaction) {
+    const selected = await draftEntry(transaction);
+    const refs = selected?.displayPayload?.attachments ?? [];
+    if (!Array.isArray(refs) || refs.length > 4)
+      throw new SessionError(503, 'ATTACHMENT_CORRUPT', '原消息截图不可恢复');
+    const result: ReturnType<typeof attachmentSummary>[] = [];
+    for (const ref of refs) {
+      const row = await attachments.findOne({
+        where: {
+          attachmentId: hash(JSON.stringify([sessionId, 'draft', ref.attachmentId])),
+          sessionId,
+          userId,
+        },
+        transaction,
+      });
+      if (row && !row.messageId && row.expiresAt && row.expiresAt.getTime() > Date.now())
+        result.push(attachmentSummary(row));
+    }
+    return result;
   }
   const existing = await previousFork();
   if (existing) return existing;
   const source = await readSource();
+  const selectedMessage = await draftEntry();
+  const baseline = selectedMessage?.sdkItem?.branchBaseline as
+    | { versionId?: unknown; throughSeq?: unknown }
+    | undefined;
+  if (
+    baseline &&
+    (typeof baseline.versionId !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(baseline.versionId) ||
+      !Number.isSafeInteger(baseline.throughSeq) ||
+      Number(baseline.throughSeq) < 0 ||
+      Number(baseline.throughSeq) >= selectedMessage!.seq!)
+  )
+    throw new SessionError(409, 'BASELINE_UNAVAILABLE', '这条消息的历史基线不可恢复');
+  const versions = mysql.models.D2cVersion as typeof D2cVersion | undefined;
+  const versionFiles = mysql.models.D2cVersionFile as typeof D2cVersionFile | undefined;
+  const pinned =
+    input.versionId || input.beforeMessageId
+      ? await versions?.findOne({
+          where: {
+            sessionId: source.session.sessionId!,
+            ...(input.versionId || baseline
+              ? { versionId: input.versionId ?? (baseline!.versionId as string) }
+              : {
+                  clientRequestId: `auto:before:${input.beforeMessageId}`,
+                }),
+          },
+        })
+      : null;
+  const context = pinned?.configSnapshot?.chatContext as Record<string, unknown> | undefined;
+  if (pinned) assertVersionAvailable(pinned);
+  if (
+    (input.versionId || input.beforeMessageId) &&
+    (!pinned ||
+      !versionFiles ||
+      !context ||
+      !Object.hasOwn(context, 'figmaUrl') ||
+      !['ready', 'saving'].includes(pinned.status ?? '') ||
+      (input.versionId && pinned.status !== 'ready') ||
+      !Number.isSafeInteger(context.throughSeq) ||
+      Number(context.throughSeq) < 0 ||
+      Number(context.throughSeq) > source.session.timelineSeq! ||
+      (input.beforeMessageId &&
+        !baseline &&
+        (context.boundary !== 'before' || context.messageId !== input.beforeMessageId)))
+  )
+    throw new SessionError(
+      409,
+      'BASELINE_UNAVAILABLE',
+      '这条历史记录没有可恢复的产物和对话快照，请选择已有版本或从当前会话创建分支',
+    );
+  const throughSeq = baseline
+    ? Number(baseline.throughSeq)
+    : pinned
+      ? Number(context!.throughSeq)
+      : source.session.timelineSeq!;
+  const sourceFileRevision = pinned ? pinned.sourceFileRevision! : source.session.fileRevision!;
+  requireRevision(sourceFileRevision);
+  const draft = selectedMessage?.displayPayload?.text as string | undefined;
+  const sourceAddress =
+    pinned && context && Object.hasOwn(context, 'figmaUrl')
+      ? typeof context.figmaUrl === 'string'
+        ? context.figmaUrl
+        : null
+      : (source.session.figmaUrl ?? null);
   const ownCredential = await credentials.findOne({
     where: {
       credentialId: input.credentialId,
@@ -194,16 +318,35 @@ export async function forkSession(
   if (!name || name.length > 200 || /[\u0000-\u001f\u007f]/.test(name))
     throw new SessionError(422, 'INVALID_NAME', '分支名称须为1至200个字符');
   const limits = options.readLimits?.() ?? { textFileBytes: 104857600, filesPerSession: 2000 };
-  const candidateFiles = await contentModel(mysql, files).findAll({
-    where: {
-      sessionId: source.session.sessionId!,
-      kind: { [Op.in]: ['source', 'asset', 'attachment'] },
-    },
+  const fileQuery = {
+    where: { kind: { [Op.in]: ['source', 'asset', 'attachment'] } },
     limit: limits.filesPerSession + 1,
-  });
+  };
+  let candidateFiles: Array<D2cFile | D2cVersionFile> = pinned
+    ? await contentModel(mysql, versionFiles!).findAll({
+        ...fileQuery,
+        where: { ...fileQuery.where, versionId: pinned.versionId! },
+      })
+    : await contentModel(mysql, files).findAll({
+        ...fileQuery,
+        where: { ...fileQuery.where, sessionId: source.session.sessionId! },
+      });
+  if (pinned)
+    candidateFiles = await hydrateVersionFiles(mysql, pinned, candidateFiles as D2cVersionFile[]);
   if (candidateFiles.length > limits.filesPerSession)
     throw new SessionError(413, 'FORK_TOO_LARGE', '来源文件超过当前工作区限额');
   const sourceFiles = candidateFiles.filter(artifact);
+  if (pinned) {
+    const fingerprint = hash(
+      JSON.stringify(
+        [...sourceFiles]
+          .sort((a, b) => (a.path! < b.path! ? -1 : a.path! > b.path! ? 1 : 0))
+          .map((file) => [file.path, file.kind, file.size, file.sha256]),
+      ),
+    );
+    if (fingerprint !== pinned.manifestHash)
+      throw new SessionError(409, 'BASELINE_UNAVAILABLE', '版本文件已不完整，无法创建历史分支');
+  }
   const fileIds = new Map<string, string>();
   const preparedFiles: Array<CreationAttributes<D2cFile>> = [];
   let bytes = 0;
@@ -219,10 +362,14 @@ export async function forkSession(
     if (bytes > 128 * 1024 * 1024 || (!file.objectLocator && file.size! > limits.textFileBytes))
       throw new SessionError(413, 'FORK_TOO_LARGE', '来源文件超过分支复制限额');
     const fileId = randomUUID();
-    fileIds.set(file.fileId!, fileId);
+    if ('fileId' in file && typeof file.fileId === 'string') fileIds.set(file.fileId, fileId);
     let stored: PreparedText = { content: null };
     if (!file.objectLocator) {
-      const content = await resolveTextContent(mysql, file, `session:${source.session.sessionId}`);
+      const content = await resolveTextContent(
+        mysql,
+        file,
+        pinned ? undefined : `session:${source.session.sessionId}`,
+      );
       if (
         typeof content !== 'string' ||
         Buffer.byteLength(content) !== file.size ||
@@ -254,13 +401,13 @@ export async function forkSession(
   }> = [];
   let after = 0,
     historyBytes = 0;
-  while (after < source.session.timelineSeq) {
+  while (after < throughSeq) {
     const rows = await findOrderedRows(timeline, 'seq', {
       where: {
         sessionId: source.session.sessionId!,
         kind: 'message',
         completed: true,
-        seq: { [Op.gt]: after, [Op.lte]: source.session.timelineSeq },
+        seq: { [Op.gt]: after, [Op.lte]: throughSeq },
       },
       attributes: ['seq', 'kind', 'messageId', 'displayPayload'],
       order: [['seq', 'ASC']],
@@ -288,8 +435,10 @@ export async function forkSession(
   const entries: Array<Record<string, any>> = [];
   const provenance = {
     ...from,
-    fileRevision: source.session.fileRevision,
-    throughSeq: source.session.timelineSeq,
+    fileRevision: sourceFileRevision,
+    throughSeq,
+    ...(pinned ? { versionId: pinned.versionId } : {}),
+    ...(input.beforeMessageId ? { beforeMessageId: input.beforeMessageId } : {}),
   };
   const addMessage = (
     role: 'user' | 'assistant',
@@ -326,7 +475,7 @@ export async function forkSession(
   addMessage(
     'assistant',
     direct
-      ? `此会话基于《${source.session.name || '未命名会话'}》创建分支。来源文件修订 r${source.session.fileRevision}，对话截至序号 ${source.session.timelineSeq}。`
+      ? `此会话基于《${source.session.name || '未命名会话'}》${pinned ? '的固定版本' : ''}创建分支。来源文件修订 r${sourceFileRevision}，对话截至序号 ${throughSeq}。${input.beforeMessageId ? '原消息已放入输入框，修改后发送才会执行。' : ''}`
       : `此会话基于广场作品《${source.session.name || '未命名作品'}》创建独立分支。来源：/plaza/${from.shareId}；文件修订 r${source.session.fileRevision}，公开对话截至序号 ${source.session.timelineSeq}。历史正文仅作上下文，原作者的凭据、工具执行状态与检查点未继承。`,
     [],
     { forkSource: provenance },
@@ -395,6 +544,44 @@ export async function forkSession(
     const messageId = addMessage(message.role, text, refs);
     copiedAttachments.push(...attachmentRows.map((row) => ({ ...row, messageId })));
   }
+  const draftAttachments: ReturnType<typeof attachmentSummary>[] = [];
+  const draftRefs = selectedMessage?.displayPayload?.attachments ?? [];
+  if (!Array.isArray(draftRefs) || draftRefs.length > 4)
+    throw new SessionError(503, 'ATTACHMENT_CORRUPT', '原消息截图不可恢复');
+  for (const ref of draftRefs) {
+    const row = await attachments.findOne({
+      where: { sessionId: source.session.sessionId!, attachmentId: ref.attachmentId },
+    });
+    if (
+      !row ||
+      row.messageId !== selectedMessage!.messageId ||
+      row.expiresAt ||
+      !row.objectLocator ||
+      ref.url !== `/api/d2c/sessions/${source.session.sessionId}/attachments/${row.attachmentId}` ||
+      row.size !== ref.size ||
+      row.width !== ref.width ||
+      row.height !== ref.height ||
+      row.mimeType !== ref.mimeType ||
+      !/^[a-f0-9]{64}$/.test(row.sha256)
+    )
+      throw new SessionError(503, 'ATTACHMENT_CORRUPT', '原消息截图不可恢复');
+    const copy = {
+      attachmentId: hash(JSON.stringify([sessionId, 'draft', row.attachmentId])),
+      sessionId,
+      userId,
+      messageId: null,
+      fileName: row.fileName,
+      mimeType: row.mimeType,
+      width: row.width,
+      height: row.height,
+      size: row.size,
+      sha256: row.sha256,
+      objectLocator: structuredClone(row.objectLocator),
+      expiresAt: new Date(Date.now() + 86_400_000),
+    };
+    copiedAttachments.push(copy);
+    draftAttachments.push(attachmentSummary(copy as D2cMessageAttachment));
+  }
   async function commit(transaction: Transaction) {
     // 同时锁双方工作区，按稳定标识排序，保持跨工作区分支的锁序一致。
     await workspaces.findAll({
@@ -422,13 +609,32 @@ export async function forkSession(
     if (
       current.session.sessionId !== source.session.sessionId ||
       current.session.workspaceId !== source.session.workspaceId ||
-      (direct &&
+      (!pinned &&
+        direct &&
         (current.session.timelineSeq !== source.session.timelineSeq ||
-          current.session.target !== source.session.target ||
-          current.session.figmaUrl !== source.session.figmaUrl)) ||
-      current.session.fileRevision !== source.session.fileRevision
+          current.session.target !== source.session.target)) ||
+      (!pinned && current.session.fileRevision !== source.session.fileRevision) ||
+      (!pinned && direct && (current.session.figmaUrl ?? null) !== sourceAddress)
     )
       throw new SessionError(409, 'SOURCE_CHANGED', '来源会话已更新，请重试创建分支');
+    if (pinned) {
+      const lockedVersion = await versions!.findOne({
+        where: { versionId: pinned.versionId, sessionId: source.session.sessionId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (
+        !lockedVersion ||
+        lockedVersion.manifestHash !== pinned.manifestHash ||
+        lockedVersion.sourceFileRevision !== sourceFileRevision ||
+        lockedVersion.status === 'failed'
+      )
+        throw new SessionError(409, 'BASELINE_UNAVAILABLE', '固定版本已不可用，请重新选择');
+      await touchVersion(mysql, userId, pinned.versionId!, {
+        transaction,
+        sessionId: source.session.sessionId!,
+      });
+    }
     const credential = await credentials.findOne({
       where: {
         credentialId: input.credentialId,
@@ -464,9 +670,7 @@ export async function forkSession(
         creatorName: creatorName?.trim().slice(0, 100) || null,
         name,
         target: source.session.target,
-        figmaUrl: direct
-          ? figmaAddress(source.session.figmaUrl ?? undefined)
-          : publicFigma(messages),
+        figmaUrl: direct ? figmaAddress(sourceAddress ?? undefined) : publicFigma(messages),
         credentialId: input.credentialId,
         ...(personalModelId ? { modelCredentialId: personalModelId } : {}),
         fileRevision: preparedFiles.length ? 1 : 0,
@@ -482,7 +686,10 @@ export async function forkSession(
     if (copiedAttachments.length)
       await attachments.bulkCreate(copiedAttachments as never, { transaction });
     await timeline.bulkCreate(entries as never, { transaction });
-    return summary(session);
+    return {
+      ...summary(session),
+      ...(draft !== undefined ? { draftMessage: draft, draftAttachments } : {}),
+    };
   }
   return deadlockTransaction(mysql, commit, { retryDeadlocks: true });
 }

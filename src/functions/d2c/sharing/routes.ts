@@ -16,8 +16,11 @@ const forkBody = z
     credentialId: identifier,
     clientRequestId: z.string().uuid(),
     name: z.string().trim().min(1).max(200).optional(),
+    versionId: identifier.optional(),
+    beforeMessageId: identifier.optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => !(value.versionId && value.beforeMessageId), '只能选择一个分支起点');
 const parameters = z.object({ id: identifier, editId: identifier });
 const revision = z.number().int().min(1).max(4294967294);
 const entryPath = z.string().min(1).max(1024).optional();

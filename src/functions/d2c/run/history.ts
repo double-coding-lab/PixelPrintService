@@ -44,6 +44,28 @@ function invalid(): never {
   throw new RunExecutionError('HISTORY_INVALID', { stage: 'prepare' });
 }
 
+/** 队列仅保存私有恢复引用，不是模型输入；严格限定形状，不能借队列标记吞掉工具或消息。 */
+function hasModelPayload(row: HistoryRow) {
+  const item = row.sdkItem;
+  if (!item) return false;
+  if (row.kind !== 'stage' || row.displayPayload?.action !== 'message_queue') return true;
+  const anchor = item.branchBaseline as { versionId?: unknown; throughSeq?: unknown } | undefined;
+  if (
+    Object.keys(item).length !== 1 ||
+    !anchor ||
+    typeof anchor !== 'object' ||
+    Array.isArray(anchor) ||
+    Object.keys(anchor).length !== 2 ||
+    typeof anchor.versionId !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(anchor.versionId) ||
+    !Number.isSafeInteger(anchor.throughSeq) ||
+    Number(anchor.throughSeq) < 0 ||
+    Number(anchor.throughSeq) > 4294967294
+  )
+    invalid();
+  return false;
+}
+
 /** 只有平台固定格式的补记结果允许跨过后来到达的用户消息重新配对。 */
 function isRecovery(row: HistoryRow, call: HistoryRow) {
   const item = row.sdkItem!;
@@ -65,7 +87,7 @@ function isRecovery(row: HistoryRow, call: HistoryRow) {
 
 /** 检查配对与归属但暂不拒绝缺失结果，供事务修复先验证全部候选。 */
 function inspect(rows: HistoryRow[]) {
-  const items = rows.filter((row) => row.completed && row.sdkItem);
+  const items = rows.filter((row) => row.completed && hasModelPayload(row));
   const calls = new Map<string, HistoryRow>();
   const results = new Map<string, HistoryRow>();
   const pending = new Set<string>();
@@ -117,7 +139,9 @@ export function replayHistory(rows: HistoryRow[]): StoredAgentMessage[] {
   const { results, missing } = inspect(rows);
   if (missing.length) invalid();
   const decisions = decisionMessages(rows);
-  const replayItems = rows.filter((row) => row.completed && (row.sdkItem || decisions.has(row)));
+  const replayItems = rows.filter(
+    (row) => row.completed && (hasModelPayload(row) || decisions.has(row)),
+  );
   const ordered: Record<string, unknown>[] = [];
   for (let index = 0; index < replayItems.length; index++) {
     const row = replayItems[index];

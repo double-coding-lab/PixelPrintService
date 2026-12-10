@@ -1,4 +1,19 @@
-import { FIRST_GENERATION_REQUEST_ID } from './firstGeneration';
+import {
+  assertVersionAvailable,
+  versionAvailableWhere,
+  versionRetention,
+  registerVersionObject,
+} from './retention';
+import { hydrateVersionFiles } from './fileSnapshots';
+import {
+  automaticVersionRequest,
+  beforeMessageVersion,
+  FIRST_GENERATION_REQUEST_ID,
+  isPageSource,
+  versionChatContext,
+  type VersionChatContext,
+} from './firstGeneration';
+import { visibleVersion } from './galleryAccess';
 import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cRun } from '@/models/D2cRun';
@@ -6,7 +21,7 @@ import { findOrderedRows } from '../utils/orderedRead';
 import { appendSessionEvent } from '../session/service';
 import { createGalleryService } from './gallery';
 import { createHash, randomUUID } from 'node:crypto';
-import { Op, type Sequelize, type Transaction } from 'sequelize';
+import { Op, fn, col, where as sqlWhere, type Sequelize, type Transaction } from 'sequelize';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cVersion } from '@/models/D2cVersion';
 import type { D2cVersionFile } from '@/models/D2cVersionFile';
@@ -21,10 +36,50 @@ import { contentModel, copyTextStorage, resolveTextContent } from '../content/ru
 export type VersionInput = { clientRequestId: string; name?: string; baseFileRevision?: number };
 type Limits = { textFileBytes: number; filesPerSession: number; uploadBytes: number };
 
+/** 冻结和打包重试保留原状态机，仅检查删除/到期，不把 saving 误当无效快照。 */
+function assertSnapshotAvailable(row: D2cVersion) {
+  assertVersionAvailable({
+    status: 'ready',
+    clientRequestId: row.clientRequestId,
+    createdAt: row.createdAt,
+    configSnapshot: row.configSnapshot,
+    error: row.error,
+  });
+}
+
 /** 输出已授权会话的重试信息和公开摘要，存储定位、配置与源码保持私有。 */
 function summary(row: D2cVersion, privateView = true) {
+  const retention = versionRetention(row);
+  const capture = row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined;
+  const validCapture =
+    capture?.status === 'ready' &&
+    capture.objectLocator &&
+    typeof capture.objectLocator === 'object' &&
+    !Array.isArray(capture.objectLocator) &&
+    Object.keys(capture.objectLocator).length > 0 &&
+    typeof capture.sha256 === 'string' &&
+    /^[a-f0-9]{64}$/i.test(capture.sha256) &&
+    Number.isSafeInteger(capture.size) &&
+    Number(capture.size) > 0 &&
+    Number.isSafeInteger(capture.width) &&
+    Number(capture.width) > 0 &&
+    Number.isSafeInteger(capture.height) &&
+    Number(capture.height) > 0;
   return {
     versionId: row.versionId!,
+    ...(privateView ? { chatContext: versionChatContext(row.configSnapshot) } : {}),
+    captureStatus:
+      capture?.status === 'ready'
+        ? validCapture
+          ? ('ready' as const)
+          : ('failed' as const)
+        : capture?.status === 'pending' || capture?.status === 'failed'
+          ? capture.status
+          : undefined,
+    coverUrl: validCapture
+      ? `/api/d2c/versions/${encodeURIComponent(row.versionId!)}/capture`
+      : undefined,
+    retention,
     name: row.name!,
     status: row.status,
     target: row.target,
@@ -36,15 +91,21 @@ function summary(row: D2cVersion, privateView = true) {
     ...(privateView ? { clientRequestId: row.clientRequestId } : {}),
     error:
       row.status === 'failed'
-        ? row.clientRequestId === FIRST_GENERATION_REQUEST_ID && !row.manifestHash
-          ? { reason: row.error?.reason, message: row.error?.message, retryable: false }
-          : { message: '版本打包未完成，请重试' }
+        ? ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason))
+          ? {
+              reason: row.error!.reason,
+              message: row.error!.reason === 'VERSION_DELETED' ? '该版本已删除' : '该版本已过期',
+              retryable: false,
+            }
+          : automaticVersionRequest(row.clientRequestId) && !row.manifestHash
+            ? { reason: row.error?.reason, message: row.error?.message, retryable: false }
+            : { message: '版本打包未完成，请重试' }
         : null,
   };
 }
 
 /** 冻结版本清单的稳定指纹，不使用当前会话内容替换已冻结文件。 */
-function manifest(files: ArchiveFile[]) {
+function manifest(files: readonly Pick<ArchiveFile, 'path' | 'kind' | 'size' | 'sha256'>[]) {
   return createHash('sha256')
     .update(
       JSON.stringify(
@@ -64,6 +125,7 @@ export function createVersionService(
     binary: () => Pick<StorageFileClient, 'uploadFile' | 'downloadFile'>;
     notify?: (sessionId: string, seq: number) => void;
     onBackgroundError?: () => void;
+    captureVersion?: (userId: string, sessionId: string, versionId: string) => Promise<void>;
   },
 ) {
   const versions = mysql.models.D2cVersion as typeof D2cVersion;
@@ -96,7 +158,10 @@ export function createVersionService(
       where: { versionId },
       order: [['pathHash', 'ASC']],
     });
-    return rows.map((row) => {
+    const version = await versions.findOne({ where: { versionId } });
+    if (!version) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    const hydrated = await hydrateVersionFiles(mysql, version, rows);
+    return hydrated.map((row) => {
       if (
         !row.path ||
         row.size === null ||
@@ -119,6 +184,26 @@ export function createVersionService(
   }
 
   const jobs = new Set<Promise<void>>();
+  const captures = new Map<string, Promise<void>>();
+
+  /** 截图独立于归档结算；本机去重，跨实例领取由截图服务裁定。 */
+  async function captureReady(row: D2cVersion) {
+    if (!options.captureVersion || beforeMessageVersion(row.clientRequestId)) return;
+    if (captures.has(row.versionId!)) return captures.get(row.versionId!);
+    const task = Promise.resolve()
+      .then(() => options.captureVersion!(row.createdUserId!, row.sessionId!, row.versionId!))
+      .catch(() => {
+        try {
+          options.onBackgroundError?.();
+        } catch {
+          /* 截图异常不改变 ready。 */
+        }
+      })
+      .finally(() => captures.delete(row.versionId!));
+    captures.set(row.versionId!, task);
+    return task;
+  }
+
   let timer: ReturnType<typeof setInterval> | undefined;
   let recovering: Promise<void> | undefined;
   let closed = false;
@@ -170,6 +255,26 @@ export function createVersionService(
           }
         }
       }
+      if (!closed && options.captureVersion && jobs.size < 2) {
+        const pending = await findOrderedRows(versions, 'versionId', {
+          where: {
+            status: 'ready',
+            'configSnapshot.runtimeCapture.status': 'pending',
+            [Op.and]: [visibleVersion(), versionAvailableWhere()],
+          },
+          order: [['createdAt', 'ASC']],
+          limit: 20,
+        });
+        for (const row of pending) {
+          if (closed || jobs.size >= 2) break;
+          const capture = row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined;
+          if (captures.has(row.versionId!) || Number(capture?.leaseUntil ?? 0) > Date.now())
+            continue;
+          const job = captureReady(row);
+          jobs.add(job);
+          void job.finally(() => jobs.delete(job));
+        }
+      }
     })().finally(() => {
       recovering = undefined;
     });
@@ -184,6 +289,11 @@ export function createVersionService(
     transaction: Transaction,
     input: VersionInput,
     packingLease: Record<string, unknown> | null,
+    context: VersionChatContext = {
+      throughSeq: session.timelineSeq,
+      boundary: 'after',
+      figmaUrl: session.figmaUrl ?? null,
+    },
   ) {
     const sessionId = session.sessionId!;
     const requestedName = input.name?.trim();
@@ -227,9 +337,8 @@ export function createVersionService(
           };
         });
       if (
-        !snapshot.some(
-          (file) => file.kind === 'source' && /\.(?:[jt]sx?|html|vue|svelte)$/i.test(file.path),
-        )
+        context.boundary !== 'before' &&
+        !snapshot.some((file) => file.kind === 'source' && isPageSource(file.path))
       )
         throw new SessionError(422, 'NO_SOURCE_FILES', '当前没有可暂存的源码文件');
       const limits = options.readLimits();
@@ -244,19 +353,36 @@ export function createVersionService(
         workspace.configRevision,
         workspace.activeResourceRevisionId,
       );
-      return { snapshot, config, failure: null };
+      return {
+        snapshot,
+        config: {
+          ...config,
+          chatContext: context,
+          ...(context.boundary === 'after' ? { runtimeCapture: { status: 'pending' } } : {}),
+        },
+        failure: null,
+      };
     }
     // Only convert local snapshot/limit errors. Database errors must still roll back the transaction.
     let prepared:
       | ReturnType<typeof prepareSnapshot>
-      | { snapshot: ArchiveFile[]; config: null; failure: { reason: string; message: string } };
+      | {
+          snapshot: ArchiveFile[];
+          config: Record<string, unknown>;
+          failure: { reason: string; message: string };
+        };
     try {
       prepared = prepareSnapshot();
     } catch (error) {
-      if (input.clientRequestId !== FIRST_GENERATION_REQUEST_ID) throw error;
+      if (
+        !automaticVersionRequest(input.clientRequestId) ||
+        context.boundary === 'before' ||
+        !(error instanceof SessionError)
+      )
+        throw error;
       prepared = {
         snapshot: [],
-        config: null,
+        config: { chatContext: context, runtimeCapture: { status: 'pending' } },
         failure:
           error instanceof SessionError
             ? { reason: error.reason, message: error.message }
@@ -264,6 +390,32 @@ export function createVersionService(
       };
     }
     const { snapshot, config, failure } = prepared;
+    let permanent =
+      !automaticVersionRequest(input.clientRequestId) ||
+      input.clientRequestId === FIRST_GENERATION_REQUEST_ID;
+    if (!permanent && context.boundary === 'after') {
+      const first = await (mysql.models.D2cTimeline as typeof D2cTimeline).findOne({
+        where: {
+          sessionId,
+          kind: 'version_changed',
+          [Op.or]: [
+            { messageId: FIRST_GENERATION_REQUEST_ID },
+            sqlWhere(fn('LOCATE', 'auto:run:', col('messageId')), 1),
+          ],
+        },
+        attributes: ['entryId'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      permanent = !first;
+    }
+    const usedAt = Date.now();
+    const retention = {
+      permanent,
+      lastUsedAt: usedAt,
+      expiresAt: permanent ? null : usedAt + 24 * 60 * 60 * 1000,
+    };
+
     /** 会话锁内分配名称，版本序号区分同一文件修订的多次暂存；重试沿用原记录。 */
     const existing = await versions.findAll({
       where: { sessionId },
@@ -283,6 +435,82 @@ export function createVersionService(
       } while (names.has(name));
     }
     const versionId = randomUUID();
+    const references: Record<string, string> = {};
+    if (snapshot.some((file) => file.kind === 'source')) {
+      const [previous] = await findOrderedRows(versions, 'versionId', {
+        where: { sessionId, target: session.target, manifestHash: { [Op.ne]: null } },
+        order: [
+          ['createdAt', 'DESC'],
+          ['versionId', 'DESC'],
+        ],
+        limit: 1,
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (previous) {
+        const previousFiles = await contentModel(mysql, versionFiles).findAll({
+          where: { versionId: previous.versionId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        const indexed = new Map(previousFiles.map((file) => [file.pathHash, file]));
+        const inherited = previous.configSnapshot?.fileReferences as
+          | Record<string, unknown>
+          | undefined;
+        const owners = new Map<string, D2cVersion | null>([[previous.versionId!, previous]]);
+        for (const file of snapshot) {
+          if (file.kind !== 'source') continue;
+          const pathHash = createHash('sha256').update(file.path).digest('hex');
+          const prior = indexed.get(pathHash);
+          if (
+            !prior ||
+            prior.kind !== file.kind ||
+            prior.path !== file.path ||
+            prior.size !== file.size ||
+            prior.sha256 !== file.sha256
+          )
+            continue;
+          const ownerId = inherited?.[pathHash] ?? previous.versionId;
+          if (typeof ownerId !== 'string' || ownerId === versionId) continue;
+          if (!owners.has(ownerId))
+            owners.set(
+              ownerId,
+              await versions.findOne({
+                where: { versionId: ownerId, sessionId, target: session.target },
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+              }),
+            );
+          const owner = owners.get(ownerId);
+          if (
+            !owner ||
+            (owner.configSnapshot?.fileReferences as Record<string, unknown> | undefined)?.[
+              pathHash
+            ]
+          )
+            continue;
+          const original =
+            ownerId === previous.versionId
+              ? prior
+              : await contentModel(mysql, versionFiles).findOne({
+                  where: { versionId: ownerId, pathHash },
+                  transaction,
+                  lock: transaction.LOCK.UPDATE,
+                });
+          if (
+            !original ||
+            original.kind !== 'source' ||
+            original.path !== file.path ||
+            original.size !== file.size ||
+            original.sha256 !== file.sha256 ||
+            original.objectLocator ||
+            (typeof original.content !== 'string' && original.contentRef == null)
+          )
+            continue;
+          references[pathHash] = ownerId;
+        }
+      }
+    }
     const version = await versions.create(
       {
         versionId,
@@ -296,25 +524,174 @@ export function createVersionService(
         sourceFileRevision: session.fileRevision,
         resourceRevisionId: workspace.activeResourceRevisionId,
         configRevision: workspace.configRevision,
-        configSnapshot: config as unknown as Record<string, unknown>,
+        configSnapshot: {
+          ...config,
+          retention,
+          ...(Object.keys(references).length ? { fileReferences: references } : {}),
+        } as unknown as Record<string, unknown>,
         validationSummary: session.validationState,
         manifestHash: failure ? null : manifest(snapshot),
-        status: failure ? 'failed' : 'saving',
+        status: failure
+          ? 'failed'
+          : beforeMessageVersion(input.clientRequestId)
+            ? 'ready'
+            : 'saving',
         archiveObject: null,
         error: failure ?? packingLease,
       },
       { transaction },
     );
-    for (const file of snapshot)
+    for (const file of snapshot) {
+      const pathHash = createHash('sha256').update(file.path).digest('hex');
       await versionFiles.create(
-        { ...file, versionId, pathHash: createHash('sha256').update(file.path).digest('hex') },
+        {
+          ...file,
+          ...(references[pathHash] ? { content: null, contentRef: null, objectLocator: null } : {}),
+          versionId,
+          pathHash,
+        },
         { transaction },
       );
+    }
     return version;
   }
 
   const service = {
-    /** 在成功结算事务中冻结首次生成。版本删除后，追加式会话事件仍保留首次记录。 */
+    /** 入队持锁事务仅记录版本锚点；未变化的修订共用同一不可变文件快照。 */
+    async freezeBeforeMessage(
+      userId: string,
+      messageId: string,
+      session: D2cSession,
+      workspace: D2cWorkspace,
+      transaction: Transaction,
+    ): Promise<{ versionId: string; throughSeq: number }> {
+      requireIdentifier(userId);
+      requireIdentifier(messageId);
+      if (
+        session.workspaceId !== workspace.workspaceId ||
+        !session.target ||
+        !workspace.activeResourceRevisionId
+      )
+        throw new SessionError(503, 'RESOURCE_UNAVAILABLE', '工作区固定资源尚未就绪');
+      const throughSeq = session.timelineSeq;
+      const current = createConfigSnapshot(
+        parseWorkspaceConfigs(workspace.configJson),
+        session.target,
+        workspace.configRevision,
+        workspace.activeResourceRevisionId,
+      );
+      const candidates = await findOrderedRows(versions, 'versionId', {
+        where: {
+          sessionId: session.sessionId,
+          workspaceId: workspace.workspaceId,
+          sourceFileRevision: session.fileRevision,
+          configRevision: workspace.configRevision,
+          resourceRevisionId: workspace.activeResourceRevisionId,
+          target: session.target,
+          status: 'ready',
+        },
+        order: [
+          ['createdAt', 'DESC'],
+          ['versionId', 'DESC'],
+        ],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const available = (row: D2cVersion) => {
+        try {
+          assertSnapshotAvailable(row);
+          return true;
+        } catch (error) {
+          if (
+            error instanceof SessionError &&
+            ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(error.reason)
+          )
+            return false;
+          throw error;
+        }
+      };
+      const usable = (row: D2cVersion) => {
+        if (!available(row)) return false;
+        const config = row.configSnapshot;
+        const context = config?.chatContext as VersionChatContext | undefined;
+        return Boolean(
+          row.manifestHash &&
+            /^[a-f0-9]{64}$/i.test(row.manifestHash) &&
+            versionChatContext(config) &&
+            context?.figmaUrl === (session.figmaUrl ?? null) &&
+            config?.hash === current.hash &&
+            config?.target === current.target &&
+            config?.configRevision === current.configRevision &&
+            config?.resourceRevisionId === current.resourceRevisionId,
+        );
+      };
+      const existing = candidates.find(usable);
+      if (existing) {
+        const stored = existing.configSnapshot?.retention as Record<string, unknown> | undefined;
+        if (stored?.permanent === false) {
+          const now = Date.now();
+          await existing.update(
+            {
+              configSnapshot: {
+                ...JSON.parse(JSON.stringify(existing.configSnapshot ?? {})),
+                retention: {
+                  ...JSON.parse(JSON.stringify(stored)),
+                  lastUsedAt: now,
+                  expiresAt: now + 24 * 60 * 60 * 1000,
+                },
+              },
+            },
+            { transaction },
+          );
+        }
+        return { versionId: existing.versionId!, throughSeq };
+      }
+      // 将设计绑定也纳入身份，避免只更换设计稿时复用历史设计地址。
+      const identity = JSON.stringify([
+        session.sessionId,
+        session.fileRevision,
+        workspace.configRevision,
+        workspace.activeResourceRevisionId,
+        current.hash,
+        session.figmaUrl ?? null,
+      ]);
+      let clientRequestId = `auto:baseline:${createHash('sha256').update(identity).digest('hex').slice(0, 48)}`;
+      let prior = await versions.findOne({
+        where: { sessionId: session.sessionId, clientRequestId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      // 已到期/删除的锚点不能续命；保留旧不可变文件，另建本修订的新存活快照。
+      while (prior && !available(prior)) {
+        clientRequestId = `auto:baseline:${createHash('sha256').update(`${identity}:${prior.versionId}`).digest('hex').slice(0, 48)}`;
+        prior = await versions.findOne({
+          where: { sessionId: session.sessionId, clientRequestId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+      }
+      if (prior)
+        throw new SessionError(
+          409,
+          'BASELINE_UNAVAILABLE',
+          '当前修订的冻结基线无效，请恢复原版本后重试',
+        );
+      const version = await freeze(
+        userId,
+        workspace,
+        session,
+        transaction,
+        { clientRequestId },
+        null,
+        {
+          throughSeq,
+          boundary: 'before',
+          figmaUrl: session.figmaUrl ?? null,
+        },
+      );
+      return { versionId: version.versionId!, throughSeq };
+    },
+    /** 保留原装配钩子名；成功且产物实际变化的轮次在释放租约前冻结。 */
     async freezeFirstGeneration(
       run: D2cRun,
       session: D2cSession,
@@ -322,11 +699,12 @@ export function createVersionService(
       transaction: Transaction,
     ) {
       const actor = run.requestedUserId;
-      if (!actor) return;
+      if (!actor || !run.runId) return;
+      const clientRequestId = `auto:run:${run.runId}`;
       const marker = {
         sessionId: session.sessionId,
         kind: 'version_changed',
-        messageId: FIRST_GENERATION_REQUEST_ID,
+        messageId: clientRequestId,
       };
       const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
       if (
@@ -338,27 +716,113 @@ export function createVersionService(
         })
       )
         return;
+      if (
+        await versions.findOne({
+          where: { sessionId: session.sessionId, clientRequestId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        })
+      )
+        return;
+      let sourceChanged = run.baseFileRevision !== session.fileRevision;
+      let previousId = run.resumeFromRunId;
+      const visited = new Set<string>();
+      while (!sourceChanged && previousId && !visited.has(previousId)) {
+        visited.add(previousId);
+        const previous = await (mysql.models.D2cRun as typeof D2cRun).findOne({
+          where: { runId: previousId, sessionId: session.sessionId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!previous) break;
+        sourceChanged = previous.baseFileRevision !== session.fileRevision;
+        previousId = previous.resumeFromRunId;
+      }
+      if (!sourceChanged) return;
+      const sourceRows = await files.findAll({
+        where: { sessionId: session.sessionId, kind: { [Op.ne]: 'internal' } },
+        attributes: ['path', 'pathHash', 'kind', 'size', 'sha256'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!sourceRows.some((file) => file.kind === 'source' && isPageSource(file.path))) return;
+      const fingerprint = sourceRows.every(
+        (file) =>
+          file.path && file.pathHash === createHash('sha256').update(file.path).digest('hex'),
+      )
+        ? manifest(sourceRows as ArchiveFile[])
+        : undefined;
+      const priorResults = await findOrderedRows(versions, 'versionId', {
+        where: { sessionId: session.sessionId },
+        attributes: [
+          'versionId',
+          'clientRequestId',
+          'manifestHash',
+          'configRevision',
+          'resourceRevisionId',
+          'target',
+          'status',
+          'createdAt',
+          'configSnapshot',
+          'error',
+        ],
+        order: [
+          ['createdAt', 'DESC'],
+          ['versionId', 'DESC'],
+        ],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const latestResult = priorResults.find(
+        (row) =>
+          row.clientRequestId === FIRST_GENERATION_REQUEST_ID ||
+          row.clientRequestId?.startsWith('auto:run:'),
+      );
+      if (
+        fingerprint &&
+        latestResult?.manifestHash === fingerprint &&
+        latestResult.configRevision === workspace.configRevision &&
+        latestResult.resourceRevisionId === workspace.activeResourceRevisionId &&
+        latestResult.target === session.target
+      ) {
+        try {
+          assertSnapshotAvailable(latestResult);
+          return;
+        } catch (error) {
+          if (
+            !(
+              error instanceof SessionError &&
+              ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(error.reason)
+            )
+          )
+            throw error;
+        }
+      }
       const version = await freeze(
         actor,
         workspace,
         session,
         transaction,
-        {
-          clientRequestId: FIRST_GENERATION_REQUEST_ID,
-        },
+        { clientRequestId },
         null,
+        {
+          throughSeq: session.timelineSeq,
+          boundary: 'after',
+          runId: run.runId,
+          figmaUrl: session.figmaUrl ?? null,
+        },
       );
       await appendSessionEvent(mysql, session, transaction, {
-        runId: run.runId!,
+        runId: run.runId,
         kind: 'version_changed',
-        messageId: FIRST_GENERATION_REQUEST_ID,
+        messageId: clientRequestId,
         displayPayload: {
           versionId: version.versionId,
           name: version.name,
           status: version.status,
         },
       });
-      // The existing recovery scanner claims this saving row after commit, including after restart.
+      // 已提交的 saving 记录由既有恢复扫描器打包；不读取下一轮的工作区。
     },
     /** HTTP入口只等待冻结快照，打包上传由服务端继续执行。 */
     enqueue(
@@ -388,7 +852,7 @@ export function createVersionService(
     },
     /** 等待已接收的本实例打包，便于应用关闭和独立脚本验收。 */
     async drain() {
-      await Promise.all([...jobs]);
+      await Promise.all([...jobs, ...captures.values()]);
     },
     /** 停止恢复扫描，等待本实例已接收的后台打包完成。 */
     async close() {
@@ -406,8 +870,7 @@ export function createVersionService(
       input: VersionInput,
       background = false,
     ): Promise<ReturnType<typeof summary>> {
-      if (input.clientRequestId !== FIRST_GENERATION_REQUEST_ID)
-        requireIdentifier(input.clientRequestId);
+      if (!automaticVersionRequest(input.clientRequestId)) requireIdentifier(input.clientRequestId);
       if (input.baseFileRevision !== undefined) requireRevision(input.baseFileRevision);
       if (
         input.name !== undefined &&
@@ -427,6 +890,7 @@ export function createVersionService(
           lock: transaction.LOCK.UPDATE,
         });
         if (prior) {
+          assertSnapshotAvailable(prior);
           if (
             prior.createdUserId !== userId ||
             (requestedName && prior.name !== requestedName) ||
@@ -434,7 +898,7 @@ export function createVersionService(
               prior.sourceFileRevision !== input.baseFileRevision)
           )
             throw new SessionError(409, 'REQUEST_CONFLICT', '相同请求标识不能用于不同版本内容');
-          if (prior.clientRequestId === FIRST_GENERATION_REQUEST_ID && !prior.manifestHash)
+          if (automaticVersionRequest(prior.clientRequestId) && !prior.manifestHash)
             throw new SessionError(
               422,
               'VERSION_NOT_ARCHIVABLE',
@@ -449,7 +913,7 @@ export function createVersionService(
           return prior;
         }
         // Reserved IDs may retry an existing frozen version, but cannot create or restore one.
-        if (input.clientRequestId === FIRST_GENERATION_REQUEST_ID)
+        if (automaticVersionRequest(input.clientRequestId))
           throw new SessionError(404, 'VERSION_NOT_FOUND', '自动版本不存在');
         return freeze(userId, workspace, session, transaction, input, claim());
       });
@@ -497,6 +961,7 @@ export function createVersionService(
             fileName: `version-${value.versionId}-${randomUUID()}.zip`,
             contentType: 'application/zip',
           });
+          await registerVersionObject(mysql, value.versionId!, object);
           if (
             object.sha256 !== createHash('sha256').update(content).digest('hex') ||
             object.size !== content.length
@@ -513,7 +978,7 @@ export function createVersionService(
             await changed(sessionId, row, transaction);
             return row;
           });
-          return summary(current);
+          return current;
         } catch {
           const settled = await mysql.transaction(async (transaction) => {
             const row = await ownedVersion(userId, sessionId, value.versionId!, transaction);
@@ -527,7 +992,7 @@ export function createVersionService(
             }
             return null;
           });
-          if (settled) return summary(settled);
+          if (settled) return settled;
           throw new SessionError(
             503,
             'VERSION_SAVE_FAILED',
@@ -538,11 +1003,16 @@ export function createVersionService(
           await renewing;
         }
       }
-      if (!background) return pack();
+      async function packAndCapture() {
+        const row = await pack();
+        if (row.status === 'ready') await captureReady(row);
+        return summary(row);
+      }
+      if (!background) return packAndCapture();
       const result = summary(value);
       const job = new Promise<ReturnType<typeof summary>>((resolve, reject) => {
         setImmediate(() => {
-          void pack().then(resolve, reject);
+          void packAndCapture().then(resolve, reject);
         });
       }).then(
         () => undefined,
@@ -570,7 +1040,11 @@ export function createVersionService(
         pageSize > 50
       )
         throw new SessionError(422, 'INVALID_PAGE', '分页参数无效');
-      const where = { sessionId, workspaceId: workspace.workspaceId };
+      const where = {
+        sessionId,
+        workspaceId: workspace.workspaceId,
+        [Op.and]: [visibleVersion(), versionAvailableWhere()],
+      };
       const rows = await findOrderedRows(versions, 'versionId', {
         where,
         order: [
@@ -591,6 +1065,7 @@ export function createVersionService(
     /** 下载只读取已上传的固定ZIP，校验完成后以附件返回，不重新打包当前会话。 */
     async archive(userId: string, sessionId: string, versionId: string) {
       const row = await ownedVersion(userId, sessionId, versionId);
+      assertSnapshotAvailable(row);
       if (row.status !== 'ready' || !row.archiveObject)
         throw new SessionError(409, 'VERSION_NOT_READY', '版本包尚未就绪，请稍后刷新或重试');
       try {

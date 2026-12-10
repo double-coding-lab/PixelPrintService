@@ -1,0 +1,609 @@
+import { Op, literal, type Sequelize, type Transaction } from 'sequelize';
+import type { D2cVersion } from '@/models/D2cVersion';
+import type { D2cVersionFile } from '@/models/D2cVersionFile';
+import type { D2cPreview } from '@/models/D2cPreview';
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
+import type { D2cSession } from '@/models/D2cSession';
+import { authorizeVersion } from './galleryAccess';
+import { automaticVersionRequest, FIRST_GENERATION_REQUEST_ID } from './firstGeneration';
+import { ownedSession, requireIdentifier, SessionError } from '../session/access';
+import { sameUser } from '../team/access';
+import { findOrderedRows } from '../utils/orderedRead';
+import type { StorageFileObject } from '@/hooks/tools/storage';
+import { contentAttributes, contentModel } from '../content/runtime';
+import { randomUUID } from 'node:crypto';
+import { parseTextContentReference } from '../content/store';
+
+const DAY = 86_400_000;
+type Version = Pick<
+  D2cVersion,
+  'status' | 'clientRequestId' | 'createdAt' | 'configSnapshot' | 'error'
+>;
+
+/** 只读取保留期元数据。时间戳统一使用 epoch 毫秒；旧自动版本从创建时间起算。 */
+export function versionRetention(version: Version) {
+  const stored = version.configSnapshot?.retention as Record<string, unknown> | undefined;
+  const permanent =
+    !automaticVersionRequest(version.clientRequestId) ||
+    version.clientRequestId === FIRST_GENERATION_REQUEST_ID ||
+    stored?.permanent === true;
+  const created = new Date(version.createdAt).getTime();
+  const expiresAt = permanent
+    ? null
+    : typeof stored?.expiresAt === 'number' && Number.isFinite(stored.expiresAt)
+      ? stored.expiresAt
+      : created + DAY;
+  return {
+    permanent,
+    expiresAt,
+    lastUsedAt: typeof stored?.lastUsedAt === 'number' ? stored.lastUsedAt : null,
+  };
+}
+
+/** 不续期、不恢复过期版本；调用者仍必须先完成对象权限检查。 */
+export function assertVersionAvailable(version: Version, now = Date.now()) {
+  const reason = version.error?.reason;
+  if (reason === 'VERSION_DELETED') throw new SessionError(410, 'VERSION_DELETED', '该版本已删除');
+  const retention = versionRetention(version);
+  if (
+    reason === 'VERSION_EXPIRED' ||
+    (!retention.permanent && (!Number.isFinite(retention.expiresAt) || retention.expiresAt! <= now))
+  )
+    throw new SessionError(410, 'VERSION_EXPIRED', '该版本已过期，请使用仍有效的版本');
+  if (version.status !== 'ready')
+    throw new SessionError(409, 'VERSION_NOT_READY', '暂存版本尚未就绪');
+}
+
+/** 固定 SQL 表别名仅由服务端提供；列表和清理共用同一有效期限条件。 */
+function availableSql(alias: 'D2cVersion' | 'dependent', now: number) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new Error('VERSION_RETENTION_CLOCK_INVALID');
+  const c = (name: string) => `\`${alias}\`.\`${name}\``;
+  const request = c('clientRequestId');
+  const config = c('configSnapshot');
+  return `(${request} IS NULL OR ${request} = '${FIRST_GENERATION_REQUEST_ID}' OR
+    (${request} NOT LIKE 'auto:run:%' AND ${request} NOT LIKE 'auto:before:%' AND ${request} NOT LIKE 'auto:baseline:%') OR
+    JSON_UNQUOTE(JSON_EXTRACT(${config}, '$.retention.permanent')) = 'true' OR
+    COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(${config}, '$.retention.expiresAt')) AS UNSIGNED),
+      UNIX_TIMESTAMP(${c('createdAt')}) * 1000 + ${DAY}) > ${now})`;
+}
+
+/** 列表只按有效性过滤，绝不因为分页、轮询或封面加载更新期限。 */
+export function versionAvailableWhere(now = Date.now()) {
+  return literal(availableSql('D2cVersion', now));
+}
+
+/** 实际使用才续期；传入事务复用调用者的版本锁，永不延长已过期或已删除版本。 */
+export async function touchVersion(
+  mysql: Sequelize,
+  userId: string,
+  versionId: string,
+  options: { transaction?: Transaction; sessionId?: string; now?: number } = {},
+): Promise<D2cVersion> {
+  requireIdentifier(userId);
+  requireIdentifier(versionId);
+  let sourceSessionId = options.sessionId;
+  if (!options.transaction) {
+    const initial = await (mysql.models.D2cVersion as typeof D2cVersion).findOne({
+      where: { versionId },
+    });
+    if (!initial) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    const at = options.now ?? Date.now();
+    await authorizeVersion(mysql, userId, initial, undefined, at);
+    assertVersionAvailable(initial, at);
+    if (versionRetention(initial).permanent && !sourceSessionId) return initial;
+    if (automaticVersionRequest(initial.clientRequestId))
+      sourceSessionId ??= initial.sessionId ?? undefined;
+  }
+  const run = async (transaction: Transaction) => {
+    if (sourceSessionId) await ownedSession(mysql, userId, sourceSessionId, transaction);
+    const version = await (mysql.models.D2cVersion as typeof D2cVersion).findOne({
+      where: { versionId, ...(options.sessionId ? { sessionId: options.sessionId } : {}) },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!version) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    const now = options.now ?? Date.now();
+    await authorizeVersion(mysql, userId, version, transaction, now);
+    assertVersionAvailable(version, now);
+    const retention = versionRetention(version);
+    if (!retention.permanent) {
+      await version.update(
+        {
+          configSnapshot: {
+            ...JSON.parse(JSON.stringify(version.configSnapshot ?? {})),
+            retention: {
+              ...JSON.parse(JSON.stringify(version.configSnapshot?.retention ?? {})),
+              permanent: false,
+              lastUsedAt: now,
+              expiresAt: now + DAY,
+            },
+          },
+        },
+        { transaction },
+      );
+    }
+    return version;
+  };
+  return options.transaction ? run(options.transaction) : mysql.transaction(run);
+}
+
+function objectKey(value: StorageFileObject) {
+  return JSON.stringify([value.provider, value.fileName]);
+}
+function uniqueObjects(values: unknown[]): StorageFileObject[] {
+  const result = new Map<string, StorageFileObject>();
+  for (const value of values) {
+    const object = value as StorageFileObject | null;
+    if (
+      !object ||
+      !['local', 's3'].includes(object.provider) ||
+      typeof object.fileName !== 'string' ||
+      !object.fileName ||
+      /[\\%?#:\u0000-\u001f\u007f]/u.test(object.fileName) ||
+      object.fileName.split('/').some((part) => !part.trim() || part === '.' || part === '..') ||
+      typeof object.url !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(object.sha256) ||
+      !Number.isSafeInteger(object.size) ||
+      object.size <= 0
+    )
+      continue;
+    result.set(objectKey(object), JSON.parse(JSON.stringify(object)));
+  }
+  return [...result.values()];
+}
+/** 登记服务器实际上传回执；不做用户鉴权、不要求 ready，也不改变使用期限。 */
+export async function registerVersionObject(
+  mysql: Sequelize,
+  versionId: string,
+  locator: StorageFileObject,
+): Promise<void> {
+  requireIdentifier(versionId);
+  const [object] = uniqueObjects([locator]);
+  if (!object) throw new SessionError(503, 'VERSION_OBJECT_INVALID', '版本对象回执无效');
+  const versions = mysql.models.D2cVersion as typeof D2cVersion;
+  const source = await versions.findOne({
+    where: { versionId },
+    attributes: ['versionId', 'workspaceId', 'sessionId'],
+  });
+  if (!source) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+  await mysql.transaction(async (transaction) => {
+    // 来源可能已软删，记账不依赖其权限或存活；有来源时仍遵守业务写入锁序。
+    if (source.workspaceId) {
+      await (mysql.models.D2cWorkspace as typeof D2cWorkspace).findOne({
+        where: { workspaceId: source.workspaceId },
+        attributes: ['workspaceId'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+        paranoid: false,
+      });
+      if (source.sessionId)
+        await (mysql.models.D2cSession as typeof D2cSession).findOne({
+          where: { sessionId: source.sessionId },
+          attributes: ['sessionId'],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+          paranoid: false,
+        });
+    }
+    const row = await versions.findOne({
+      where: { versionId },
+      attributes: [
+        'id',
+        'versionId',
+        'status',
+        'clientRequestId',
+        'createdAt',
+        'configSnapshot',
+        'error',
+      ],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!row) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    const config = JSON.parse(JSON.stringify(row.configSnapshot ?? {}));
+    const retention = (config.retention ?? {}) as Record<string, unknown>;
+    const lifetime = versionRetention(row);
+    const invalid =
+      ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason)) ||
+      (!lifetime.permanent &&
+        (!Number.isFinite(lifetime.expiresAt) || lifetime.expiresAt! <= Date.now()));
+    const key = invalid ? 'pendingObjects' : 'ownedObjects';
+    const previous = Array.isArray(retention[key]) ? (retention[key] as unknown[]) : [];
+    const values = uniqueObjects([...previous, object]);
+    if (
+      JSON.stringify(previous) === JSON.stringify(values) &&
+      (!invalid || retention.cleanupPending === true)
+    )
+      return;
+    await row.update(
+      {
+        configSnapshot: {
+          ...config,
+          retention: {
+            ...retention,
+            [key]: values,
+            ...(invalid ? { cleanupPending: true } : {}),
+          },
+        },
+      },
+      { transaction },
+    );
+  });
+}
+
+/** 只清理本版本数据库行；版本独占对象经配置的本地/S3 adapter删除，共享正文不作物理回收。 */
+export function createVersionRetentionService(
+  mysql: Sequelize,
+  options: {
+    now?: () => number;
+    batchSize?: number;
+    onBackgroundError?: () => void;
+    deleteObject?: (locator: StorageFileObject) => Promise<void>;
+  } = {},
+) {
+  const versions = mysql.models.D2cVersion as typeof D2cVersion;
+  const files = mysql.models.D2cVersionFile as typeof D2cVersionFile;
+  const previews = mysql.models.D2cPreview as typeof D2cPreview;
+  const now = options.now ?? Date.now;
+  const batchSize = Number.isSafeInteger(options.batchSize)
+    ? Math.max(1, Math.min(50, options.batchSize!))
+    : 20;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let running: Promise<{ expired: number; pruned: number }> | undefined;
+  let closed = false;
+
+  function pendingObjects(row: D2cVersion) {
+    const values = (row.configSnapshot?.retention as Record<string, unknown> | undefined)
+      ?.pendingObjects;
+    return uniqueObjects(Array.isArray(values) ? values : []);
+  }
+  function uniqueBodies(values: unknown[]) {
+    return [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+  }
+
+  /** 先锁定有界待办；网络在事务外。成功后重锁根版本按对象身份移除，失败保留定位。 */
+  async function drainObjects(versionId: string) {
+    if (!options.deleteObject) return;
+    const attempt = randomUUID();
+    const batch = await mysql.transaction(async (transaction) => {
+      const row = await versions.findOne({
+        where: { versionId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!row || !['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason)))
+        return [];
+      const retention = row.configSnapshot?.retention as Record<string, unknown>;
+      if (Number(retention.deleteLeaseUntil) > now()) return [];
+      const values = pendingObjects(row).slice(0, 2);
+      if (!values.length) return [];
+      await row.update(
+        {
+          configSnapshot: {
+            retention: {
+              ...retention,
+              deleteAttemptId: attempt,
+              deleteLeaseUntil: now() + 30_000,
+            },
+          },
+        },
+        { transaction },
+      );
+      return values;
+    });
+    if (!batch.length) return;
+    const deleted = new Set<string>();
+    for (const locator of batch) {
+      if (closed) break;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          options.deleteObject(locator),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('VERSION_OBJECT_DELETE_TIMEOUT')), 10_000);
+          }),
+        ]);
+        deleted.add(objectKey(locator));
+      } catch {
+        /* 定位持久保留，只写固定失败原因。 */
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    await mysql.transaction(async (transaction) => {
+      const row = await versions.findOne({
+        where: { versionId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const retention = row?.configSnapshot?.retention as Record<string, unknown> | undefined;
+      if (
+        !row ||
+        retention?.deleteAttemptId !== attempt ||
+        !['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason))
+      )
+        return;
+      const pending = pendingObjects(row).filter((value) => !deleted.has(objectKey(value)));
+      const remaining = await files.count({ where: { versionId }, transaction });
+      const next: Record<string, unknown> = {
+        ...retention,
+        pendingObjects: pending,
+        cleanupPending: remaining > 0 || pending.length > 0,
+        deleteReason: pending.length ? 'VERSION_OBJECT_DELETE_FAILED' : null,
+      };
+      delete next.deleteAttemptId;
+      delete next.deleteLeaseUntil;
+      await row.update({ configSnapshot: { retention: next } }, { transaction });
+    });
+  }
+
+  /** 只保留有效版本直接引用的 canonical 行；消息基线引用不参与文件保活。 */
+  async function prune(versionId: string, transaction: Transaction, at: number) {
+    requireIdentifier(versionId);
+    // versionId 经标识符校验后才进入 SQL，JSON 路径中的 pathHash 来自被删行而不是客户端。
+    const retained = `EXISTS (SELECT 1 FROM d2c_version dependent
+      WHERE dependent.status IN ('ready', 'saving', 'failed') AND ${availableSql('dependent', at)}
+      AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(dependent.error, '$.reason')), '') NOT IN ('VERSION_EXPIRED', 'VERSION_DELETED')
+      AND JSON_UNQUOTE(JSON_EXTRACT(dependent.configSnapshot,
+        CONCAT('$.fileReferences."', d2c_version_file.pathHash, '"'))) = '${versionId}')`;
+    const references = await contentModel(mysql, files).findAll({
+      where: { versionId },
+      attributes: contentAttributes(mysql, ['pathHash']),
+      transaction,
+    });
+    const removed = await files.destroy({
+      where: { versionId, [Op.and]: [literal(`NOT ${retained}`)] },
+      transaction,
+    });
+    const remaining = await files.findAll({
+      where: { versionId },
+      attributes: ['pathHash'],
+      transaction,
+    });
+    const kept = new Set(remaining.map((file) => file.pathHash));
+    return {
+      removed,
+      pending: remaining.length > 0,
+      bodies: references
+        .filter((file) => !kept.has(file.pathHash) && file.contentRef)
+        .map((file) => parseTextContentReference(file.contentRef)),
+    };
+  }
+
+  /** 持有同一根版本锁后失效；已复制会话和当前源文件不在此清理范围内。 */
+  async function invalidate(
+    row: D2cVersion,
+    reason: 'VERSION_EXPIRED' | 'VERSION_DELETED',
+    transaction: Transaction,
+  ) {
+    const registered = await previews.findAll({
+      where: { versionId: row.versionId, sessionId: null },
+      attributes: ['previewId', 'buildManifest'],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const compiled: unknown[] = [];
+    const unverified: unknown[] = [];
+    for (const preview of registered) {
+      const manifest = preview.buildManifest as {
+        files?: Array<{ object?: StorageFileObject; size?: number; sha256?: string }>;
+      } | null;
+      for (const file of manifest?.files ?? []) {
+        const object = file.object;
+        if (!object) continue;
+        if (
+          preview.previewId &&
+          typeof object.fileName === 'string' &&
+          object.fileName.split('/').at(-1)!.startsWith(`preview-${preview.previewId}-`) &&
+          object.size === file.size &&
+          object.sha256 === file.sha256
+        )
+          compiled.push(object);
+        else unverified.push({ previewId: preview.previewId, objectLocator: object });
+      }
+    }
+    const retention: Record<string, unknown> &
+      ReturnType<typeof versionRetention> & { pendingObjects: StorageFileObject[] } = {
+      ...(row.configSnapshot?.retention as Record<string, unknown> | undefined),
+      ...versionRetention(row),
+      pendingObjects: uniqueObjects([
+        ...pendingObjects(row),
+        ...(Array.isArray(
+          (row.configSnapshot?.retention as Record<string, unknown> | undefined)?.ownedObjects,
+        )
+          ? ((row.configSnapshot!.retention as Record<string, unknown>).ownedObjects as unknown[])
+          : []),
+        ...compiled,
+        row.archiveObject,
+        (row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined)?.objectLocator,
+      ]),
+      retainedPreviewObjects: uniqueBodies([
+        ...(Array.isArray(
+          (row.configSnapshot?.retention as Record<string, unknown> | undefined)
+            ?.retainedPreviewObjects,
+        )
+          ? ((row.configSnapshot!.retention as Record<string, unknown>)
+              .retainedPreviewObjects as unknown[])
+          : []),
+        ...unverified,
+      ]),
+    };
+    delete retention.ownedObjects;
+    await previews.destroy({ where: { versionId: row.versionId }, transaction });
+    await row.update(
+      {
+        status: 'failed',
+        archiveObject: null,
+        validationSummary: null,
+        configSnapshot: { retention: { ...retention, invalidatedAt: now(), cleanupPending: true } },
+        error: { reason, message: reason === 'VERSION_EXPIRED' ? '该版本已过期' : '该版本已删除' },
+      },
+      { transaction },
+    );
+    // 冻结引用的创建者必须持有 canonical 版本锁。锁释放前不得新增引用。
+    const result = await prune(row.versionId!, transaction, now());
+    await row.update(
+      {
+        configSnapshot: {
+          retention: {
+            ...retention,
+            invalidatedAt: now(),
+            cleanupPending: result.pending || retention.pendingObjects.length > 0,
+            retainedSharedBodies: uniqueBodies([
+              ...(Array.isArray(retention.retainedSharedBodies)
+                ? retention.retainedSharedBodies
+                : []),
+              ...result.bodies,
+            ]),
+          },
+        },
+      },
+      { transaction },
+    );
+    return result.removed;
+  }
+
+  /** 单次最多处理 batchSize 个根版本；失败根再扫时仍按当前有效依赖逐行保留正文。 */
+  async function cleanup() {
+    if (closed) return { expired: 0, pruned: 0 };
+    if (running) return running;
+    running = (async () => {
+      const at = now();
+      const rows = await findOrderedRows(versions, 'versionId', {
+        where: {
+          [Op.or]: [
+            {
+              status: { [Op.in]: ['ready', 'saving', 'failed'] },
+              [Op.and]: [
+                literal(`NOT ${availableSql('D2cVersion', at)}`),
+                literal(
+                  "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(`D2cVersion`.`error`, '$.reason')), '') NOT IN ('VERSION_EXPIRED', 'VERSION_DELETED')",
+                ),
+              ],
+            },
+            {
+              status: 'failed',
+              'error.reason': { [Op.in]: ['VERSION_EXPIRED', 'VERSION_DELETED'] },
+              'configSnapshot.retention.cleanupPending': true,
+            },
+          ],
+        },
+        attributes: ['versionId'],
+        order: [
+          ['updatedAt', 'ASC'],
+          ['versionId', 'ASC'],
+        ],
+        limit: batchSize,
+      });
+      let expired = 0,
+        pruned = 0;
+      for (const candidate of rows) {
+        if (closed) break;
+        await mysql.transaction(async (transaction) => {
+          const row = await versions.findOne({
+            where: { versionId: candidate.versionId },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          if (!row) return;
+          const time = now();
+          const invalid = ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(
+            String(row.error?.reason),
+          );
+          if (invalid) {
+            if (
+              (row.configSnapshot?.retention as Record<string, unknown> | undefined)
+                ?.cleanupPending !== true
+            )
+              return;
+            const result = await prune(row.versionId!, transaction, time);
+            pruned += result.removed;
+            // 仅移动清理游标，不能改 lastUsedAt 或 expiresAt。
+            await row.update(
+              {
+                configSnapshot: {
+                  ...JSON.parse(JSON.stringify(row.configSnapshot ?? {})),
+                  retention: {
+                    ...(row.configSnapshot?.retention as object),
+                    checkedAt: time,
+                    cleanupPending: result.pending || pendingObjects(row).length > 0,
+                    retainedSharedBodies: uniqueBodies([
+                      ...(Array.isArray(
+                        (row.configSnapshot?.retention as Record<string, unknown>)
+                          ?.retainedSharedBodies,
+                      )
+                        ? ((row.configSnapshot!.retention as Record<string, unknown>)
+                            .retainedSharedBodies as unknown[])
+                        : []),
+                      ...result.bodies,
+                    ]),
+                  },
+                },
+              },
+              { transaction },
+            );
+          } else if (['ready', 'saving', 'failed'].includes(row.status)) {
+            const retention = versionRetention(row);
+            if (
+              !retention.permanent &&
+              (!Number.isFinite(retention.expiresAt) || retention.expiresAt! <= time)
+            ) {
+              pruned += await invalidate(row, 'VERSION_EXPIRED', transaction);
+              expired++;
+            }
+          }
+        });
+        if (!closed) await drainObjects(candidate.versionId!);
+      }
+      return { expired, pruned };
+    })();
+    try {
+      return await running;
+    } finally {
+      running = undefined;
+    }
+  }
+
+  return {
+    cleanup,
+    /** 启动立即扫一次，之后固定每分钟；关闭等待本轮事务完成。 */
+    start() {
+      if (timer || closed) return;
+      const tick = () => {
+        void cleanup().catch(() => {
+          try {
+            options.onBackgroundError?.();
+          } catch {
+            /* 固定通知，不透出异常。 */
+          }
+        });
+      };
+      timer = setInterval(tick, 60_000);
+      timer.unref();
+      tick();
+    },
+    async close() {
+      closed = true;
+      if (timer) clearInterval(timer);
+      await running;
+    },
+    /** 创建者主动删除不被聊天引用阻止；保留轻量墓碑和仍被有效版本复用的文件。 */
+    async remove(userId: string, versionId: string) {
+      requireIdentifier(userId);
+      requireIdentifier(versionId);
+      return mysql.transaction(async (transaction) => {
+        const row = await versions.findOne({
+          where: { versionId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!row || !sameUser(row.createdUserId, userId))
+          throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+        if (row.status === 'saving')
+          throw new SessionError(409, 'VERSION_NOT_READY', '暂存版本尚未就绪');
+        await invalidate(row, 'VERSION_DELETED', transaction);
+        return { versionId, deleted: true as const };
+      });
+    },
+  };
+}

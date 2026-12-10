@@ -1,4 +1,6 @@
 import { automaticVersion, authorizeVersion } from '../version/galleryAccess';
+import { hydrateVersionFiles } from '../version/fileSnapshots';
+import { assertVersionAvailable, registerVersionObject, touchVersion } from '../version/retention';
 import { previewBuildRevision } from './fingerprint';
 import { findOrderedRows } from '../utils/orderedRead';
 import { previewDiagnostic, previewFailureDiagnostic, previewFailureDetails } from './diagnostics';
@@ -127,9 +129,19 @@ export function createPreviewService(
   async function previewVersion(row: D2cPreview) {
     const version = await versions.findOne({
       where: { versionId: row.versionId, status: 'ready' },
-      attributes: ['versionId', 'sessionId', 'workspaceId', 'clientRequestId'],
+      attributes: [
+        'versionId',
+        'sessionId',
+        'workspaceId',
+        'clientRequestId',
+        'status',
+        'createdAt',
+        'configSnapshot',
+        'error',
+      ],
     });
     if (!version) throw new SessionError(404, 'PREVIEW_NOT_FOUND', '预览不存在');
+    assertVersionAvailable(version);
     return version;
   }
 
@@ -311,13 +323,18 @@ export function createPreviewService(
 
   /** 根据固定版本准备输入，逐个核验正文或二进制，内部资料不进入构建。 */
   async function inputs(row: D2cPreview, signal: AbortSignal, onFile?: (path: string) => void) {
-    const rows = row.sessionId
+    let rows = row.sessionId
       ? (row.buildManifest as Manifest).snapshot
       : await findOrderedRows(versionFiles, 'pathHash', {
           where: { versionId: row.versionId },
           order: [['pathHash', 'ASC']],
         });
     if (!rows) throw new Error('INPUT_SNAPSHOT_MISSING');
+    if (!row.sessionId) {
+      const version = await versions.findOne({ where: { versionId: row.versionId } });
+      if (!version) throw new Error('INPUT_VERSION_MISSING');
+      rows = await hydrateVersionFiles(mysql, version, rows as D2cVersionFile[]);
+    }
     const files: Array<{ path: string; content: Buffer }> = [];
     const limits = options.readLimits();
     let bytes = 0;
@@ -824,7 +841,7 @@ export function createPreviewService(
       return cache.cleanup();
     },
     /** 入队只保存固定版本和入口；不修改版本、不启动请求内构建。 */
-    async create(userId: string, versionId: string, entryPath: string) {
+    async create(userId: string, versionId: string, entryPath: string, actualUse = false) {
       requireIdentifier(userId);
       requireIdentifier(versionId);
       try {
@@ -833,6 +850,7 @@ export function createPreviewService(
       } catch {
         throw new SessionError(422, 'INVALID_ENTRY', '请选择实际的 TSX 或 JSX 页面入口');
       }
+      if (actualUse) await touchVersion(mysql, userId, versionId);
       return mysql.transaction(async (transaction) => {
         const version = await versions.findOne({
           where: { versionId, status: 'ready' },
@@ -935,7 +953,10 @@ export function createPreviewService(
     /** 作品链接持久复用；私有短票据保存摘要并绑定用户，读取时重新验证访问权。 */
     async ticket(userId: string, previewId: string) {
       requireIdentifier(userId);
-      const publicVersion = await authorize(userId, await find(previewId, undefined, false));
+      const initial = await find(previewId, undefined, false);
+      const publicVersion = await authorize(userId, initial);
+      if (!initial.sessionId && initial.versionId)
+        await touchVersion(mysql, userId, initial.versionId);
       return mysql.transaction(async (transaction) => {
         const row = await find(previewId, transaction);
         if (row.status !== 'ready')
@@ -1183,6 +1204,7 @@ export function createPreviewService(
             (object.size !== file.content.length || object.sha256 !== sha(file.content))
           )
             throw new Error('UPLOAD_RECEIPT');
+          if (object && row.versionId) await registerVersionObject(mysql, row.versionId, object);
           output.push({
             path: file.path,
             mimeType: file.mimeType,

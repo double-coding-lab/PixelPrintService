@@ -1,6 +1,6 @@
 import type { VersionService } from '../version/service';
 import { findOrderedRows } from '../utils/orderedRead';
-import { createMessageService } from '../session/messages';
+import { createMessageService, type MessageServiceOptions } from '../session/messages';
 import { automaticRecoveryPlan } from './automaticRecovery';
 import type { D2cRun } from '@/models/D2cRun';
 import type { D2cSession } from '@/models/D2cSession';
@@ -27,6 +27,7 @@ export function createGenerationWorker(options: {
   mysql: Sequelize;
   preview?: PreviewService;
   freezeFirstGeneration?: VersionService['freezeFirstGeneration'];
+  freezeBeforeMessage?: MessageServiceOptions['freezeBeforeMessage'];
   readConfig: () => D2cRuntimeConfig;
   store: Pick<ResourceBundleStore, 'load'>;
   binary: StorageFileClient;

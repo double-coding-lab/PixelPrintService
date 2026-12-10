@@ -460,7 +460,7 @@ export function createRunLeases(
       lease: RunLease,
       status: Outcome,
       failure?: RunFailure,
-      generatedRevision?: number,
+      _generatedRevision?: number,
     ) {
       if (!['succeeded', 'failed', 'interrupted'].includes(status))
         throw new SessionError(422, 'INVALID_RUN_STATUS', '轮次结束状态无效');
@@ -474,12 +474,7 @@ export function createRunLeases(
             if (!owns(run, session, lease, await now(transaction))) return false;
             if (status === 'succeeded' && (run.stopRequested || run.cancelRequested))
               throw new SessionError(409, 'STOP_PENDING', '停止请求尚未处理，不能标记成功');
-            if (
-              status === 'succeeded' &&
-              generatedRevision !== undefined &&
-              generatedRevision === session.fileRevision &&
-              session.validationState?.status === 'passed'
-            )
+            if (status === 'succeeded')
               await options.freezeFirstGeneration?.(run, session, workspace, transaction);
             await finish(
               run,

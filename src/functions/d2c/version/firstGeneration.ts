@@ -40,3 +40,46 @@ export function completedFirstGeneration(input: {
     input.origin === 'started' && input.generationRequired && (input.wroteSource || input.resumed)
   );
 }
+
+/** 服务端自动快照请求；保留旧首次生成标识供历史版本恢复。 */
+export function automaticVersionRequest(requestId: string | null | undefined) {
+  return (
+    requestId === FIRST_GENERATION_REQUEST_ID ||
+    Boolean(
+      requestId?.startsWith('auto:run:') ||
+        requestId?.startsWith('auto:before:') ||
+        requestId?.startsWith('auto:baseline:'),
+    )
+  );
+}
+
+/** 消息发送前的私有基线只供历史分支使用。 */
+export function beforeMessageVersion(requestId: string | null | undefined) {
+  return Boolean(requestId?.startsWith('auto:before:') || requestId?.startsWith('auto:baseline:'));
+}
+
+export type VersionChatContext = {
+  throughSeq: number;
+  boundary: 'before' | 'after';
+  messageId?: string;
+  runId?: string;
+  figmaUrl: string | null;
+};
+
+/** 公开给有权会话的分支定位；历史设计地址仍只保存在私有配置。 */
+export function versionChatContext(config: Record<string, unknown> | null) {
+  const context = config?.chatContext as VersionChatContext | undefined;
+  if (
+    !context ||
+    !Number.isSafeInteger(context.throughSeq) ||
+    context.throughSeq < 0 ||
+    !['before', 'after'].includes(context.boundary)
+  )
+    return undefined;
+  return {
+    throughSeq: context.throughSeq,
+    boundary: context.boundary,
+    ...(typeof context.messageId === 'string' ? { messageId: context.messageId } : {}),
+    ...(typeof context.runId === 'string' ? { runId: context.runId } : {}),
+  };
+}

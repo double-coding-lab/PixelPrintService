@@ -8,6 +8,8 @@ import { pendingInteractionSchema } from '../run/interaction';
 import { parseD2cRuntimeConfig } from '@/config/d2c';
 import type { D2cCredential } from '@/models/D2cCredential';
 import type { D2cRun } from '@/models/D2cRun';
+import type { D2cSession } from '@/models/D2cSession';
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cWorkspaceRevision } from '@/models/D2cWorkspaceRevision';
 import type { StoredAgentMessage } from '../run/types';
@@ -20,6 +22,50 @@ import { repairToolHistory } from '../run/history';
 
 export const messageMaxBytes = 65536;
 export type MessageInput = { clientRequestId: string; content: string; attachmentIds?: string[] };
+export type BranchBaseline = { versionId: string; throughSeq: number };
+export type MessageServiceOptions = {
+  readConfig: () => unknown;
+  notify?: (sessionId: string, seq: number) => void;
+  /** 与用户输入同事务保存发送前的文件及历史基线；提升队列和恢复不重复冻结。 */
+  freezeBeforeMessage?: (
+    userId: string,
+    messageId: string,
+    session: D2cSession,
+    workspace: D2cWorkspace,
+    transaction: Transaction,
+  ) => Promise<unknown>;
+};
+
+/** 分支引用仅接受服务端冻结回执，缺失或损坏时明确拒绝，不能假称可恢复。 */
+export function parseBranchBaseline(value: unknown, maxSeq = 4294967294): BranchBaseline {
+  const anchor = value as Partial<BranchBaseline> | null;
+  if (
+    !anchor ||
+    typeof anchor !== 'object' ||
+    Array.isArray(anchor) ||
+    typeof anchor.versionId !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(anchor.versionId) ||
+    !Number.isSafeInteger(anchor.throughSeq) ||
+    anchor.throughSeq! < 0 ||
+    anchor.throughSeq! > maxSeq
+  )
+    throw new SessionError(
+      503,
+      'BRANCH_BASELINE_UNAVAILABLE',
+      '发送前的聊天分支基线未就绪，消息未发送，请重试',
+    );
+  return { versionId: anchor.versionId, throughSeq: anchor.throughSeq! };
+}
+
+/** 可选 hook 兼容旧服务；已装配 hook 必须返回有效的轻量恢复引用。 */
+export async function freezeMessageBaseline(
+  options: MessageServiceOptions,
+  ...args: Parameters<NonNullable<MessageServiceOptions['freezeBeforeMessage']>>
+) {
+  if (!options.freezeBeforeMessage) return undefined;
+  const anchor = await options.freezeBeforeMessage(...args);
+  return parseBranchBaseline(anchor, args[2].timelineSeq);
+}
 
 /** 消息按原文保存；仅拒绝空白、非法 UTF-8 和超额内容，不自动改写代码缩进。 */
 export function validateInput(input: MessageInput) {
@@ -52,10 +98,7 @@ function runSummary(run: D2cRun, messageId: string) {
  * @param options 当前运行配置读取器及可选的事务提交后通知回调。
  * @returns 消息入队与未领取轮次取消接口；创建服务不会调用模型。
  */
-export function createMessageService(
-  mysql: Sequelize,
-  options: { readConfig: () => unknown; notify?: (sessionId: string, seq: number) => void },
-) {
+export function createMessageService(mysql: Sequelize, options: MessageServiceOptions) {
   const runs = mysql.models.D2cRun as typeof D2cRun;
   const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
   const revisions = mysql.models.D2cWorkspaceRevision as typeof D2cWorkspaceRevision;
@@ -143,6 +186,7 @@ export function createMessageService(
         transaction: Transaction;
         messageId: string;
         attachments: Awaited<ReturnType<typeof linkMessageAttachments>>;
+        branchBaseline?: BranchBaseline;
       },
       automatic = false,
       transaction?: Transaction,
@@ -176,6 +220,7 @@ export function createMessageService(
               '请先处理排队消息或将新消息加入队列',
             );
         }
+        const messageId = queued?.messageId ?? randomUUID();
         let recovery: ReturnType<typeof automaticRecoveryPlan> = null;
         let resumedModel: D2cRun['modelSnapshot'] = null;
         if (resumeFromRunId) {
@@ -226,8 +271,37 @@ export function createMessageService(
             displayPayload: { status: 'cancelled' },
           });
           await session.update({ activeRunId: null }, { transaction });
+        } else if (session.activeRunId) {
+          const previous = await runs.findOne({
+            where: { runId: session.activeRunId, sessionId },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          /** 仅切换已完成停止、无任何租约的中断轮次；停止请求和在途工具不能抢跑。 */
+          if (
+            previous?.status === 'interrupted' &&
+            previous.leaseOwner === null &&
+            previous.leaseExpiresAt === null
+          ) {
+            await repairToolHistory(mysql, session, transaction, previous.runId!);
+            await previous.update(
+              {
+                status: 'cancelled',
+                stage: 'cancelled',
+                cancelRequested: true,
+                pendingInteraction: null,
+              },
+              { transaction },
+            );
+            await appendSessionEvent(mysql, session, transaction, {
+              runId: previous.runId!,
+              kind: 'run_status',
+              displayPayload: { status: 'cancelled' },
+            });
+            await session.update({ activeRunId: null }, { transaction });
+          }
         }
-        /** activeRunId 与未结束记录双重阻止新轮次；中断记录也必须先被明确处理。 */
+        /** activeRunId 与未结束记录双重阻止并发，无法安全切换时保留原轮次。 */
         if (
           session.activeRunId ||
           (await runs.findOne({
@@ -236,7 +310,11 @@ export function createMessageService(
             lock: transaction.LOCK.UPDATE,
           }))
         )
-          throw new SessionError(409, 'SESSION_BUSY', '请先完成或明确结束当前轮次再发送消息');
+          throw new SessionError(
+            409,
+            'SESSION_BUSY',
+            '当前轮次仍在执行或等待处理，请将新消息加入队列',
+          );
         if (workspace.status !== 'ready' || !workspace.activeResourceRevisionId)
           throw new SessionError(409, 'WORKSPACE_NOT_READY', '工作区尚未就绪');
         if (session.target !== 'h5' && session.target !== 'rn')
@@ -407,8 +485,19 @@ export function createMessageService(
             'INVALID_MESSAGE',
             '请勿在聊天中提交密钥，请使用配置或凭据入口',
           );
-        const runId = randomUUID(),
-          messageId = queued?.messageId ?? randomUUID();
+        const branchBaseline = queued
+          ? queued.branchBaseline
+          : resumeFromRunId
+            ? undefined
+            : await freezeMessageBaseline(
+                options,
+                userId,
+                messageId,
+                session,
+                workspace,
+                transaction,
+              );
+        const runId = randomUUID();
         const run = await runs.create(
           {
             runId,
@@ -467,6 +556,7 @@ export function createMessageService(
           ));
         const sdkItem = {
           role: 'user',
+          ...(branchBaseline ? { branchBaseline } : {}),
           content: attachments.length
             ? [
                 { type: 'input_text', text: input.content },

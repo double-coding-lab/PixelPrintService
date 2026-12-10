@@ -43,13 +43,26 @@ export default async function versionRoutes(
     });
   });
   /** 返回已保存的固定ZIP附件，不从当前会话文件重新生成。 */
+  app.post('/sessions/:id/versions/:versionId/use', async (request) => {
+    const { id, versionId } = params
+      .extend({ versionId: z.string().min(1).max(64) })
+      .parse(request.params);
+    return responseData.success({
+      data: await (
+        await options.service()
+      ).gallery.use((await request.getUser()).userId, id, versionId),
+    });
+  });
+  /** 下载前检查有效性，成功后才续期。 */
   app.get('/sessions/:id/versions/:versionId/archive', async (request, reply) => {
     const { id, versionId } = params
       .extend({ versionId: z.string().min(1).max(64) })
       .parse(request.params);
-    const result = await (
-      await options.service()
-    ).archive((await request.getUser()).userId, id, versionId);
+    const service = await options.service();
+    const userId = (await request.getUser()).userId;
+    await service.gallery.check(userId, versionId, id);
+    const result = await service.archive(userId, id, versionId);
+    await service.gallery.use(userId, id, versionId);
     return reply
       .type('application/zip')
       .header('Content-Disposition', `attachment; filename="${result.fileName}"`)
@@ -111,6 +124,19 @@ export default async function versionRoutes(
     });
   });
   /** 封面与二进制文件使用同一受权资源入口。 */
+  app.get('/versions/:versionId/capture', async (request, reply) => {
+    const { versionId } = z.object({ versionId: z.string().min(1).max(64) }).parse(request.params);
+    const result = await (
+      await options.service()
+    ).gallery.capture((await request.getUser()).userId, versionId);
+    return reply
+      .header('Cache-Control', 'private, no-store')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "sandbox; default-src 'none'")
+      .type('image/png')
+      .send(result.content);
+  });
+  /** 冻结二进制文件通过同一版本权限读取。 */
   app.get('/versions/:versionId/assets/:fileId', async (request, reply) => {
     const { versionId, fileId } = z
       .object({ versionId: z.string().min(1).max(64), fileId: z.string().regex(/^[a-f0-9]{64}$/) })

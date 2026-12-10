@@ -9,14 +9,22 @@ import { parseD2cRuntimeConfig } from '@/config/d2c';
 import { ownedSession, requireIdentifier, SessionError } from './access';
 import { appendSessionEvent } from './service';
 import { linkMessageAttachments } from './attachments';
-import { createMessageService, validateInput, type MessageInput } from './messages';
+import {
+  createMessageService,
+  freezeMessageBaseline,
+  parseBranchBaseline,
+  validateInput,
+  type BranchBaseline,
+  type MessageInput,
+  type MessageServiceOptions,
+} from './messages';
 import type { RunLease, createRunLeases } from '../run/leases';
 import type { StoredAgentMessage } from '../run/types';
 import { sameUser } from '../team/access';
 
 export const messageQueueLimit = 32;
 export type QueueItem = MessageInput & {
-  /** 账号认证 发起人；仅旧时间线记录缺省，不能由请求正文指定。 */
+  /** 账号认证发起人；仅旧时间线记录缺省，不能由请求正文指定。 */
   actorUserId?: string;
   queueId: string;
   createdAt: string;
@@ -28,6 +36,8 @@ export type QueueState = Omit<QueueItem, 'status'> & {
   status: QueueItem['status'] | 'delivered' | 'deleted';
   targetRunId?: string;
   attachments?: Awaited<ReturnType<typeof linkMessageAttachments>>;
+  /** 仅从 sdkItem 读取；绝不写入公开 displayPayload。 */
+  branchBaseline?: BranchBaseline;
 };
 
 /** Append-only queue events are folded in database sequence order; tombstones retain request identity. */
@@ -50,8 +60,12 @@ export async function readMessageQueue(
   });
   const states = new Map<string, QueueState>();
   for (const row of rows) {
-    const item = row.displayPayload as QueueState;
-    states.set(item.queueId, item);
+    const { branchBaseline: _ignored, ...item } = row.displayPayload as QueueState;
+    const anchor = row.sdkItem?.branchBaseline ?? states.get(item.queueId)?.branchBaseline;
+    states.set(item.queueId, {
+      ...item,
+      ...(anchor === undefined ? {} : { branchBaseline: parseBranchBaseline(anchor) }),
+    });
   }
   return [...states.values()];
 }
@@ -70,21 +84,17 @@ function publicItem(item: QueueState): QueueItem {
 }
 
 /** Queue state is committed under the same workspace/session locks as normal messages and leases. */
-export function createMessageQueueService(
-  mysql: Sequelize,
-  options: {
-    readConfig: () => unknown;
-    notify?: (id: string, seq: number) => void;
-  },
-) {
+export function createMessageQueueService(mysql: Sequelize, options: MessageServiceOptions) {
   const runs = mysql.models.D2cRun as typeof D2cRun;
   const messages = createMessageService(mysql, options);
   let promotionCursor = '';
   /** Notify only after the queue event and any Run/message have committed. */
   async function save(session: D2cSession, transaction: Transaction, item: QueueState) {
+    const { branchBaseline, ...displayPayload } = item;
     const seq = await appendSessionEvent(mysql, session, transaction, {
       kind: 'stage',
-      displayPayload: { ...item },
+      ...(branchBaseline ? { sdkItem: { branchBaseline } } : {}),
+      displayPayload,
     });
     transaction.afterCommit(() => {
       try {
@@ -118,6 +128,7 @@ export function createMessageQueueService(
       transaction,
       messageId: item.queueId,
       attachments: item.attachments ?? [],
+      branchBaseline: item.branchBaseline,
     });
     const current = await (mysql.models.D2cSession as typeof D2cSession).findOne({
       where: { sessionId: session.sessionId },
@@ -136,7 +147,7 @@ export function createMessageQueueService(
     const actorUserId = item.actorUserId ?? workspace.createdUserId!;
     await ownedSession(mysql, actorUserId, session.sessionId!, transaction);
     const run = await active(session, transaction);
-    if (run) {
+    if (run && run.status !== 'interrupted') {
       if (!sameUser(actorUserId, (run.requestedUserId ?? workspace.createdUserId)!))
         throw new SessionError(
           409,
@@ -215,6 +226,14 @@ export function createMessageQueueService(
         if (runtime.modelConfigs.some((model) => input.content.includes(model.MODEL_API_KEY)))
           throw new SessionError(422, 'INVALID_MESSAGE', '请勿在聊天中提交密钥');
         const queueId = randomUUID();
+        const branchBaseline = await freezeMessageBaseline(
+          options,
+          userId,
+          queueId,
+          session,
+          workspace,
+          transaction,
+        );
         const attachments = await linkMessageAttachments(
           mysql,
           userId,
@@ -224,13 +243,17 @@ export function createMessageQueueService(
           transaction,
         );
         const item: QueueState = {
-          ...input,
+          clientRequestId: input.clientRequestId,
+          content: input.content,
+          ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
+          mode: input.mode,
           actorUserId: userId,
           action: 'message_queue',
           queueId,
           createdAt: new Date().toISOString(),
           status: 'queued',
           attachments,
+          ...(branchBaseline ? { branchBaseline } : {}),
         };
         if (input.mode === 'guidance') return send(workspace, session, transaction, item);
         await save(session, transaction, item);
@@ -305,7 +328,7 @@ export function createMessageQueueService(
           where: { sessionId: event.sessionId },
           attributes: ['sessionId', 'workspaceId', 'activeRunId'],
         });
-        if (!candidate || candidate.activeRunId) continue;
+        if (!candidate) continue;
         try {
           await mysql.transaction(async (transaction) => {
             /** Worker 先按既有锁序锁定队列容器；每条投递仍以真实发起人重新授权。 */
@@ -321,7 +344,16 @@ export function createMessageQueueService(
               lock: transaction.LOCK.UPDATE,
             });
             if (!session) return;
-            if (session.activeRunId || (await active(session, transaction))) return;
+            const occupied = await active(session, transaction);
+            if (
+              occupied
+                ? occupied.status !== 'interrupted' ||
+                  occupied.leaseOwner !== null ||
+                  occupied.leaseExpiresAt !== null ||
+                  session.activeRunId !== occupied.runId
+                : session.activeRunId
+            )
+              return;
             const latest = await findOrderedOne(runs, 'runId', {
               where: { sessionId: session.sessionId },
               order: [
@@ -331,7 +363,11 @@ export function createMessageQueueService(
               transaction,
               lock: transaction.LOCK.UPDATE,
             });
-            if (latest && !['succeeded', 'cancelled'].includes(latest.status!)) return;
+            if (
+              latest &&
+              !['succeeded', 'cancelled', 'failed', 'interrupted'].includes(latest.status!)
+            )
+              return;
             const pending = (await readMessageQueue(mysql, session.sessionId!, transaction)).filter(
               (item) => item.status === 'queued' || item.status === 'guidance_pending',
             );
@@ -393,11 +429,11 @@ export async function consumeRunGuidance(
         where: { workspaceId: session.workspaceId },
         transaction,
       });
-      const runActorUserId = run.requestedUserId ?? workspace?.createdUserId;
+      const runActorEid = run.requestedUserId ?? workspace?.createdUserId;
       for (const item of items) {
         /** 租约已持有写锁；只读复查发起人权限，不改变既有工作区→会话锁序。 */
         const actorUserId = item.actorUserId ?? workspace?.createdUserId;
-        if (!actorUserId || !runActorUserId || !sameUser(actorUserId, runActorUserId)) continue;
+        if (!actorUserId || !runActorEid || !sameUser(actorUserId, runActorEid)) continue;
         try {
           await ownedSession(mysql, actorUserId, lease.sessionId, transaction, 'read');
         } catch (error) {
@@ -422,17 +458,22 @@ export async function consumeRunGuidance(
             kind: 'message',
             runId: lease.runId,
             messageId: item.queueId,
-            sdkItem: message,
+            sdkItem: {
+              ...message,
+              ...(item.branchBaseline ? { branchBaseline: item.branchBaseline } : {}),
+            },
             displayPayload: {
               role: 'user',
-              authorUserId: actorUserId,
+              authorEid: actorUserId,
               text: item.content,
               ...(item.attachments?.length ? { attachments: item.attachments } : {}),
             },
           });
+          const { branchBaseline, ...queuePayload } = item;
           const seq = await appendSessionEvent(mysql, session, transaction, {
             kind: 'stage',
-            displayPayload: { ...item, status: 'delivered' },
+            sdkItem: branchBaseline ? { branchBaseline } : undefined,
+            displayPayload: { ...queuePayload, status: 'delivered' },
           });
           transaction.afterCommit(() => {
             try {

@@ -55,7 +55,7 @@ export default async function previewRoutes(
       responseData.success({
         data: await (
           await options.service()
-        ).create((await request.getUser()).userId, versionId, entryPath),
+        ).create((await request.getUser()).userId, versionId, entryPath, true),
       }),
     );
   });

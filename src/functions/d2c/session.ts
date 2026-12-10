@@ -1,3 +1,4 @@
+import { defaultFontFaces } from '@/config/fontFaces';
 import { imageVariantsFor } from '@/hooks/tools/imageVariants';
 import { createMessageQueueService } from './session/queue';
 import { recordPreviewUpdate } from './preview/events';
@@ -15,6 +16,7 @@ import previewRoutes from './preview';
 import editRoutes from './edit/routes';
 import type { PreviewService } from './preview/service';
 import { createVersionService, type VersionService } from './version/service';
+import { createVersionRetentionService } from './version/retention';
 import { createFileService, type FileService } from './files/service';
 import { SessionError } from './session/access';
 import { followTimeline, type TimelineTiming } from './session/events';
@@ -95,6 +97,7 @@ export default async function sessionRoutes(
     return (queue ??= createMessageQueueService(app.mysql, {
       readConfig,
       notify: notifications.publish,
+      freezeBeforeMessage: async (...args) => (await getVersions()).freezeBeforeMessage(...args),
     }));
   }
   let worker: { close(): Promise<void> } | undefined;
@@ -104,6 +107,7 @@ export default async function sessionRoutes(
     messages ??= createMessageService(app.mysql, {
       readConfig,
       notify: notifications.publish,
+      freezeBeforeMessage: async (...args) => (await getVersions()).freezeBeforeMessage(...args),
     });
     return messages;
   }
@@ -134,6 +138,7 @@ export default async function sessionRoutes(
       const versionService = await getVersions();
       const consumer = createGenerationWorker({
         freezeFirstGeneration: versionService.freezeFirstGeneration,
+        freezeBeforeMessage: versionService.freezeBeforeMessage,
         mysql: app.mysql,
         preview: previews,
         readConfig,
@@ -151,16 +156,19 @@ export default async function sessionRoutes(
       worker = consumer;
       consumer.start();
       versionService.start();
+      versionRetention?.start();
     }
   });
   app.addHook('onRoute', (route) => {
     route.config = { ...route.config, privatePayload: true };
   });
   app.addHook('preClose', async () => {
+    versionCaptureAbort.abort();
     for (const controller of subscriptions) controller.abort();
     unsubscribePreview?.();
     await worker?.close();
     if (versions) await (await versions).close();
+    await versionRetention?.close();
     await notifications.close();
   });
   app.addHook('preHandler', async (request, reply) => {
@@ -244,16 +252,34 @@ export default async function sessionRoutes(
     service: async () => options.previewService ?? app.getPreviewService(),
   });
   let versions: Promise<VersionService> | undefined;
+  const versionCaptureAbort = new AbortController();
+  let versionRetention: ReturnType<typeof createVersionRetentionService> | undefined;
   /** 延迟装配版本存储，后台恢复与HTTP入口共享同一实例。 */
   async function getVersions() {
     if (options.versionService) return options.versionService;
-    versions ??= import('@/hooks/tools/imageVariants')
-      .then(({ createImageFileClient }) => {
+    versions ??= Promise.all([import('@/hooks/tools/imageVariants'), import('./version/capture')])
+      .then(([{ createImageFileClient }, { createVersionCaptureService }]) => {
         const binary = createImageFileClient(app, readConfig, 'pro');
+        versionRetention = createVersionRetentionService(app.mysql, {
+          deleteObject: async (locator) => {
+            if (!binary.deleteFile) throw new Error('VERSION_DELETE_UNAVAILABLE');
+            await binary.deleteFile(locator, { signal: versionCaptureAbort.signal });
+          },
+          onBackgroundError: () =>
+            app.logging.warn({ title: 'D2C 版本清理', message: '版本清理未完成，后台将重试' }),
+        });
+        const captures = createVersionCaptureService(app.mysql, {
+          binary: () => binary,
+          previews: async () => options.previewService ?? app.getPreviewService(),
+          notify: notifications.publish,
+          readFontFaces: () => readConfig().d2c.fontFaces ?? defaultFontFaces,
+        });
         return createVersionService(app.mysql, {
           readLimits: () => readConfig().d2c.limits,
           binary: () => binary,
           notify: notifications.publish,
+          captureVersion: (userId, sessionId, versionId) =>
+            captures.capture(userId, sessionId, versionId, versionCaptureAbort.signal),
           onBackgroundError: () =>
             app.logging.error({
               title: 'D2C 版本暂存',

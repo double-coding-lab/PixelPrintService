@@ -1,10 +1,20 @@
-import { Op, literal, type Sequelize, type Transaction, type WhereOptions } from 'sequelize';
+import { assertVersionAvailable } from './retention';
+import {
+  Op,
+  literal,
+  fn,
+  col,
+  where as sqlWhere,
+  type Sequelize,
+  type Transaction,
+  type WhereOptions,
+} from 'sequelize';
 import type { D2cVersion } from '@/models/D2cVersion';
 import { ownedSession, SessionError } from '../session/access';
-import { FIRST_GENERATION_REQUEST_ID } from '../version/firstGeneration';
+import { automaticVersionRequest, FIRST_GENERATION_REQUEST_ID } from '../version/firstGeneration';
 
 export function automaticVersion(version: D2cVersion) {
-  return version.clientRequestId === FIRST_GENERATION_REQUEST_ID;
+  return automaticVersionRequest(version.clientRequestId);
 }
 
 /** 自动快照使用当前来源权限；已删除、已迁移或不可读的来源统一隐藏。 */
@@ -13,7 +23,9 @@ export async function authorizeVersion(
   identity: string,
   version: D2cVersion,
   transaction?: Transaction,
+  now = Date.now(),
 ) {
+  assertVersionAvailable(version, now);
   if (!automaticVersion(version)) return;
   if (version.sessionId && version.workspaceId) {
     try {
@@ -35,8 +47,14 @@ export async function authorizeVersion(
 /** 页码、总数和封面共用同一筛选。手动版本可脱离来源；自动版本必须匹配存活的会话和工作区。 */
 export function galleryVisibility(): WhereOptions {
   return {
+    [Op.and]: [visibleVersion()],
     [Op.or]: [
-      { [Op.not]: { clientRequestId: FIRST_GENERATION_REQUEST_ID } },
+      {
+        [Op.and]: [
+          { clientRequestId: { [Op.ne]: FIRST_GENERATION_REQUEST_ID } },
+          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:run:', col('clientRequestId')), 1) },
+        ],
+      },
       { clientRequestId: null },
       literal(`EXISTS (
         SELECT 1 FROM d2c_session s
@@ -49,6 +67,21 @@ export function galleryVisibility(): WhereOptions {
             )
           )
       )`),
+    ],
+  };
+}
+
+/** 隐藏消息前私有基线；筛选在分页和计数之前执行。 */
+export function visibleVersion(): WhereOptions {
+  return {
+    [Op.or]: [
+      {
+        [Op.and]: [
+          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:before:', col('clientRequestId')), 1) },
+          { [Op.not]: sqlWhere(fn('LOCATE', 'auto:baseline:', col('clientRequestId')), 1) },
+        ],
+      },
+      { clientRequestId: null },
     ],
   };
 }
