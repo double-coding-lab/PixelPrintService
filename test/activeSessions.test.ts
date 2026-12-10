@@ -292,3 +292,37 @@ test('全部会话同时间稳定分页及准确越界计数，空页不读run�
   ])
     await assert.rejects(listAllSessions(f.mysql, 'employee-a', page, size), /分页参数无效/);
 });
+
+/** Search is server-side across permitted workspaces and applies before pagination. */
+test('global name search is case-insensitive, literal, permission-scoped and paginated', async () => {
+  const f = fixture();
+  for (let n = 0; n < 25; n++) {
+    f.add(
+      'match-' + n,
+      n % 2 ? 'workspace-team' : 'workspace-a',
+      n % 2 ? 'running' : 'succeeded',
+      n + 1,
+    );
+    f.tables.D2cSession.at(-1)!.name = 'Hotel 酒店首页 ' + n;
+  }
+  f.add('private-match', 'workspace-b', 'running', 30);
+  f.tables.D2cSession.at(-1)!.name = 'Hotel 酒店首页 private';
+  f.add('literal', 'workspace-a', 'succeeded', 31);
+  f.tables.D2cSession.at(-1)!.name = "折扣 100%_\\' 特别页";
+  const one = await listAllSessions(f.mysql, 'employee-a', 1, 20, '  hOtEl 酒店  ');
+  const two = await listAllSessions(f.mysql, 'employee-a', 2, 20, 'hotel 酒店');
+  assert.equal(one.total, 25);
+  assert.equal(one.items.length, 20);
+  assert.equal(two.items.length, 5);
+  assert.equal(new Set([...one.items, ...two.items].map((row) => row.sessionId)).size, 25);
+  assert.ok([...one.items, ...two.items].every((row) => row.sessionId !== 'private-match'));
+  assert.doesNotMatch(JSON.stringify(one), /PRIVATE_HISTORY|PRIVATE_CONFIG|PRIVATE_SOURCE/);
+  const literal = await listAllSessions(f.mysql, 'employee-a', 1, 20, "%_\\'");
+  assert.equal(literal.total, 1);
+  assert.equal(literal.items[0].sessionId, 'literal');
+  assert.equal((await listAllSessions(f.mysql, 'employee-a', 1, 20, '不存在')).total, 0);
+  await assert.rejects(
+    () => listAllSessions(f.mysql, 'employee-a', 1, 20, 'x'.repeat(101)),
+    /搜索内容/,
+  );
+});

@@ -1,3 +1,5 @@
+import { Op } from 'sequelize';
+
 /** 在离线替身中执行有限 Sequelize 表达式；未知函数报错，避免 SQL 条件被静默忽略。 */
 export function matchesSqlExpression(
   row: Record<string, any>,
@@ -11,6 +13,10 @@ export function matchesSqlExpression(
       const value = evaluate(expression.args[0]);
       if (value == null) return null;
       if (expression.fn === 'LOWER') return String(value).toLowerCase();
+      if (expression.fn === 'LOCATE') {
+        const text = evaluate(expression.args[1]);
+        return text == null ? null : String(text).indexOf(String(value)) + 1;
+      }
       if (expression.fn === 'TRIM') return String(value).replace(/^ +| +$/g, '');
       throw new Error(`Unsupported SQL function: ${expression.fn}`);
     }
@@ -18,5 +24,7 @@ export function matchesSqlExpression(
   }
   if (condition.comparator !== '=') throw new Error('Unsupported SQL comparator');
   const value = evaluate(condition.attribute);
+  if (condition.logic && typeof condition.logic === 'object' && Op.gt in condition.logic)
+    return value != null && value > condition.logic[Op.gt];
   return value != null && value === condition.logic;
 }
