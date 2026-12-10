@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 43
+revision: 45
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -78,6 +78,9 @@ confidence: inferred
 - 回归入口test/exportImage.test.ts使用真实H5/RN旧CLI与离线缓存，覆盖换名、幂等、同节点摘要、目标冲突、路径边界、缺文件和执行保护，不代替真实设计稿视觉验收。
 
 ## 切图请求与响应诊断
+
+- 切图请求对连接中断、超时、5xx及可等待的限流最多发起5次请求，按1/2/4/8秒退避并遵守Retry-After；权限拒绝、证书、取消和租约失效保持立即退出。成功响应暂缺导出地址时仅补取当前节点，最多3轮，成功项沿用原断点。
+- manifest/MANIFEST_INCOMPLETE表示目标主题未匹配全部基线槽位，返回SLICE_ALIGNMENT_REQUIRED供Agent核对缺失图层及baseUrl；界面使用SLICE_ALIGNMENT_FAILED。独立页面可显式以当前设计作基线，多主题保持真实对应关系与不完整清单，不把缺图归为凭据失败。
 
 - prepare_slices按社区版proxyUrl配置选择代理或直连；每次调用独享请求与重试状态，diagnostics.slice.proxyUsed记录实际是否使用代理。
 - 后台日志只投影SliceDiagnosticError中的固定phase/reason与可得的nodeId、statusCode、bytes、attempt及proxyUsed：阶段区分fetch_node/export_image/download_image/manifest，原因区分HTTP错误、网络/TLS失败、响应超限、节点或导出地址缺失、JSON/图片及清单校验失败。解析层缺少状态码时保持缺失，读取缓存不伪造网络信息。
