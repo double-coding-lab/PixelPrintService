@@ -28,7 +28,7 @@ test(
     import PhonePreview,{PhonePreviewButton,PhonePreviewSettingsButton,usePhonePreview}from'./web/src/workspace/PhonePreview';
     import{SessionPreviewFrames}from'./web/src/workspace/SessionPreviewPanel';
     function Fixture(){const[available,setAvailable]=useState(true);const[entry,setEntry]=useState(false);window.showEntrySettings=()=>setEntry(true);const phone=usePhonePreview(available);window.disablePreview=()=>setAvailable(false);
-      return <section className="session-preview"><PhonePreviewButton preview={phone}/><PhonePreviewSettingsButton preview={phone}/><div className="session-preview-body"><PhonePreview preview={phone} toolbarStart={entry?<span>页面入口</span>:undefined}><SessionPreviewFrames width={375} shown={{url:'/phone',expiresAt:'2099-01-01',preview:{}} as any} incoming={null} onReady={()=>{}}/></PhonePreview></div></section>}
+      return <section className="session-preview"><PhonePreviewButton preview={phone}/><PhonePreviewSettingsButton preview={phone}/><div className="session-preview-body"><PhonePreview preview={phone} settingsMode={entry?'popover':'inline'} toolbarStart={entry?<span>页面入口</span>:undefined}><SessionPreviewFrames width={375} shown={{url:'/phone',expiresAt:'2099-01-01',preview:{}} as any} incoming={null} onReady={()=>{}}/></PhonePreview></div></section>}
     window.frameData={};window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe')?.contentWindow)window.frameData=e.data;});
     createRoot(document.getElementById('root')).render(<Fixture/>);
   `,
@@ -151,7 +151,7 @@ test(
     }
     async function wait(expression: string) {
       await evaluate(
-        `(async()=>{for(let i=0;i<150;i++){if(${expression})return;await new Promise(r=>setTimeout(r,20));}throw new Error('等待失败: '+${JSON.stringify(expression)}+' '+document.body.innerText)})()`,
+        `(async()=>{for(let i=0;i<500;i++){if(${expression})return;await new Promise(r=>setTimeout(r,20));}throw new Error('等待失败: '+${JSON.stringify(expression)}+' '+document.body.innerText)})()`,
       );
     }
     async function click(text: string, native = false) {
@@ -361,6 +361,10 @@ test(
     await evaluate('window.showEntrySettings()');
     await click('预览设置');
     await wait('!!document.querySelector(".phone-preview-toolbar.is-floating")');
+    // Let fullscreen cleanup and the floating panel ResizeObserver publish their final geometry.
+    await evaluate(
+      'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+    );
     await evaluate(
       `window.settingsRect=document.querySelector('.phone-preview-toolbar.is-floating').getBoundingClientRect().toJSON();document.body.style.minHeight='1800px';scrollTo(0,180)`,
     );

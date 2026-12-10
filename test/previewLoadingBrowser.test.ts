@@ -56,7 +56,7 @@ test(
         const files=${JSON.stringify(entries)}.map((path,index)=>({fileId:path,path,kind:'source',revision:1,size:1,content:'export default ()=>null'}));
         const root=createRoot(document.getElementById('root'));let epoch=0;
         window.mount=mode=>flushSync(()=>root.render(<div key={++epoch}>
-          {mode==='session'?<SessionPreviewPanel sessionId="source" files={files} previewRevision={0} active/>
+          {mode==='single'?<SessionPreviewPanel sessionId="source" files={files.slice(0,1)} previewRevision={0} active/>:mode==='session'?<SessionPreviewPanel sessionId="source" files={files} previewRevision={0} active/>
             :mode==='version'?<PreviewPanel versionId="version" files={files} target="h5"/>
             :<EditWorkspaceSurface embedded sessionId="source" options={{detached:true}} onClose={()=>{}} onApplied={()=>{}}/>}
         </div>));window.mount('session');`,
@@ -128,7 +128,7 @@ test(
     const session = (entryPath: string, status = 'ready') => ({
       current: preview(entryPath, status),
       lastReady: null,
-      entries,
+      entries: mode === 'single' ? entries.slice(0, 1) : entries,
       fileRevision: 1,
     });
     const copy = () => ({
@@ -276,5 +276,34 @@ test(
         assert.equal(await overlay.count(), 0);
       }
     }
+    // A single entry has no selector; settings visibility must still follow the explicit button.
+    mode = 'single';
+    await page.evaluate(() => (window as any).mount('single'));
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.phone-preview-shell') &&
+        !document.querySelector('.phone-preview-shell')?.classList.contains('is-pending'),
+    );
+    const settings = page.getByRole('button', { name: '预览设置', exact: true });
+    assert.equal(await settings.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('.phone-preview-toolbar').count(), 0);
+    await settings.click();
+    const singleToolbar = page.getByRole('dialog', { name: '预览设置', exact: true });
+    await singleToolbar.waitFor();
+    assert.equal(await page.getByLabel('当前会话预览入口').count(), 0);
+    await singleToolbar.getByLabel('预览显示缩放').selectOption('0.5');
+    const frame = await page
+      .locator('iframe')
+      .evaluate((element: HTMLIFrameElement) => element.src);
+    await settings.click();
+    assert.equal(await page.locator('.phone-preview-toolbar').count(), 0);
+    await settings.click();
+    assert.equal(await singleToolbar.getByLabel('预览显示缩放').inputValue(), '0.5');
+    await page.keyboard.press('Escape');
+    await singleToolbar.waitFor({ state: 'detached' });
+    assert.equal(
+      await page.locator('iframe').evaluate((element: HTMLIFrameElement) => element.src),
+      frame,
+    );
   },
 );
