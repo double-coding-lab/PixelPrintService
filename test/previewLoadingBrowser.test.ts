@@ -221,20 +221,25 @@ test(
       if (kind === 'version') assert.equal(versionBuilds, 1, '打开无预览的作品后自动构建一次');
       phase = { lookup: gate(), build: gate(), ticket: gate(), frame: gate() };
       if (kind === 'session') {
-        const toolbar = page.locator('.phone-preview-toolbar.has-entry');
-        assert.equal(await toolbar.isVisible(), false);
+        const entry = page.locator('.session-preview-toolbar').getByLabel('当前会话预览入口');
+        const settings = page.getByRole('button', { name: '预览设置', exact: true });
+        const toolbar = page.getByRole('dialog', { name: '预览设置', exact: true });
+        assert.equal(await entry.isVisible(), true);
+        assert.equal(await toolbar.count(), 0);
         const height = await page
           .locator('.phone-preview-stage')
           .evaluate((element: HTMLElement) => element.clientHeight);
-        await page.getByRole('button', { name: '预览设置', exact: true }).click();
+        await settings.click();
         assert.equal(await toolbar.isVisible(), true);
+        assert.equal(await toolbar.getByLabel('当前会话预览入口').count(), 0);
         assert.equal(
           await page
             .locator('.phone-preview-stage')
             .evaluate((element: HTMLElement) => element.clientHeight),
           height,
         );
-        await page.getByLabel('当前会话预览入口').selectOption(entries[1]);
+        await settings.click();
+        await entry.selectOption(entries[1]);
       } else if (kind === 'version')
         await page.locator('.version-preview-controls select').selectOption(entries[1]);
       else {
@@ -271,6 +276,14 @@ test(
       assert.equal(await page.locator('.phone-preview-stage').getAttribute('inert'), null);
       assert.equal(await page.locator('iframe').count(), 1);
       if (kind === 'session') {
+        await page.getByRole('button', { name: '全屏预览', exact: true }).click();
+        const fullscreen = page.getByRole('dialog', { name: '全屏手机预览', exact: true });
+        assert.equal(await fullscreen.getByLabel('当前会话预览入口').inputValue(), entries[1]);
+        await fullscreen.getByRole('button', { name: '退出全屏', exact: true }).click();
+        assert.equal(
+          await page.locator('.session-preview-toolbar select').inputValue(),
+          entries[1],
+        );
         await page.getByLabel('当前会话预览入口').selectOption(entries[2]);
         await page.getByText('测试入口构建失败', { exact: true }).waitFor();
         assert.equal(await overlay.count(), 0);
