@@ -7,9 +7,49 @@
   flex: 1;
   min-width: 0;
 }
-.recent-session-item > .icon-button {
-  flex-shrink: 0;
-  color: #8b95a5;
+.recent-sessions-heading {
+  margin-bottom: 10px;
+}
+.recent-sessions-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.recent-sessions-help,
+.recent-session-remove {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+.recent-sessions-help {
+  width: 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+}
+.recent-session-remove {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+.recent-session-remove .icon {
+  width: 15px;
+  height: 15px;
+}
+.recent-session-remove:enabled:is(:hover, :focus-visible) {
+  background: #fceceb;
+  color: #a83232;
+}
+.recent-session-remove:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .recent-sessions-clear {
   border: 0;

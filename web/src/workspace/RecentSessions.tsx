@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Popover, Spin } from 'antd';
+import { Alert, Popover, Spin, Tooltip } from 'antd';
 import { useHeaderPanel } from '../components/HeaderPanels';
 import Icon from '../components/Icon';
 import { data, errorMessage, id, type ApiError } from './api';
@@ -115,10 +115,20 @@ export default function RecentSessions({
             }
           }}
         >
-          <div className="active-sessions-heading">
-            <h2>
-              最近打开 <span>{rows.length}</span>
-            </h2>
+          <div className="active-sessions-heading recent-sessions-heading">
+            <div className="recent-sessions-title">
+              <h2>
+                最近打开 <span>{rows.length}</span>
+              </h2>
+              <Tooltip
+                title="仅保留当前账号在本浏览器最近打开的20个会话"
+                trigger={['hover', 'focus', 'click']}
+              >
+                <button type="button" className="recent-sessions-help" aria-label="最近打开说明">
+                  ?
+                </button>
+              </Tooltip>
+            </div>
             <button
               type="button"
               className="recent-sessions-clear"
@@ -128,7 +138,6 @@ export default function RecentSessions({
               清空记录
             </button>
           </div>
-          <p className="active-sessions-hint">仅保留当前账号在本浏览器最近打开的20个会话</p>
           {error && <Alert type="info" title={error} />}
           {loading && (
             <div className="active-sessions-loading" role="status">
@@ -169,12 +178,12 @@ export default function RecentSessions({
                 </button>
                 <button
                   type="button"
-                  className="icon-button"
+                  className="recent-session-remove"
                   aria-label={`移除记录：${row.name || '未命名会话'}`}
                   disabled={!!entering}
                   onClick={() => removeRecentSession(actor, row.sessionId)}
                 >
-                  <Icon name="minus" />
+                  <Icon name="trash" />
                 </button>
               </div>
             ))}
