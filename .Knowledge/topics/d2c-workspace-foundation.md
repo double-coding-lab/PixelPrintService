@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 45
+revision: 46
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -206,6 +206,7 @@ confidence: inferred
 ## 最近打开的会话
 
 - 顶栏“最近打开”展示当前账号在本浏览器最近20个会话，localStorage按服务端身份分键，域名自然隔离环境；刷新保留，跨设备不同步。只存会话ID、工作区ID、名称、生成目标和打开时间。
+- 列表标题旁的问号在悬浮、聚焦或点击时显示 20 条记录的说明。行尾垃圾桶只移除本地打开记录。
 - App沿已有会话鉴权读取记录成功打开，重复会话置顶去重；迟到或取消的导航请求不写历史，作品/广场浏览不计入。身份确认失败不显示旧账号记录；存储不可用时仅保留本页内存记录。
 - 点击条目先读取有权会话当前元数据，使用最新workspaceId定位迁移后的会话，再沿统一导航检查忙碌和未保存修改；取消离开时保留面板与顺序。403/404移除失效项，临时服务失败保留记录供重试。
 - 单条移除与清空只改变本地历史，不删除服务器会话。入口复用HeaderPanels互斥、Escape关闭与焦点返回；会话正文、设计链接和凭据不进入历史缓存。实现见recentSessionHistory、recentSessionActor、RecentSessions及main，回归见recentSessions与recentSessionsBrowser。
