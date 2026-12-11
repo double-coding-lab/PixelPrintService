@@ -24,8 +24,15 @@
   flex-shrink: 0;
   background: #fff;
 }
-.session-preview-info {
-  margin-right: auto;
+.session-preview-info:not(:has(+ .session-entry-select)),
+.session-preview-toolbar > .session-entry-select {
+  margin-inline-end: auto;
+}
+.session-preview-toolbar > .session-entry-select {
+  min-width: 0;
+  max-width: min(100%, 350px);
+  padding: 0;
+  white-space: nowrap;
 }
 .session-preview-body {
   display: flex;

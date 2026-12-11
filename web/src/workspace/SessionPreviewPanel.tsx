@@ -226,6 +226,7 @@ export default function SessionPreviewPanel({
             />
           </Tooltip>
         )}
+        {!phone.fullscreen && entrySelector}
         <Button
           size="small"
           onClick={() => {
@@ -240,7 +241,6 @@ export default function SessionPreviewPanel({
         <PhonePreviewButton preview={phone} />
       </div>
       <div className="session-preview-body" aria-busy={loading}>
-        {!shown && entrySelector}
         {error && <Alert type="error" showIcon title={error} />}
         {waiting && (
           <Alert
@@ -285,7 +285,7 @@ export default function SessionPreviewPanel({
         <PhonePreview
           preview={phone}
           settingsMode="popover"
-          toolbarStart={entrySelector}
+          toolbarStart={phone.fullscreen ? entrySelector : undefined}
           loading={
             shown && loading && !waiting
               ? {
