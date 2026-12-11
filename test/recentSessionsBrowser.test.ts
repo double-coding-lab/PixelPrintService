@@ -95,13 +95,26 @@ test(
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
     await page.getByRole('button', { name: '最近打开', exact: true }).waitFor();
     await page.evaluate(
-      `window.seed('one','首次会话');window.seed('deleted','失效会话');window.seed('network','临时错误')`,
+      `window.seed('one','首次会话');window.seed('deleted','失效会话');window.seed('network','临时错误');window.seed('remove','手动移除')`,
     );
     await page.reload();
     const trigger = page.getByRole('button', { name: '最近打开', exact: true });
     await trigger.click();
     const panel = page.getByRole('region', { name: '最近打开的会话', exact: true });
     await panel.getByRole('button', { name: /^首次会话/ }).waitFor();
+    const help = panel.getByRole('button', { name: '最近打开说明' });
+    const hint = page.getByRole('tooltip').getByText('仅保留当前账号在本浏览器最近打开的20个会话');
+    assert.equal(await panel.getByText('仅保留当前账号在本浏览器最近打开的20个会话').count(), 0);
+    await help.hover();
+    await hint.waitFor({ state: 'visible' });
+    const remove = panel.getByRole('button', { name: '移除记录：手动移除' });
+    await remove.hover();
+    await hint.waitFor({ state: 'hidden' });
+    await help.focus();
+    await hint.waitFor({ state: 'visible' });
+    await remove.click();
+    await panel.getByRole('button', { name: /^手动移除/ }).waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate('window.selected'), []);
     await panel.getByRole('button', { name: /^首次会话/ }).click();
     assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
     assert.deepEqual(await page.evaluate('window.selected'), []);
