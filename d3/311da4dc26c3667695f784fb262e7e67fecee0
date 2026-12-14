@@ -1,0 +1,46 @@
+src/functions/d2c/preview/service.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 1215
+src/functions/d2c/run/persistence.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 282,284,292
+package-lock.json
+  s_f084de538b079d::t_7405c1d1428bc2 30,8102-8105
+src/functions/d2c/run/tools.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 2346-2351
+src/functions/d2c/utils/imageObjectName.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 2-3,60-79
+  s_f084de538b079d::t_7d90afbced9149 81
+src/functions/d2c/run/execute.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 296,339-341
+package.json
+  s_f084de538b079d::t_7a9f19921fcf7e 47
+src/functions/d2c/run/imageDirectories.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 8,15,63-70
+src/functions/d2c/session/attachments.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 389
+test/imageDirectories.test.ts
+  s_f084de538b079d::t_7d90afbced9149 7,22-40,45,58,73,83,111,119,123,129-175,181,194,206,213
+src/functions/d2c/run/slices.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 80,156
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_82e8b4ca939ca0 3,58-59
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_f084de538b079d::t_00a0766f6d90a8 185
+src/functions/d2c/run/screenshots.ts
+  s_f084de538b079d::t_7a9f19921fcf7e 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "d3311da4dc26c3667695f784fb262e7e67fecee0",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
