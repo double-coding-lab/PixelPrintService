@@ -226,9 +226,6 @@ export function VersionEntry({
       </div>
       {version.error?.message && <p className="version-error">{version.error.message}</p>}
       {version.error?.errorId && <small>排查编号 {version.error.errorId}</small>}
-      {version.archiveMissingImages ? (
-        <p>ZIP 缺少 {version.archiveMissingImages} 张已丢失的图片</p>
-      ) : null}
       {!unavailable && version.status === 'ready' && <VersionRuntimeCover version={version} />}
       {openError && (
         <p className="version-error" role="alert">

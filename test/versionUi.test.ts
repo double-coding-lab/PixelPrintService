@@ -338,7 +338,7 @@ test('版本运行截图不使用设计稿兜底，失败与pending不渲染图�
   assert.match(ready, /运行截图/);
 });
 
-test('暂存失败不显示截图等待，缺图归档显示数量', () => {
+test('暂存失败不显示截图等待，缺图归档仍提供下载', () => {
   const failed = renderToStaticMarkup(
     createElement(ui.VersionEntry, {
       sessionId: 's',
@@ -363,7 +363,7 @@ test('暂存失败不显示截图等待，缺图归档显示数量', () => {
       retry: () => {},
     }),
   );
-  assert.match(partial, /ZIP 缺少 2 张已丢失的图片/);
+  assert.doesNotMatch(partial, /ZIP 缺少|已丢失的图片/);
   assert.match(partial, /下载 ZIP/);
 });
 
