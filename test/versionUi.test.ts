@@ -338,6 +338,35 @@ test('版本运行截图不使用设计稿兜底，失败与pending不渲染图�
   assert.match(ready, /运行截图/);
 });
 
+test('暂存失败不显示截图等待，缺图归档显示数量', () => {
+  const failed = renderToStaticMarkup(
+    createElement(ui.VersionEntry, {
+      sessionId: 's',
+      version: {
+        ...version('failed'),
+        captureStatus: 'pending',
+        error: { message: '冻结资源读取失败，请重试', errorId: 'diagnostic-id' },
+      },
+      disabled: false,
+      retry: () => {},
+    }),
+  );
+  assert.match(failed, /冻结资源读取失败/);
+  assert.match(failed, /排查编号.*diagnostic-id/);
+  assert.doesNotMatch(failed, /正在生成运行截图|class="version-runtime-cover"/);
+
+  const partial = renderToStaticMarkup(
+    createElement(ui.VersionEntry, {
+      sessionId: 's',
+      version: { ...version('ready'), archiveMissingImages: 2 },
+      disabled: false,
+      retry: () => {},
+    }),
+  );
+  assert.match(partial, /ZIP 缺少 2 张已丢失的图片/);
+  assert.match(partial, /下载 ZIP/);
+});
+
 test('保留期限来自服务端，永久/滑动截止时间和未知值分别显示', () => {
   const now = Date.parse('2026-12-10T00:00:00Z');
   assert.equal(

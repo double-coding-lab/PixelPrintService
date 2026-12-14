@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { unzipSync } from 'fflate';
-import type { StorageFileClient, StorageFileObject } from '../src/hooks/tools/storage';
+import {
+  StorageError,
+  type StorageFileClient,
+  type StorageFileObject,
+} from '../src/hooks/tools/storage';
 import { ownedSession, SessionError } from '../src/functions/d2c/session/access';
 import { createVersionService } from '../src/functions/d2c/version/service';
 import { messageFixture } from './helpers/messages';
@@ -34,7 +38,12 @@ function fakeStorage() {
   const objects = new Map<string, Buffer>();
   const uploads: Array<{ fileName: string; content: Buffer; contentType: string }> = [];
   const downloads: string[] = [];
-  const faults = { upload: false, corruptReceipt: false, corruptDownload: '' };
+  const faults = {
+    upload: false,
+    corruptReceipt: false,
+    corruptDownload: '',
+    downloads: new Map<string, Error>(),
+  };
   const gate = { entered: () => {}, wait: undefined as Promise<void> | undefined };
   const client: StorageFileClient = {
     async uploadFile(input) {
@@ -55,6 +64,8 @@ function fakeStorage() {
     async downloadFile(value) {
       const locator = value as StorageFileObject;
       downloads.push(locator.fileName);
+      const fault = faults.downloads.get(locator.fileName);
+      if (fault) throw fault;
       const body = objects.get(locator.fileName);
       if (!body) throw new Error(secret);
       const copy = Buffer.from(body);
@@ -399,6 +410,57 @@ test('corrupt source object bytes and invalid upload receipts fail safely, retai
   f.storage.faults.corruptReceipt = false;
   assert.equal((await f.service.save(userId, f.id, f.input)).status, 'ready');
   assert.equal(f.tables.D2cVersion.length, 1);
+});
+
+test('重试原暂存版本时跳过存储确认缺失的产物图片并保留冻结快照', async () => {
+  const f = await fixture();
+  f.storage.faults.upload = true;
+  await assert.rejects(
+    f.service.save(userId, f.id, f.input),
+    errorCode('VERSION_SAVE_FAILED', 503),
+  );
+  const failed = (await f.service.list(userId, f.id)).rows[0];
+  assert.equal(failed.error?.reason, 'VERSION_ARCHIVE_UPLOAD_FAILED');
+  assert.ok(failed.error && 'errorId' in failed.error);
+  assert.match(failed.error.errorId ?? '', /^[a-f0-9-]{36}$/);
+  assert.equal(failed.captureStatus, undefined);
+  assert.doesNotMatch(JSON.stringify(failed), /private signed/);
+  const snapshot = structuredClone(f.tables.D2cVersionFile);
+
+  f.storage.faults.upload = false;
+  f.storage.faults.downloads.set(
+    f.image.objectLocator!.fileName,
+    new StorageError('download', 'NOT_FOUND', 404),
+  );
+  const saved = await f.service.save(userId, f.id, f.input);
+  assert.equal(saved.versionId, failed.versionId);
+  assert.equal(saved.status, 'ready');
+  assert.equal(saved.archiveMissingImages, 1);
+  assert.equal((await f.service.list(userId, f.id)).rows[0].archiveMissingImages, 1);
+  assert.deepEqual(f.tables.D2cVersionFile, snapshot);
+  const download = await f.service.archive(userId, f.id, saved.versionId);
+  assert.match(download.fileName, /-missing-images\.zip$/);
+  const content = unzipSync(download.content);
+  assert.equal(content[f.image.path], undefined);
+  assert.equal(Buffer.from(content[f.source.path]).toString(), f.source.content);
+  assert.ok(content[f.attachment.path]);
+});
+
+test('附件的存储404保留可重试的失败版本，ZIP不忽略附件', async () => {
+  const f = await fixture();
+  f.storage.faults.downloads.set(
+    f.attachment.objectLocator!.fileName,
+    new StorageError('download', 'NOT_FOUND', 404),
+  );
+  await assert.rejects(
+    f.service.save(userId, f.id, f.input),
+    errorCode('VERSION_SAVE_FAILED', 503),
+  );
+  const failed = (await f.service.list(userId, f.id)).rows[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.error?.reason, 'VERSION_ARCHIVE_READ_FAILED');
+  assert.equal(failed.archiveMissingImages, undefined);
+  assert.equal(f.storage.uploads.length, 0);
 });
 
 test('archive validates stored ZIP hash and size and hides missing-object diagnostics', async () => {

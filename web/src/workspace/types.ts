@@ -72,6 +72,7 @@ export type FileList = { fileRevision: number; files: FileInfo[]; webpFiles?: We
 export type VersionMetadata = {
   coverUrl?: string | null;
   captureStatus?: 'pending' | 'ready' | 'failed';
+  archiveMissingImages?: number;
   retention?: {
     permanent: boolean;
     expiresAt: number | null;
@@ -85,7 +86,7 @@ export type VersionMetadata = {
   sourceFileRevision: number;
   validationSummary: { status?: string; [key: string]: unknown } | null;
   createdAt: string;
-  error?: { message: string; reason?: string; retryable?: boolean } | null;
+  error?: { message: string; reason?: string; retryable?: boolean; errorId?: string } | null;
 };
 export type VersionPage = {
   rows: VersionMetadata[];

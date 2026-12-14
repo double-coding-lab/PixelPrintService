@@ -31,11 +31,48 @@ import type { StorageFileClient } from '@/hooks/tools/storage';
 import { ownedSession, requireIdentifier, requireRevision, SessionError } from '../session/access';
 import { assertArtifactPath } from '../utils/paths';
 import { createConfigSnapshot, parseWorkspaceConfigs } from '../utils/config';
-import { buildVersionArchive, type ArchiveFile } from './archive';
+import { archiveMissingImageCount, buildVersionArchive, type ArchiveFile } from './archive';
+import { isMissingImageAsset } from '../utils/missingImageAsset';
 import { contentModel, copyTextStorage, resolveTextContent } from '../content/runtime';
 
 export type VersionInput = { clientRequestId: string; name?: string; baseFileRevision?: number };
 type Limits = { textFileBytes: number; filesPerSession: number; uploadBytes: number };
+type ArchiveStage = 'snapshot' | 'package' | 'upload' | 'commit';
+
+function archiveFailure(stage: ArchiveStage, error: unknown) {
+  const code = error instanceof Error ? error.message : '';
+  if (
+    ['ARCHIVE_RAW_LIMIT', 'ARCHIVE_ZIP_LIMIT', 'ARCHIVE_FILE_LIMIT', 'ARCHIVE_TEXT_LIMIT'].includes(
+      code,
+    )
+  )
+    return { reason: 'VERSION_ARCHIVE_LIMIT', message: '产物超出打包限制，请精简文件后重新暂存' };
+  if (['ARCHIVE_CONTENT_FAILED', 'ARCHIVE_DOWNLOAD_FAILED'].includes(code))
+    return { reason: 'VERSION_ARCHIVE_READ_FAILED', message: '冻结资源读取失败，请重试' };
+  if (
+    [
+      'VERSION_MANIFEST_CHANGED',
+      'VERSION_MANIFEST_INVALID',
+      'VERSION_PATH_INVALID',
+      'ARCHIVE_INVALID_PATH',
+      'ARCHIVE_PATH_CONFLICT',
+      'ARCHIVE_INVALID_FILE',
+      'ARCHIVE_INTEGRITY_FAILED',
+      'VERSION_ARCHIVE_MISMATCH',
+    ].includes(code)
+  )
+    return { reason: 'VERSION_ARCHIVE_INTEGRITY', message: '版本包或冻结文件校验失败，请重试' };
+  if (stage === 'upload')
+    return { reason: 'VERSION_ARCHIVE_UPLOAD_FAILED', message: '版本包上传失败，请重试' };
+  return { reason: 'VERSION_SAVE_FAILED', message: '版本打包未完成，请重试' };
+}
+
+type ArchiveFailure = ReturnType<typeof archiveFailure> & {
+  errorId: string;
+  sessionId: string;
+  versionId: string;
+  stage: ArchiveStage;
+};
 
 /** 冻结和打包重试保留原状态机，仅检查删除/到期，不把 saving 误当无效快照。 */
 function assertSnapshotAvailable(row: D2cVersion) {
@@ -51,7 +88,12 @@ function assertSnapshotAvailable(row: D2cVersion) {
 /** 输出已授权会话的重试信息和公开摘要，存储定位、配置与源码保持私有。 */
 function summary(row: D2cVersion, privateView = true) {
   const retention = versionRetention(row);
-  const capture = row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined;
+  const capture =
+    row.status === 'ready'
+      ? (row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined)
+      : undefined;
+  const missingImages =
+    row.status === 'ready' ? archiveMissingImageCount(row.configSnapshot) : undefined;
   const validCapture =
     capture?.status === 'ready' &&
     capture.objectLocator &&
@@ -81,6 +123,7 @@ function summary(row: D2cVersion, privateView = true) {
       ? `/api/d2c/versions/${encodeURIComponent(row.versionId!)}/capture`
       : undefined,
     retention,
+    ...(missingImages ? { archiveMissingImages: missingImages } : {}),
     name: row.name!,
     status: row.status,
     target: row.target,
@@ -100,7 +143,15 @@ function summary(row: D2cVersion, privateView = true) {
             }
           : automaticVersionRequest(row.clientRequestId) && !row.manifestHash
             ? { reason: row.error?.reason, message: row.error?.message, retryable: false }
-            : { message: '版本打包未完成，请重试' }
+            : {
+                message:
+                  typeof row.error?.errorId === 'string' && typeof row.error?.message === 'string'
+                    ? row.error.message
+                    : '版本打包未完成，请重试',
+                ...(typeof row.error?.errorId === 'string'
+                  ? { reason: row.error.reason, errorId: row.error.errorId }
+                  : {}),
+              }
         : null,
   };
 }
@@ -126,6 +177,7 @@ export function createVersionService(
     binary: () => Pick<StorageFileClient, 'uploadFile' | 'downloadFile'>;
     notify?: (sessionId: string, seq: number) => void;
     onBackgroundError?: () => void;
+    onArchiveFailure?: (failure: ArchiveFailure) => void;
     captureVersion?: (userId: string, sessionId: string, versionId: string) => Promise<void>;
   },
 ) {
@@ -920,6 +972,8 @@ export function createVersionService(
       /** 耗时工作只读取已提交的冻结快照，HTTP连接不参与其生命周期。 */
       async function pack() {
         let lost = false;
+        let stage: ArchiveStage = 'snapshot';
+        let missingImages = 0;
         let renewing: Promise<void> | undefined;
         /** 元数据短租约避免多实例同时打同一版本；心跳失败后禁止提交上传结果。 */
         async function renew() {
@@ -945,15 +999,22 @@ export function createVersionService(
           const snapshot = await frozen(value.versionId!);
           if (manifest(snapshot) !== value.manifestHash)
             throw new Error('VERSION_MANIFEST_CHANGED');
+          stage = 'package';
           const client = options.binary();
           const content = await buildVersionArchive(
             snapshot,
             (locator) => client.downloadFile(locator),
             options.readLimits(),
             (file) => resolveTextContent(mysql, file),
+            (file, error) => {
+              if (!isMissingImageAsset(file, error)) return false;
+              missingImages++;
+              return true;
+            },
           );
           if (lost) throw new Error('VERSION_CLAIM_LOST');
           await renew();
+          stage = 'upload';
           const object = await client.uploadFile({
             content,
             fileName: `version-${value.versionId}-${randomUUID()}.zip`,
@@ -965,27 +1026,48 @@ export function createVersionService(
             object.size !== content.length
           )
             throw new Error('VERSION_ARCHIVE_MISMATCH');
+          stage = 'commit';
           const current = await mysql.transaction(async (transaction) => {
             const row = await ownedVersion(userId, sessionId, value.versionId!, transaction);
             if (row.status === 'ready') return row;
             if (lost || row.error?.attemptId !== attemptId) throw new Error('VERSION_CLAIM_LOST');
             await row.update(
-              { status: 'ready', archiveObject: object, error: null },
+              {
+                status: 'ready',
+                archiveObject: object,
+                error: null,
+                ...(missingImages
+                  ? {
+                      configSnapshot: {
+                        ...row.configSnapshot,
+                        archiveMissingImages: missingImages,
+                      },
+                    }
+                  : {}),
+              },
               { transaction },
             );
             await changed(sessionId, row, transaction);
             return row;
           });
           return current;
-        } catch {
+        } catch (error) {
+          const failure = { ...archiveFailure(stage, error), errorId: randomUUID() };
+          try {
+            options.onArchiveFailure?.({
+              ...failure,
+              sessionId,
+              versionId: value.versionId!,
+              stage,
+            });
+          } catch {
+            /** 日志写入故障不影响版本失败状态。 */
+          }
           const settled = await mysql.transaction(async (transaction) => {
             const row = await ownedVersion(userId, sessionId, value.versionId!, transaction);
             if (row.status === 'ready') return row;
             if (row.error?.attemptId === attemptId) {
-              await row.update(
-                { status: 'failed', error: { message: '版本打包失败，可使用相同请求重试' } },
-                { transaction },
-              );
+              await row.update({ status: 'failed', error: failure }, { transaction });
               await changed(sessionId, row, transaction);
             }
             return null;
@@ -1073,7 +1155,8 @@ export function createVersionService(
           createHash('sha256').update(content).digest('hex') !== row.archiveObject.sha256
         )
           throw new Error('VERSION_ARCHIVE_CORRUPT');
-        return { content, fileName: `pixelprint-${row.versionId}.zip` };
+        const suffix = archiveMissingImageCount(row.configSnapshot) ? '-missing-images' : '';
+        return { content, fileName: `pixelprint-${row.versionId}${suffix}.zip` };
       } catch {
         throw new SessionError(503, 'VERSION_DOWNLOAD_FAILED', '版本包读取失败，请稍后重试');
       }

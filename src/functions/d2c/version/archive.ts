@@ -3,6 +3,12 @@ import { createRequire } from 'node:module';
 import { assertArtifactPath } from '../utils/paths';
 import type { TextContentReference } from '../content/store';
 
+/** ZIP 的缺图数是完成打包后保存的摘要，原冻结文件仍可用于复查。 */
+export function archiveMissingImageCount(config: Record<string, unknown> | null | undefined) {
+  const count = config?.archiveMissingImages;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined;
+}
+
 export type ArchiveFile = {
   path: string;
   kind: 'source' | 'asset' | 'attachment';
@@ -91,6 +97,7 @@ export async function buildVersionArchive(
   download: (locator: Record<string, unknown>) => Promise<Buffer>,
   limits: { textFileBytes: number; filesPerSession: number; uploadBytes: number },
   resolveText?: (file: ArchiveFile) => Promise<string | null>,
+  skipMissingImage?: (file: ArchiveFile, error: unknown) => boolean,
 ): Promise<Buffer> {
   if (
     ![limits.textFileBytes, limits.filesPerSession, limits.uploadBytes].every(
@@ -193,7 +200,8 @@ export async function buildVersionArchive(
         const downloaded = await download(file.objectLocator!);
         if (!Buffer.isBuffer(downloaded)) throw new Error();
         bytes = downloaded;
-      } catch {
+      } catch (error) {
+        if (skipMissingImage?.(file, error)) continue;
         throw new Error('ARCHIVE_DOWNLOAD_FAILED');
       }
     }

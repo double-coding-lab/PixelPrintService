@@ -14,6 +14,7 @@ import { normalizeUserId, requireTeamMember, sameUser, TeamError } from '../team
 import { contentModel, resolveTextContent } from '../content/runtime';
 import { workCoverAttributes, workCoverPattern, workCoverUrl } from '../utils/workCover';
 import { versionCaptureSummary } from './capture';
+import { archiveMissingImageCount } from './archive';
 import { attachmentMaxBytes, inspectAttachmentImage } from '../session/attachments';
 import { hydrateVersionFiles } from './fileSnapshots';
 import {
@@ -30,6 +31,7 @@ export type GalleryScope = 'mine' | 'all' | 'team';
 /** 公开投影只取展示字段，不返回配置、会话定位、内部报告或存储参数。 */
 function metadata(row: D2cVersion, userId: string) {
   const state = row.validationSummary?.status;
+  const missingImages = archiveMissingImageCount(row.configSnapshot);
   return {
     versionId: row.versionId,
     canDelete: sameUser(row.createdUserId, userId),
@@ -42,6 +44,7 @@ function metadata(row: D2cVersion, userId: string) {
     sourceFileRevision: row.sourceFileRevision,
     retention: versionRetention(row),
     ...versionCaptureSummary(row),
+    ...(missingImages ? { archiveMissingImages: missingImages } : {}),
     validationSummary: {
       status: ['passed', 'failed', 'stale', 'not_checked'].includes(String(state))
         ? state
@@ -374,7 +377,8 @@ export function createGalleryService(
         )
           throw new Error();
         await touchVersion(mysql, userId, versionId);
-        return { content, fileName: `pixelprint-${row.versionId}.zip` };
+        const suffix = archiveMissingImageCount(row.configSnapshot) ? '-missing-images' : '';
+        return { content, fileName: `pixelprint-${row.versionId}${suffix}.zip` };
       } catch (error) {
         if (error instanceof SessionError && error.statusCode === 410) throw error;
         throw new SessionError(503, 'VERSION_DOWNLOAD_FAILED', '版本包读取失败，请稍后重试');

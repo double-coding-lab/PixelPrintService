@@ -225,7 +225,11 @@ export function VersionEntry({
         </span>
       </div>
       {version.error?.message && <p className="version-error">{version.error.message}</p>}
-      {!unavailable && <VersionRuntimeCover version={version} />}
+      {version.error?.errorId && <small>排查编号 {version.error.errorId}</small>}
+      {version.archiveMissingImages ? (
+        <p>ZIP 缺少 {version.archiveMissingImages} 张已丢失的图片</p>
+      ) : null}
+      {!unavailable && version.status === 'ready' && <VersionRuntimeCover version={version} />}
       {openError && (
         <p className="version-error" role="alert">
           {openError}
@@ -345,7 +349,8 @@ export default function VersionsPanel({
       !list?.rows.some(
         (version) =>
           !versionUnavailable(version) &&
-          (version.status === 'saving' || version.captureStatus === 'pending'),
+          (version.status === 'saving' ||
+            (version.status === 'ready' && version.captureStatus === 'pending')),
       )
     )
       return;

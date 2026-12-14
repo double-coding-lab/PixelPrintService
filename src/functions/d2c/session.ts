@@ -289,6 +289,12 @@ export default async function sessionRoutes(
           notify: notifications.publish,
           captureVersion: (userId, sessionId, versionId) =>
             captures.capture(userId, sessionId, versionId, versionCaptureAbort.signal),
+          onArchiveFailure: (failure) =>
+            app.logging.warn({
+              title: 'D2C 版本暂存',
+              message: failure.message,
+              addInfo: failure,
+            }),
           onBackgroundError: () =>
             app.logging.error({
               title: 'D2C 版本暂存',

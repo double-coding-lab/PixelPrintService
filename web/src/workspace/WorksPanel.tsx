@@ -318,7 +318,9 @@ export default function WorksPanel({
                     icon={<Icon name="download" />}
                     href={`/api/d2c/versions/${id(versionId)}/archive`}
                   >
-                    下载 ZIP
+                    {detail.archiveMissingImages
+                      ? `下载 ZIP（缺 ${detail.archiveMissingImages} 张图片）`
+                      : '下载 ZIP'}
                   </Button>
                   <Button
                     type="primary"
@@ -496,8 +498,8 @@ export default function WorksPanel({
                       </Button>
                       <Button
                         className="work-action-download"
-                        aria-label="下载 ZIP"
-                        title="下载 ZIP"
+                        aria-label={work.archiveMissingImages ? '下载 ZIP（缺图）' : '下载 ZIP'}
+                        title={work.archiveMissingImages ? '下载 ZIP（缺图）' : '下载 ZIP'}
                         icon={<Icon name="download" />}
                         href={`/api/d2c/versions/${id(work.versionId)}/archive`}
                       />
