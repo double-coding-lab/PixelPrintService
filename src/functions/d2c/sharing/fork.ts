@@ -1,5 +1,5 @@
 import { hydrateVersionFiles } from '../version/fileSnapshots';
-import { assertVersionAvailable, touchVersion } from '../version/retention';
+import { assertVersionAvailable, retainReferencedVersion } from '../version/retention';
 import { deadlockTransaction } from '@/common/deadlockTransaction';
 import { createHash, randomUUID } from 'node:crypto';
 import { Op, type Transaction, type Sequelize, type CreationAttributes } from 'sequelize';
@@ -630,10 +630,8 @@ export async function forkSession(
         lockedVersion.status === 'failed'
       )
         throw new SessionError(409, 'BASELINE_UNAVAILABLE', '固定版本已不可用，请重新选择');
-      await touchVersion(mysql, userId, pinned.versionId!, {
-        transaction,
-        sessionId: source.session.sessionId!,
-      });
+      assertVersionAvailable(lockedVersion);
+      await retainReferencedVersion(lockedVersion, transaction);
     }
     const credential = await credentials.findOne({
       where: {

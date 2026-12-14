@@ -365,26 +365,25 @@ test('恢复截图每次最多两项，跳过hidden基线、有效领取及faile
   assert.equal(attempts, 3);
 });
 
-test('消息锚点实际复用续期；过期或已删除基线不会复活，新基线仍复用冻结文件正文', async () => {
+test('消息锚点永久保留并升级复用的旧基线；过期墓碑需要新建基线', async () => {
   const f = await fixture();
   await f.put('index.tsx', 'export default "baseline"');
   const first = await f.anchor();
   const row = f.tables.D2cVersion[0];
   assert.equal(row.status, 'ready');
   assert.equal(row.archiveObject, null);
-  assert.equal(row.configSnapshot.retention.permanent, false);
+  assert.equal(row.configSnapshot.retention.permanent, true);
   row.configSnapshot.retention = { permanent: false, lastUsedAt: 1, expiresAt: Date.now() + 1000 };
   const repeated = await f.anchor();
   assert.equal(repeated.versionId, first.versionId);
-  assert.ok(row.configSnapshot.retention.lastUsedAt > 1);
-  assert.ok(row.configSnapshot.retention.expiresAt > Date.now() + 86000000);
-  row.configSnapshot.retention.expiresAt = Date.now() - 1;
+  assert.equal(row.configSnapshot.retention.permanent, true);
+  assert.equal(row.configSnapshot.retention.expiresAt, null);
+  row.status = 'failed';
+  row.error = { reason: 'VERSION_EXPIRED' };
   const next = await f.anchor();
   assert.notEqual(next.versionId, first.versionId);
   assert.equal(f.tables.D2cVersion.length, 2);
-  assert.ok(row.configSnapshot.retention.expiresAt < Date.now());
-  row.status = 'failed';
-  row.error = { reason: 'VERSION_EXPIRED' };
+  assert.equal(row.error.reason, 'VERSION_EXPIRED');
   await assert.rejects(f.service.save(actor, f.id, { clientRequestId: row.clientRequestId }), {
     reason: 'VERSION_EXPIRED',
   });
@@ -440,11 +439,15 @@ test('消息基线不返回仍在打包的版本，立即可分支的ready基线
   const row = f.tables.D2cVersion.find((value) => value.versionId === pending.versionId)!;
   row.status = 'saving';
   row.archiveObject = null;
+  row.clientRequestId = 'auto:run:pending';
+  row.configSnapshot.retention = { permanent: false, expiresAt: Date.now() + 86400000 };
   const anchor = await f.anchor();
   assert.notEqual(anchor.versionId, pending.versionId);
   const baseline = f.tables.D2cVersion.find((value) => value.versionId === anchor.versionId)!;
   assert.equal(baseline.status, 'ready');
   assert.equal(baseline.manifestHash, row.manifestHash);
   assert.equal(baseline.configSnapshot.fileReferences[sha('index.tsx')], pending.versionId);
+  assert.equal(row.configSnapshot.retention.permanent, true);
+  assert.equal(row.configSnapshot.retention.expiresAt, null);
   assert.equal((await f.anchor()).versionId, baseline.versionId);
 });

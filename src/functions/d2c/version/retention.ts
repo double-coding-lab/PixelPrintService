@@ -1,7 +1,17 @@
-import { Op, literal, type Sequelize, type Transaction } from 'sequelize';
+import {
+  Op,
+  col,
+  fn,
+  literal,
+  where as sqlWhere,
+  type Sequelize,
+  type Transaction,
+} from 'sequelize';
+import { deadlockTransaction } from '@/common/deadlockTransaction';
 import type { D2cVersion } from '@/models/D2cVersion';
 import type { D2cVersionFile } from '@/models/D2cVersionFile';
 import type { D2cPreview } from '@/models/D2cPreview';
+import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cSession } from '@/models/D2cSession';
 import { authorizeVersion } from './galleryAccess';
@@ -98,6 +108,33 @@ function availableSql(alias: 'D2cVersion' | 'dependent', now: number) {
 /** 列表只按有效性过滤，绝不因为分页、轮询或封面加载更新期限。 */
 export function versionAvailableWhere(now = Date.now()) {
   return literal(availableSql('D2cVersion', now));
+}
+
+/** 在持有版本行锁的引用事务内永久保留，墓碑保持失效。 */
+export async function retainReferencedVersion(
+  version: D2cVersion,
+  transaction: Transaction,
+  at = Date.now(),
+) {
+  if (
+    versionRetention(version).permanent ||
+    ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(version.error?.reason))
+  )
+    return;
+  await version.update(
+    {
+      configSnapshot: {
+        ...version.configSnapshot,
+        retention: {
+          ...(version.configSnapshot?.retention as Record<string, unknown> | undefined),
+          permanent: true,
+          lastUsedAt: at,
+          expiresAt: null,
+        },
+      },
+    },
+    { transaction },
+  );
 }
 
 /** 实际使用才续期；传入事务复用调用者的版本锁，永不延长已过期或已删除版本。 */
@@ -529,7 +566,55 @@ export function createVersionRetentionService(
     });
   }
 
-  /** 只保留有效版本直接引用的 canonical 行；消息基线引用不参与文件保活。 */
+  /** 旧记录在失效前补记当时已落盘的版本引用。 */
+  async function hasRecordedReference(row: D2cVersion, transaction: Transaction) {
+    if (!row.sessionId || !row.versionId || !row.manifestHash) return false;
+    const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
+    const baseline = await timeline.findOne({
+      where: {
+        sessionId: row.sessionId,
+        kind: { [Op.in]: ['message', 'stage'] },
+        'sdkItem.branchBaseline.versionId': row.versionId,
+      },
+      attributes: ['entryId'],
+      transaction,
+    });
+    if (baseline) return true;
+    const fork = await timeline.findOne({
+      where: {
+        runId: null,
+        seq: 1,
+        kind: 'message',
+        'sdkItem.forkSource.sessionId': row.sessionId,
+        'sdkItem.forkSource.versionId': row.versionId,
+      },
+      attributes: ['entryId'],
+      transaction,
+    });
+    if (fork) return true;
+    return Boolean(
+      await versions.findOne({
+        where: {
+          sessionId: row.sessionId,
+          target: row.target,
+          [Op.and]: [
+            sqlWhere(
+              fn(
+                'JSON_CONTAINS',
+                fn('JSON_EXTRACT', col('configSnapshot'), literal("'$.fileReferences.*'")),
+                fn('JSON_QUOTE', row.versionId),
+              ),
+              1,
+            ),
+          ],
+        },
+        attributes: ['versionId'],
+        transaction,
+      }),
+    );
+  }
+
+  /** 只保留有效版本直接引用的 canonical 行，供用户主动删除后的快照继续读取。 */
   async function prune(versionId: string, transaction: Transaction, at: number) {
     requireIdentifier(versionId);
     // versionId 经标识符校验后才进入 SQL，JSON 路径中的 pathHash 来自被删行而不是客户端。
@@ -568,6 +653,24 @@ export function createVersionRetentionService(
     reason: 'VERSION_EXPIRED' | 'VERSION_DELETED',
     transaction: Transaction,
   ) {
+    // 旧快照的引用即将清除，先把这次已发生过的引用记到正文所属版本。
+    const references = (row.configSnapshot?.fileReferences ?? {}) as Record<string, unknown>;
+    const ownerIds = [...new Set(Object.values(references))].filter(
+      (id): id is string => typeof id === 'string' && id !== row.versionId,
+    );
+    if (ownerIds.length && row.sessionId) {
+      const owners = await versions.findAll({
+        where: {
+          versionId: { [Op.in]: ownerIds },
+          sessionId: row.sessionId,
+          target: row.target,
+        },
+        order: [['versionId', 'ASC']],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      for (const owner of owners) await retainReferencedVersion(owner, transaction, now());
+    }
     const registered = await previews.findAll({
       where: { versionId: row.versionId, sessionId: null },
       attributes: ['previewId', 'buildManifest'],
@@ -713,60 +816,72 @@ export function createVersionRetentionService(
         pruned = 0;
       for (const candidate of rows) {
         if (closed) break;
-        await mysql.transaction(async (transaction) => {
-          const row = await versions.findOne({
-            where: { versionId: candidate.versionId },
-            transaction,
-            lock: transaction.LOCK.UPDATE,
-          });
-          if (!row) return;
-          const time = now();
-          const invalid = ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(
-            String(row.error?.reason),
-          );
-          if (invalid) {
-            if (
-              (row.configSnapshot?.retention as Record<string, unknown> | undefined)
-                ?.cleanupPending !== true
-            )
-              return;
-            const result = await prune(row.versionId!, transaction, time);
-            pruned += result.removed;
-            // 仅移动清理游标，不能改 lastUsedAt 或 expiresAt。
-            await row.update(
-              {
-                configSnapshot: {
-                  ...JSON.parse(JSON.stringify(row.configSnapshot ?? {})),
-                  retention: {
-                    ...(row.configSnapshot?.retention as object),
-                    checkedAt: time,
-                    cleanupPending: result.pending || pendingObjects(row).length > 0,
-                    retainedSharedBodies: uniqueBodies([
-                      ...(Array.isArray(
-                        (row.configSnapshot?.retention as Record<string, unknown>)
-                          ?.retainedSharedBodies,
-                      )
-                        ? ((row.configSnapshot!.retention as Record<string, unknown>)
-                            .retainedSharedBodies as unknown[])
-                        : []),
-                      ...result.bodies,
-                    ]),
+        const outcome = await deadlockTransaction(
+          mysql,
+          async (transaction) => {
+            const row = await versions.findOne({
+              where: { versionId: candidate.versionId },
+              transaction,
+              lock: transaction.LOCK.UPDATE,
+            });
+            if (!row) return;
+            const time = now();
+            const invalid = ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(
+              String(row.error?.reason),
+            );
+            if (invalid) {
+              if (
+                (row.configSnapshot?.retention as Record<string, unknown> | undefined)
+                  ?.cleanupPending !== true
+              )
+                return;
+              const result = await prune(row.versionId!, transaction, time);
+              // 仅移动清理游标，不能改 lastUsedAt 或 expiresAt。
+              await row.update(
+                {
+                  configSnapshot: {
+                    ...JSON.parse(JSON.stringify(row.configSnapshot ?? {})),
+                    retention: {
+                      ...(row.configSnapshot?.retention as object),
+                      checkedAt: time,
+                      cleanupPending: result.pending || pendingObjects(row).length > 0,
+                      retainedSharedBodies: uniqueBodies([
+                        ...(Array.isArray(
+                          (row.configSnapshot?.retention as Record<string, unknown>)
+                            ?.retainedSharedBodies,
+                        )
+                          ? ((row.configSnapshot!.retention as Record<string, unknown>)
+                              .retainedSharedBodies as unknown[])
+                          : []),
+                        ...result.bodies,
+                      ]),
+                    },
                   },
                 },
-              },
-              { transaction },
-            );
-          } else if (['ready', 'saving', 'failed'].includes(row.status)) {
-            const retention = versionRetention(row);
-            if (
-              !retention.permanent &&
-              (!Number.isFinite(retention.expiresAt) || retention.expiresAt! <= time)
-            ) {
-              pruned += await invalidate(row, 'VERSION_EXPIRED', transaction);
-              expired++;
+                { transaction },
+              );
+              return { expired: 0, pruned: result.removed };
+            } else if (['ready', 'saving', 'failed'].includes(row.status)) {
+              const retention = versionRetention(row);
+              if (
+                !retention.permanent &&
+                (!Number.isFinite(retention.expiresAt) || retention.expiresAt! <= time)
+              ) {
+                if (await hasRecordedReference(row, transaction)) {
+                  await retainReferencedVersion(row, transaction, time);
+                  return;
+                }
+                return {
+                  expired: 1,
+                  pruned: await invalidate(row, 'VERSION_EXPIRED', transaction),
+                };
+              }
             }
-          }
-        });
+          },
+          { retryDeadlocks: true },
+        );
+        expired += outcome?.expired ?? 0;
+        pruned += outcome?.pruned ?? 0;
         if (!closed) await drainObjects(candidate.versionId!);
       }
       return { expired, pruned };
@@ -805,19 +920,23 @@ export function createVersionRetentionService(
     async remove(userId: string, versionId: string) {
       requireIdentifier(userId);
       requireIdentifier(versionId);
-      return mysql.transaction(async (transaction) => {
-        const row = await versions.findOne({
-          where: { versionId },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (!row || !sameUser(row.createdUserId, userId))
-          throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
-        if (row.status === 'saving')
-          throw new SessionError(409, 'VERSION_NOT_READY', '暂存版本尚未就绪');
-        await invalidate(row, 'VERSION_DELETED', transaction);
-        return { versionId, deleted: true as const };
-      });
+      return deadlockTransaction(
+        mysql,
+        async (transaction) => {
+          const row = await versions.findOne({
+            where: { versionId },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          if (!row || !sameUser(row.createdUserId, userId))
+            throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+          if (row.status === 'saving')
+            throw new SessionError(409, 'VERSION_NOT_READY', '暂存版本尚未就绪');
+          await invalidate(row, 'VERSION_DELETED', transaction);
+          return { versionId, deleted: true as const };
+        },
+        { retryDeadlocks: true },
+      );
     },
   };
 }

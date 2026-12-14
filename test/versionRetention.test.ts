@@ -31,6 +31,7 @@ function fixture() {
   const versions: Row[] = [];
   const files: Row[] = [];
   const previews: Row[] = [];
+  const timeline: Row[] = [];
   const queries: Row[] = [];
   let writes = 0,
     activeTransactions = 0;
@@ -59,6 +60,22 @@ function fixture() {
     models: {
       D2cVersion: {
         async findOne(input: Row) {
+          if (input.where[Op.and]) {
+            const generated = sql.selectQuery('d2c_version', { ...input }, queryModel);
+            assert.match(
+              generated,
+              /JSON_CONTAINS\(JSON_EXTRACT\([^,]+, '\$\.fileReferences\.\*'\), JSON_QUOTE\(/,
+            );
+            const versionId = input.where[Op.and][0].attribute.args[1].args[0];
+            return (
+              versions.find(
+                (row) =>
+                  row.sessionId === input.where.sessionId &&
+                  row.target === input.where.target &&
+                  Object.values(row.configSnapshot?.fileReferences ?? {}).includes(versionId),
+              ) ?? null
+            );
+          }
           if (input.transaction) assert.equal(input.lock, 'UPDATE');
           const row = versions.find(
             (row) =>
@@ -68,6 +85,18 @@ function fixture() {
           return row ? instance(row) : null;
         },
         async findAll(input: Row) {
+          const ownerIds = input.where.versionId?.[Op.in];
+          if (ownerIds) {
+            assert.equal(input.lock, 'UPDATE');
+            return versions
+              .filter(
+                (row) =>
+                  ownerIds.includes(row.versionId) &&
+                  row.sessionId === input.where.sessionId &&
+                  row.target === input.where.target,
+              )
+              .map(instance);
+          }
           queries.push(input);
           const generated = sql.selectQuery('d2c_version', input, queryModel);
           assert.match(generated, /versionId/);
@@ -79,6 +108,28 @@ function fixture() {
           );
           if (input.order) list = list.slice(0, input.limit);
           return list.map((row) => (input.raw ? { versionId: row.versionId } : instance(row)));
+        },
+      },
+      D2cTimeline: {
+        async findOne({ where }: Row) {
+          return (
+            timeline.find((entry) => {
+              if (where.sessionId)
+                return (
+                  entry.sessionId === where.sessionId &&
+                  ['message', 'stage'].includes(entry.kind) &&
+                  entry.sdkItem?.branchBaseline?.versionId ===
+                    where['sdkItem.branchBaseline.versionId']
+                );
+              return (
+                entry.seq === 1 &&
+                entry.kind === 'message' &&
+                entry.runId === null &&
+                entry.sdkItem?.forkSource?.sessionId === where['sdkItem.forkSource.sessionId'] &&
+                entry.sdkItem?.forkSource?.versionId === where['sdkItem.forkSource.versionId']
+              );
+            }) ?? null
+          );
         },
       },
       D2cVersionFile: {
@@ -196,6 +247,7 @@ function fixture() {
     versions,
     files,
     previews,
+    timeline,
     queries,
     add,
     service,
@@ -209,7 +261,7 @@ function fixture() {
   };
 }
 
-test('手动和首次完成版本恒永久；其他自动/基线默认创建后24h，不读取消息引用续命', () => {
+test('手动和首次完成版本恒永久；旧版未标记的自动快照默认创建后24h', () => {
   const at = Date.now();
   for (const request of ['manual', null, FIRST_GENERATION_REQUEST_ID]) {
     const row = {
@@ -316,6 +368,45 @@ test('saving和可重试failed快照引用保留canonical，到期后才清理�
       }
     await f.close();
   }
+});
+
+test('过期清理补记旧消息、聊天分支和源码复用引用，引用消失后仍永久保留', async () => {
+  const f = fixture();
+  const message = f.add('message', 'auto:baseline:message');
+  const fork = f.add('fork');
+  const owner = f.add('owner');
+  const dependent = f.add('dependent');
+  const unused = f.add('unused');
+  for (const row of [message, fork, owner, dependent, unused]) row.manifestHash = 'recorded';
+  dependent.configSnapshot.fileReferences = { shared: owner.versionId };
+  f.timeline.push(
+    {
+      sessionId: 'session',
+      kind: 'stage',
+      sdkItem: { branchBaseline: { versionId: message.versionId } },
+    },
+    {
+      sessionId: 'copied-session',
+      seq: 1,
+      runId: null,
+      kind: 'message',
+      sdkItem: { forkSource: { sessionId: 'session', versionId: fork.versionId } },
+    },
+  );
+  f.advance(DAY + 1);
+  await f.service().cleanup();
+  assert.equal(dependent.error.reason, 'VERSION_EXPIRED');
+  assert.equal(unused.error.reason, 'VERSION_EXPIRED');
+  f.timeline.length = 0;
+  f.advance(DAY * 4);
+  await f.service().cleanup();
+  for (const row of [message, fork, owner]) {
+    assert.equal(row.configSnapshot.retention.permanent, true);
+    assert.equal(row.configSnapshot.retention.expiresAt, null);
+    assert.equal(row.status, 'ready');
+    assert.deepEqual(row.archiveObject, { stored: true });
+  }
+  await f.close();
 });
 
 test('touch先获得同SQL锁后，清理复查最新期限而非候选读取时的过期判断', async () => {

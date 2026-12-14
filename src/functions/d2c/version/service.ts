@@ -3,6 +3,7 @@ import {
   versionAvailableWhere,
   versionRetention,
   registerVersionObject,
+  retainReferencedVersion,
 } from './retention';
 import { hydrateVersionFiles } from './fileSnapshots';
 import {
@@ -399,7 +400,8 @@ export function createVersionService(
     const { snapshot, config, failure } = prepared;
     let permanent =
       !automaticVersionRequest(input.clientRequestId) ||
-      input.clientRequestId === FIRST_GENERATION_REQUEST_ID;
+      input.clientRequestId === FIRST_GENERATION_REQUEST_ID ||
+      context.boundary === 'before';
     if (!permanent && context.boundary === 'after') {
       const first = await (mysql.models.D2cTimeline as typeof D2cTimeline).findOne({
         where: {
@@ -491,6 +493,7 @@ export function createVersionService(
           const owner = owners.get(ownerId);
           if (
             !owner ||
+            ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(owner.error?.reason)) ||
             (owner.configSnapshot?.fileReferences as Record<string, unknown> | undefined)?.[
               pathHash
             ]
@@ -515,6 +518,10 @@ export function createVersionService(
           )
             continue;
           references[pathHash] = ownerId;
+        }
+        for (const ownerId of new Set(Object.values(references))) {
+          const owner = owners.get(ownerId);
+          if (owner) await retainReferencedVersion(owner, transaction, usedAt);
         }
       }
     }
@@ -634,23 +641,7 @@ export function createVersionService(
       };
       const existing = candidates.find(usable);
       if (existing) {
-        const stored = existing.configSnapshot?.retention as Record<string, unknown> | undefined;
-        if (stored?.permanent === false) {
-          const now = Date.now();
-          await existing.update(
-            {
-              configSnapshot: {
-                ...JSON.parse(JSON.stringify(existing.configSnapshot ?? {})),
-                retention: {
-                  ...JSON.parse(JSON.stringify(stored)),
-                  lastUsedAt: now,
-                  expiresAt: now + 24 * 60 * 60 * 1000,
-                },
-              },
-            },
-            { transaction },
-          );
-        }
+        await retainReferencedVersion(existing, transaction);
         return { versionId: existing.versionId!, throughSeq };
       }
       // 将设计绑定也纳入身份，避免只更换设计稿时复用历史设计地址。

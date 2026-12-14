@@ -1082,6 +1082,9 @@ test('版本分支从冻结文件与固定聊天序号恢复，来源后续更�
     ['older requirement', 'older response'],
   );
   assert.equal(messages[0].sdkItem.forkSource.versionId, version.versionId);
+  const retained = f.tables.D2cVersion.find((row) => row.versionId === version.versionId)!;
+  assert.equal(retained.configSnapshot.retention.permanent, true);
+  assert.equal(retained.configSnapshot.retention.expiresAt, null);
   assert.equal(
     f.tables.D2cSession.find((row) => row.sessionId === result.sessionId)!.figmaUrl,
     'https://figma.com/design/frozen-design',
@@ -1099,8 +1102,17 @@ test('用户消息分支恢复发送前基线，原消息只返回可编辑草�
   f.message(4, 'blue page delivered');
   const version = pinnedVersion(f, 'before', 2, selected.messageId);
   frozenFile(f, version.versionId, 'before blue page');
+  f.failWrite('D2cTimeline');
+  await assert.rejects(
+    f.direct({ beforeMessageId: selected.messageId }),
+    /injected D2cTimeline write failure/,
+  );
+  assert.equal(f.tables.D2cVersion[0].configSnapshot.retention, undefined);
+  f.failWrite();
   const first = await f.direct({ beforeMessageId: selected.messageId });
   const retry = await f.direct({ beforeMessageId: selected.messageId });
+  assert.equal(f.tables.D2cVersion[0].configSnapshot.retention.permanent, true);
+  assert.equal(f.tables.D2cVersion[0].configSnapshot.retention.expiresAt, null);
   assert.deepEqual(retry, first);
   assert.equal(first.draftMessage, 'change color to blue');
   assert.equal(f.tables.D2cSession.length, 2);
