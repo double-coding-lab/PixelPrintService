@@ -1,0 +1,30 @@
+src/functions/d2c/preview/runtime.ts
+  s_f084de538b079d::t_780a5da06786d3 50-52,54,56-59
+  s_f084de538b079d::t_a4847ce37277ca 82-84,86,88-91
+test/previewMissingImages.test.ts
+  s_f084de538b079d::t_df73a31ef12ed5 127,255-266
+  s_f084de538b079d::t_c875704fb55563 208
+  s_f084de538b079d::t_7bd271da720c18 30
+preview-template/container/rn-assets.mjs
+  s_f084de538b079d::t_2da03a2c77cc28 37,40-82,86-102,145-152,200-208,213-217
+src/functions/d2c/preview/service.ts
+  s_f084de538b079d::t_5ab5d3eb87ba21 6,362-380
+test/previewRnAssets.test.ts
+  s_f084de538b079d::t_3a381913381bc6 1-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "06f9d515e47f4c688669149af3ad6d34b009c639",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
