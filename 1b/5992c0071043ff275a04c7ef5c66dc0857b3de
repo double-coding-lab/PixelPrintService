@@ -1,0 +1,40 @@
+web/src/workspace/VersionsPanel.tsx
+  s_f084de538b079d::t_6843fbc1d2a174 228-232,352-353
+.Knowledge/topics/d2c-session-plaza.md
+  s_f084de538b079d::t_6a72d5aaf3881f 3,151-152
+test/versionService.test.ts
+  s_f084de538b079d::t_44fe668dc968ce 424-425
+web/src/workspace/types.ts
+  s_f084de538b079d::t_6843fbc1d2a174 75,89
+src/functions/d2c/version/gallery.ts
+  s_f084de538b079d::t_6843fbc1d2a174 17,34,47,380-381
+src/functions/d2c/session.ts
+  s_f084de538b079d::t_6843fbc1d2a174 292-297
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_f084de538b079d::t_44fe668dc968ce 79-80
+src/functions/d2c/version/service.ts
+  s_f084de538b079d::t_6843fbc1d2a174 44-48,53-62,91-96,126,146-154,180,975-976,1002,1009-1013,1017,1029,1035-1047,1054-1065,1070,1158-1159
+  s_f084de538b079d::t_398815361f84cd 34-35,40-43,49-52,63-75
+web/src/workspace/WorksPanel.tsx
+  s_f084de538b079d::t_6843fbc1d2a174 321-323,501-502
+src/functions/d2c/version/archive.ts
+  s_f084de538b079d::t_398815361f84cd 6-11,100,203-204
+test/versionUi.test.ts
+  s_f084de538b079d::t_c19b9edf7a942c 341-369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "1b5992c0071043ff275a04c7ef5c66dc0857b3de",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
