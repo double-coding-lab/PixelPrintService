@@ -1,0 +1,22 @@
+src/functions/d2c/version/retention.ts
+  s_f084de538b079d::t_cd3cdc9d08c9e8 236-241,246,256,265,297,309-317,323-338,346,352-371
+  s_f084de538b079d::t_250881e300e440 155-160
+test/versionRetention.test.ts
+  s_f084de538b079d::t_9eaf756e52ff46 368,386,393,439,452,555-716
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "6ff124013152a66a27848cb86e5e3e0126bd56e6",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
