@@ -365,7 +365,7 @@ test('物理删除定位先持久化，事务外失败保留并重试；不删�
   );
   await f.service().remove('owner', 'root');
   assert.equal(root.error.reason, 'VERSION_DELETED');
-  assert.equal(root.configSnapshot.retention.pendingObjects.length, 2);
+  assert.equal(root.configSnapshot.retention.pendingObjects.length, 1);
   assert.deepEqual(root.configSnapshot.retention.retainedSharedBodies, [body]);
   const deleted: string[] = [];
   let reject = true;
@@ -383,14 +383,14 @@ test('物理删除定位先持久化，事务外失败保留并重试；不删�
     },
   });
   await service.cleanup();
-  assert.equal(root.configSnapshot.retention.pendingObjects.length, 2);
+  assert.equal(root.configSnapshot.retention.pendingObjects.length, 1);
   assert.equal(root.configSnapshot.retention.deleteReason, 'VERSION_OBJECT_DELETE_FAILED');
   assert.doesNotMatch(JSON.stringify(root.configSnapshot), /secret.example/);
   reject = false;
   await service.cleanup();
   assert.equal(root.configSnapshot.retention.pendingObjects.length, 0);
   assert.equal(root.configSnapshot.retention.cleanupPending, false);
-  assert.equal(deleted.length, 4);
+  assert.equal(deleted.length, 2);
   assert.equal(deleted.includes('shared-asset.png'), false);
   const writes = f.writes();
   await service.cleanup();
@@ -436,7 +436,7 @@ test('版本专属preview命名的编译对象持久回收；旧不明归属图�
   assert.equal(f.previews.length, 0);
   assert.deepEqual(
     root.configSnapshot.retention.pendingObjects.map((row: Row) => row.fileName),
-    [js.fileName, png.fileName],
+    [js.fileName],
   );
   assert.equal(
     root.configSnapshot.retention.retainedPreviewObjects[0].objectLocator.fileName,
@@ -449,7 +449,7 @@ test('版本专属preview命名的编译对象持久回收；旧不明归属图�
       names.push(value.fileName);
     },
   }).cleanup();
-  assert.deepEqual(names, [js.fileName, png.fileName]);
+  assert.deepEqual(names, [js.fileName]);
   assert.equal(root.configSnapshot.retention.cleanupPending, false);
   await f.close();
 });
@@ -551,4 +551,166 @@ test('无来源的旧根允许只锁根登记；夹具仍拒绝借记账修改�
     /根版本记账只能修改retention/,
   );
   assert.equal(f.tables.D2cVersion[0].configSnapshot.immutable, 'keep');
+});
+
+/** 图片服务可能按内容复用定位；上传成功不表示调用方独占此对象。 */
+function storedImage(fileName = 'shared-design.png'): StorageFileObject {
+  return {
+    ...object(fileName),
+    url: `https://storage.example.invalid/images/${fileName}`,
+    mimeType: fileName.endsWith('.webp') ? 'image/webp' : 'image/png',
+  };
+}
+
+test('重复上传复用原图定位时，自动版本过期保留共享图片并继续回收ZIP', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  const current = f.add('current', 'manual');
+  const image = storedImage();
+  root.archiveObject = object('version-root.zip');
+  f.files.push({ versionId: current.versionId, pathHash: 'asset', objectLocator: image });
+  await registerVersionObject(f.mysql, 'root', image);
+  const deleted: string[] = [];
+  f.advance(DAY + 1);
+  await createVersionRetentionService(f.mysql, {
+    now: f.time,
+    deleteObject: async (locator) => {
+      deleted.push(locator.fileName);
+    },
+  }).cleanup();
+  assert.deepEqual(deleted, ['version-root.zip']);
+  assert.equal(root.error.reason, 'VERSION_EXPIRED');
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  assert.deepEqual(root.configSnapshot.retention.retainedImageObjects, [image]);
+  assert.deepEqual(f.files[0].objectLocator, image);
+  await f.close();
+});
+
+test('历史待删除队列中的PNG和WebP迁入保留记录，不调用远端删除或永久重试', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.status = 'failed';
+  root.error = { reason: 'VERSION_EXPIRED' };
+  root.archiveObject = null;
+  const images = [storedImage(), storedImage('shared-design.webp')];
+  root.configSnapshot.retention.pendingObjects = [...images, object('version-root.zip')];
+  root.configSnapshot.retention.cleanupPending = true;
+  const deleted: string[] = [];
+  const service = createVersionRetentionService(f.mysql, {
+    now: f.time,
+    deleteObject: async (locator) => {
+      deleted.push(locator.fileName);
+    },
+  });
+  await service.cleanup();
+  assert.deepEqual(deleted, ['version-root.zip']);
+  assert.deepEqual(root.configSnapshot.retention.retainedImageObjects, images);
+  assert.deepEqual(root.configSnapshot.retention.pendingObjects, []);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  const writes = f.writes();
+  await service.cleanup();
+  assert.equal(f.writes(), writes);
+  await f.close();
+});
+
+test('旧owned回执和运行封面中的图片在版本失效时转入保留记录', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.archiveObject = null;
+  const images = [storedImage(), storedImage('runtime-cover.png')];
+  root.configSnapshot.retention.ownedObjects = [images[0]];
+  root.configSnapshot.runtimeCapture = { status: 'ready', objectLocator: images[1] };
+  await f.service().remove('owner', 'root');
+  assert.deepEqual(root.configSnapshot.retention.pendingObjects, []);
+  assert.deepEqual(root.configSnapshot.retention.retainedImageObjects, images);
+  assert.equal(root.configSnapshot.retention.ownedObjects, undefined);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  await f.close();
+});
+
+test('手删版本和删除后迟到图片回执只记录保留定位，不声明独占所有权', async () => {
+  const f = fixture();
+  const root = f.add('root', 'manual');
+  root.archiveObject = null;
+  const image = storedImage();
+  await registerVersionObject(f.mysql, 'root', image);
+  await registerVersionObject(f.mysql, 'root', image);
+  assert.equal(f.writes(), 1);
+  assert.deepEqual(root.configSnapshot.retention.retainedImageObjects, [image]);
+  assert.equal(root.configSnapshot.retention.ownedObjects, undefined);
+  await f.service().remove('owner', 'root');
+  await registerVersionObject(f.mysql, 'root', storedImage('late-image.png'));
+  assert.equal(root.error.reason, 'VERSION_DELETED');
+  assert.deepEqual(root.configSnapshot.retention.pendingObjects, []);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  assert.equal(root.configSnapshot.retention.retainedImageObjects.length, 2);
+  await f.close();
+});
+
+test('同物理对象的旧回执缺少图片属性，也必须沿用已有图片保护', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.archiveObject = null;
+  const image = { ...object('opaque-image'), mimeType: 'image/png' };
+  await registerVersionObject(f.mysql, 'root', image);
+  await registerVersionObject(f.mysql, 'root', object('opaque-image'));
+  root.configSnapshot.retention.ownedObjects = [object('opaque-image')];
+  const deleted: string[] = [];
+  await f.service().remove('owner', 'root');
+  await createVersionRetentionService(f.mysql, {
+    now: f.time,
+    deleteObject: async (value) => {
+      deleted.push(value.fileName);
+    },
+  }).cleanup();
+  assert.deepEqual(deleted, []);
+  assert.equal(root.configSnapshot.retention.retainedImageObjects.length, 1);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  await f.close();
+});
+
+test('旧待办同身份回执先聚合图片证据，未配置删除器也能停止图片清理重试', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.status = 'failed';
+  root.error = { reason: 'VERSION_EXPIRED' };
+  root.configSnapshot.retention.pendingObjects = [
+    { ...object('opaque-image'), mimeType: 'image/png' },
+    object('opaque-image'),
+  ];
+  root.configSnapshot.retention.cleanupPending = true;
+  await f.service().cleanup();
+  assert.deepEqual(root.configSnapshot.retention.pendingObjects, []);
+  assert.equal(root.configSnapshot.retention.retainedImageObjects.length, 1);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  const writes = f.writes();
+  await f.service().cleanup();
+  assert.equal(f.writes(), writes);
+  await f.close();
+});
+
+test('删除第一项期间收到第二项的图片回执，已领取的第二项也不能远端删除', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.status = 'failed';
+  root.error = { reason: 'VERSION_EXPIRED' };
+  root.configSnapshot.retention.pendingObjects = [object('first.zip'), object('opaque-image')];
+  root.configSnapshot.retention.cleanupPending = true;
+  const deleted: string[] = [];
+  await createVersionRetentionService(f.mysql, {
+    now: f.time,
+    deleteObject: async (value) => {
+      deleted.push(value.fileName);
+      if (value.fileName === 'first.zip')
+        await registerVersionObject(f.mysql, 'root', {
+          ...object('opaque-image'),
+          mimeType: 'image/png',
+        });
+    },
+  }).cleanup();
+  assert.deepEqual(deleted, ['first.zip']);
+  assert.deepEqual(root.configSnapshot.retention.pendingObjects, []);
+  assert.equal(root.configSnapshot.retention.retainedImageObjects.length, 1);
+  assert.equal(root.configSnapshot.retention.cleanupPending, false);
+  await f.close();
 });

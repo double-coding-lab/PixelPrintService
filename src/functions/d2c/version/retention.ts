@@ -151,7 +151,30 @@ function uniqueObjects(values: unknown[]): StorageFileObject[] {
   }
   return [...result.values()];
 }
-/** 登记服务器实际上传回执；不做用户鉴权、不要求 ready，也不改变使用期限。 */
+
+/** 图片及无法确认类型的对象保留；只让格式明确的非图片文件进入远端回收。 */
+function sharedImageObject(object: StorageFileObject): boolean {
+  return (
+    object.mimeType?.toLowerCase().startsWith('image/') === true ||
+    !/\.(?:zip|html|js|css|json|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i.test(object.fileName)
+  );
+}
+
+/** 先合并图片身份证据再去重，避免旧回执缺少 MIME 时覆盖已知的图片属性。 */
+function partitionObjects(values: unknown[], retained: unknown[]) {
+  const known = uniqueObjects(retained);
+  const images = new Set(known.map(objectKey));
+  for (const value of values) {
+    const [object] = uniqueObjects([value]);
+    if (object && sharedImageObject(object)) images.add(objectKey(object));
+  }
+  return {
+    retained: uniqueObjects([...values, ...known]).filter((value) => images.has(objectKey(value))),
+    reclaimable: uniqueObjects(values).filter((value) => !images.has(objectKey(value))),
+  };
+}
+
+/** 图片保留定位供引用审计，独占文件才登记回收；不要求 ready、不改变使用期限。 */
 export async function registerVersionObject(
   mysql: Sequelize,
   versionId: string,
@@ -207,12 +230,20 @@ export async function registerVersionObject(
       ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason)) ||
       (!lifetime.permanent &&
         (!Number.isFinite(lifetime.expiresAt) || lifetime.expiresAt! <= Date.now()));
-    const key = invalid ? 'pendingObjects' : 'ownedObjects';
+    const key = partitionObjects(
+      [object],
+      Array.isArray(retention.retainedImageObjects) ? retention.retainedImageObjects : [],
+    ).retained.some((value) => objectKey(value) === objectKey(object))
+      ? 'retainedImageObjects'
+      : invalid
+        ? 'pendingObjects'
+        : 'ownedObjects';
+    const needsCleanup = key === 'pendingObjects';
     const previous = Array.isArray(retention[key]) ? (retention[key] as unknown[]) : [];
     const values = uniqueObjects([...previous, object]);
     if (
       JSON.stringify(previous) === JSON.stringify(values) &&
-      (!invalid || retention.cleanupPending === true)
+      (!needsCleanup || retention.cleanupPending === true)
     )
       return;
     await row.update(
@@ -222,7 +253,7 @@ export async function registerVersionObject(
           retention: {
             ...retention,
             [key]: values,
-            ...(invalid ? { cleanupPending: true } : {}),
+            ...(needsCleanup ? { cleanupPending: true } : {}),
           },
         },
       },
@@ -231,7 +262,7 @@ export async function registerVersionObject(
   });
 }
 
-/** 只清理本版本数据库行；版本独占对象经配置的本地/S3 adapter删除，共享正文不作物理回收。 */
+/** 清理过期版本及可证明独占的文件；图片定位保留供共享引用审计。 */
 export function createVersionRetentionService(
   mysql: Sequelize,
   options: {
@@ -263,7 +294,7 @@ export function createVersionRetentionService(
 
   /** 先锁定有界待办；网络在事务外。成功后重锁根版本按对象身份移除，失败保留定位。 */
   async function drainObjects(versionId: string) {
-    if (!options.deleteObject) return;
+    const deleteObject = options.deleteObject;
     const attempt = randomUUID();
     const batch = await mysql.transaction(async (transaction) => {
       const row = await versions.findOne({
@@ -275,15 +306,36 @@ export function createVersionRetentionService(
         return [];
       const retention = row.configSnapshot?.retention as Record<string, unknown>;
       if (Number(retention.deleteLeaseUntil) > now()) return [];
-      const values = pendingObjects(row).slice(0, 2);
-      if (!values.length) return [];
+      const pending = Array.isArray(retention.pendingObjects) ? retention.pendingObjects : [];
+      const { retained: images, reclaimable } = partitionObjects(
+        pending,
+        Array.isArray(retention.retainedImageObjects) ? retention.retainedImageObjects : [],
+      );
+      const moved = pending.length !== reclaimable.length;
+      const values = deleteObject ? reclaimable.slice(0, 2) : [];
+      if (!values.length && !moved) return [];
+      const remaining = moved ? await files.count({ where: { versionId }, transaction }) : 0;
       await row.update(
         {
           configSnapshot: {
             retention: {
               ...retention,
-              deleteAttemptId: attempt,
-              deleteLeaseUntil: now() + 30_000,
+              ...(moved
+                ? {
+                    pendingObjects: reclaimable,
+                    retainedImageObjects: uniqueObjects([
+                      ...(Array.isArray(retention.retainedImageObjects)
+                        ? retention.retainedImageObjects
+                        : []),
+                      ...images,
+                    ]),
+                    cleanupPending: remaining > 0 || reclaimable.length > 0,
+                    ...(!reclaimable.length ? { deleteReason: null } : {}),
+                  }
+                : {}),
+              ...(values.length
+                ? { deleteAttemptId: attempt, deleteLeaseUntil: now() + 30_000 }
+                : {}),
             },
           },
         },
@@ -291,14 +343,40 @@ export function createVersionRetentionService(
       );
       return values;
     });
-    if (!batch.length) return;
+    if (!batch.length || !deleteObject) return;
     const deleted = new Set<string>();
     for (const locator of batch) {
       if (closed) break;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        // 领取后仍可能收到迟到图片回执；每个网络删除前重新核对物理对象身份。
+        const ownership = await mysql.transaction(async (transaction) => {
+          const row = await versions.findOne({
+            where: { versionId },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          const retention = row?.configSnapshot?.retention as Record<string, unknown> | undefined;
+          if (
+            !row ||
+            retention?.deleteAttemptId !== attempt ||
+            !['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason))
+          )
+            return 'unavailable';
+          return partitionObjects(
+            [locator],
+            Array.isArray(retention.retainedImageObjects) ? retention.retainedImageObjects : [],
+          ).reclaimable.length
+            ? 'owned'
+            : 'shared';
+        });
+        if (ownership === 'unavailable') break;
+        if (ownership === 'shared') {
+          deleted.add(objectKey(locator));
+          continue;
+        }
         await Promise.race([
-          options.deleteObject(locator),
+          deleteObject(locator),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('VERSION_OBJECT_DELETE_TIMEOUT')), 10_000);
           }),
@@ -402,21 +480,28 @@ export function createVersionRetentionService(
         else unverified.push({ previewId: preview.previewId, objectLocator: object });
       }
     }
+    const stored = row.configSnapshot?.retention as Record<string, unknown> | undefined;
+    const candidates = [
+      ...(Array.isArray(stored?.pendingObjects) ? stored.pendingObjects : []),
+      ...(Array.isArray(
+        (row.configSnapshot?.retention as Record<string, unknown> | undefined)?.ownedObjects,
+      )
+        ? ((row.configSnapshot!.retention as Record<string, unknown>).ownedObjects as unknown[])
+        : []),
+      ...compiled,
+      row.archiveObject,
+      (row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined)?.objectLocator,
+    ];
+    const partitioned = partitionObjects(
+      candidates,
+      Array.isArray(stored?.retainedImageObjects) ? stored.retainedImageObjects : [],
+    );
     const retention: Record<string, unknown> &
       ReturnType<typeof versionRetention> & { pendingObjects: StorageFileObject[] } = {
-      ...(row.configSnapshot?.retention as Record<string, unknown> | undefined),
+      ...stored,
       ...versionRetention(row),
-      pendingObjects: uniqueObjects([
-        ...pendingObjects(row),
-        ...(Array.isArray(
-          (row.configSnapshot?.retention as Record<string, unknown> | undefined)?.ownedObjects,
-        )
-          ? ((row.configSnapshot!.retention as Record<string, unknown>).ownedObjects as unknown[])
-          : []),
-        ...compiled,
-        row.archiveObject,
-        (row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined)?.objectLocator,
-      ]),
+      pendingObjects: partitioned.reclaimable,
+      retainedImageObjects: partitioned.retained,
       retainedPreviewObjects: uniqueBodies([
         ...(Array.isArray(
           (row.configSnapshot?.retention as Record<string, unknown> | undefined)
