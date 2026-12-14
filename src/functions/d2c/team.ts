@@ -112,7 +112,7 @@ export default async function teamRoutes(
       data: await service.remove((await request.getUser()).userId, id),
     });
   });
-  /** POST /teams/:id/members：仅创建者可按 userId 添加成员，重复添加幂等。 */
+  /** POST /teams/:id/members：当前普通团队成员可按 userId 添加成员，重复添加幂等。 */
   app.post('/teams/:id/members', async (request) => {
     const { id } = params.parse(request.params);
     const { userId } = z

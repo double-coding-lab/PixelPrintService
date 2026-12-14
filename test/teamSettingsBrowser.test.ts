@@ -275,7 +275,15 @@ test(
       // 传输忽略 AbortSignal 时，晚到成功和晚到失败均不得覆盖新选择。
       await select('研发组');
       await currentTeam('研发组');
-      assert.equal(await dialog.locator('#team-member-userId').count(), 0);
+      await dialog.locator('#team-member-userId').fill('new-member');
+      await click('添加成员');
+      await dialog
+        .getByRole('list', { name: '团队成员' })
+        .getByText(/new-member/)
+        .waitFor();
+      assert.deepEqual(writes.find((write) => write.path.endsWith('/t2/members'))?.body, {
+        userId: 'new-member',
+      });
       assert.equal(await dialog.getByRole('button', { name: /移除成员/ }).count(), 0);
       for (const failure of [false, true]) {
         holdTeam = 't1';

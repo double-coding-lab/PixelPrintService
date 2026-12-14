@@ -17,7 +17,7 @@ function teamName(value: string) {
   return value.trim();
 }
 
-/** 团队服务只操作已注册模型；仅创建者管理成员，不修改 账号认证 或执行 DDL。 */
+/** 团队服务维护普通团队与成员资格。 */
 export function createTeamService(mysql: Sequelize) {
   const { teams, members } = teamModels(mysql);
   /** 公开团队不枚举用户目录或暴露成员身份，也没有可被抢占的创建者。 */
@@ -31,15 +31,20 @@ export function createTeamService(mysql: Sequelize) {
     memberCount: 0,
   };
 
-  /** 管理入口统一复用当前 membership 校验，普通成员明确返回禁止管理。 */
-  async function managed(userId: string, id: string, transaction: Transaction) {
+  /** 写入成员关系前锁定普通团队并复查操作者的成员资格。 */
+  function requireOrdinaryTeamMember(userId: string, id: string, transaction: Transaction) {
     if (id === PUBLIC_TEAM_ID)
       throw new TeamError(
         403,
         'PUBLIC_TEAM_MANAGED',
         '公共空间由系统管理，不支持改名、删除或手动增删成员',
       );
-    const row = await requireTeamMember(mysql, userId, id, transaction);
+    return requireTeamMember(mysql, userId, id, transaction);
+  }
+
+  /** 团队管理操作仅向创建者开放。 */
+  async function managed(userId: string, id: string, transaction: Transaction) {
+    const row = await requireOrdinaryTeamMember(userId, id, transaction);
     if (!sameUser(row.createdUserId, userId))
       throw new TeamError(403, 'TEAM_OWNER_REQUIRED', '仅团队创建者可管理团队');
     return row;
@@ -162,11 +167,11 @@ export function createTeamService(mysql: Sequelize) {
         return { teamId: id };
       });
     },
-    /** 团队锁内幂等添加成员，数据库唯一键阻止重复 teamId/userId。 */
+    /** 当前成员可在团队锁内幂等添加普通成员。 */
     async addMember(userId: string, id: string, target: string) {
       const user = normalizeUserId(target);
       return mysql.transaction(async (transaction) => {
-        const row = await managed(userId, id, transaction);
+        const row = await requireOrdinaryTeamMember(userId, id, transaction);
         if (
           !(await members.findOne({
             where: { teamId: id, userId: user },

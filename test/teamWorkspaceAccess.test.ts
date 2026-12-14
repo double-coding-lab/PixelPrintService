@@ -242,7 +242,7 @@ function reason(value: string) {
   };
 }
 
-test('团队创建原子保存 owner，userId 大小写归一，成员添加幂等且仅 owner 管理', async () => {
+test('团队创建原子保存 owner，userId 大小写归一，普通成员可幂等添加，移除仅限创建者', async () => {
   const f = fixture();
   const team = await f.team.create({ userId: ' Owner-A ', name: '创建人' }, ' 团队 A ');
   assert.deepEqual(team, {
@@ -265,9 +265,15 @@ test('团队创建原子保存 owner，userId 大小写归一，成员添加幂�
   assert.equal((await f.team.get('member-b', id)).isOwner, false);
   assert.equal((await f.team.list('MEMBER-B')).total, 2);
   assert.equal((await f.team.list('outsider')).total, 1);
-  await assert.rejects(f.team.addMember('member-b', id, 'outsider'), reason('TEAM_OWNER_REQUIRED'));
+  await Promise.all([
+    f.team.addMember('MEMBER-B', id, ' Member-C '),
+    f.team.addMember('member-b', id, 'member-c'),
+  ]);
+  const invited = await f.team.get('member-c', id);
+  assert.equal(invited.isOwner, false);
+  assert.equal(invited.members.filter((member) => member.userId === 'member-c').length, 1);
   await assert.rejects(
-    f.team.removeMember('member-b', id, 'owner-a'),
+    f.team.removeMember('member-b', id, 'member-c'),
     reason('TEAM_OWNER_REQUIRED'),
   );
   await assert.rejects(f.team.addMember('outsider', id, 'other'), reason('TEAM_NOT_FOUND'));
@@ -275,7 +281,9 @@ test('团队创建原子保存 owner，userId 大小写归一，成员添加幂�
     f.team.removeMember('owner-a', id, ' OWNER-A '),
     reason('TEAM_OWNER_CANNOT_BE_REMOVED'),
   );
-  assert.equal((await f.team.get('owner-a', id)).memberCount, 2);
+  assert.equal((await f.team.get('owner-a', id)).memberCount, 3);
+  await f.team.removeMember('owner-a', id, 'member-b');
+  await assert.rejects(f.team.addMember('member-b', id, 'other'), reason('TEAM_NOT_FOUND'));
   f.failNext('D2cTeamMember');
   await assert.rejects(f.team.create({ userId: 'owner-a' }, '失败团队'));
   assert.equal(f.tables.D2cTeam.length, 1, '成员创建失败应回滚团队');

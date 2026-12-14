@@ -229,7 +229,7 @@ export function WorkspaceAttribution({ workspace }: { workspace: Workspace }) {
   return <span className="workspace-attribution">（{team}）</span>;
 }
 
-/** 团队成员只向创建者提供管理入口；服务端仍负责最终鉴权。 */
+/** 展示团队成员，仅为创建者提供移除操作。 */
 export function TeamMembers({
   team,
   pending,
@@ -653,15 +653,12 @@ export default function TeamSettings() {
                 </section>
                 <section className="team-member-section" aria-labelledby="team-members-title">
                   <h3 id="team-members-title">成员管理</h3>
-                  {!team.isPublic && !team.isOwner && (
-                    <p className="muted">仅团队创建者可添加或移除成员。</p>
-                  )}
                   <TeamMembers
                     team={team}
                     pending={pending}
                     onRemove={(userId) => void remove(userId)}
                   />
-                  {team.isOwner && !team.isPublic && (
+                  {!team.isPublic && (
                     <form
                       className="compact-form"
                       onSubmit={(event) => {
