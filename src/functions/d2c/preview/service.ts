@@ -3,6 +3,7 @@ import { hydrateVersionFiles } from '../version/fileSnapshots';
 import { assertVersionAvailable, registerVersionObject, touchVersion } from '../version/retention';
 import { previewBuildRevision } from './fingerprint';
 import { findOrderedRows } from '../utils/orderedRead';
+import { isMissingImageAsset } from '../utils/missingImageAsset';
 import { previewDiagnostic, previewFailureDiagnostic, previewFailureDetails } from './diagnostics';
 import { PreviewBuildError } from './runner';
 import { missingPreviewFile, unchangedMissingPreviewFile } from './session';
@@ -358,14 +359,25 @@ export function createPreviewService(
               signal,
             )
           : null;
-      const content =
-        file.kind === 'source'
-          ? typeof text === 'string'
-            ? Buffer.from(text)
-            : null
-          : file.objectLocator
-            ? await options.binary().downloadFile(file.objectLocator)
-            : null;
+      let content: Buffer | null = typeof text === 'string' ? Buffer.from(text) : null;
+      if (file.kind !== 'source' && file.objectLocator) {
+        try {
+          content = await options.binary().downloadFile(file.objectLocator, { signal });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!isMissingImageAsset(file, error)) throw error;
+          const diagnostic = previewDiagnostic({ code: 'MODULE_NOT_FOUND', file: file.path });
+          try {
+            options.report?.('input', 'PREVIEW_IMAGE_MISSING', {
+              previewId: row.previewId,
+              ...(diagnostic?.file ? { artifactPath: diagnostic.file } : {}),
+            });
+          } catch {
+            // 日志失败不阻断构建；真实本地导入缺失仍由编译器诊断，不伪造图片字节。
+          }
+          continue;
+        }
+      }
       signal.throwIfAborted();
       if (!content || content.length !== file.size || sha(content) !== file.sha256)
         throw new Error('INPUT_CORRUPT');

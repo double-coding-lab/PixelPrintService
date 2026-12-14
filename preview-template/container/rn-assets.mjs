@@ -34,19 +34,77 @@ async function isInputFile(root, relative) {
   return (await lstat(current)).isFile();
 }
 
-/** 仅转换 RN 源码中的静态图片 require；不执行用户配置、不补任意模块。 */
+/** 图片缺失只导出运行时URI；不生成图片字节、不外部化ES模块、不补任意依赖。 */
 export function createPreviewRnAssets(target, root, aliasRoot = root, inputRoot = root) {
   let canonicalRoot;
+  let canonicalAliasRoot;
+  const missing = new Map();
+  const virtualPrefix = '\0pixelprint-missing-image:';
+
+  /** 只解析工作区内的相对路径和受控别名，禁止宿主越界与npm包兜底。 */
+  async function localImage(specifier, importer) {
+    canonicalRoot ??= await realpath(root);
+    const filename = importer?.split('?')[0];
+    if (!filename || filename.includes('\0')) return;
+    const from = path.relative(canonicalRoot, filename).split(path.sep).join('/');
+    if (from.startsWith('../') || path.isAbsolute(from) || from.split('/').includes('node_modules'))
+      return;
+    const value = specifier.replace(/\?url$/, '');
+    if (!imagePattern.test(value)) return;
+    if (/[\\\x00-\x1f:%?#]/.test(value)) return;
+    let relative;
+    if (value.startsWith('@Images/')) relative = `assets/${value.slice(8)}`;
+    else if (value.startsWith('@/')) {
+      canonicalAliasRoot ??= await realpath(aliasRoot);
+      relative = path.posix.join(
+        path.relative(canonicalRoot, canonicalAliasRoot).split(path.sep).join('/'),
+        value.slice(2),
+      );
+    } else if (path.isAbsolute(value)) {
+      const lexical = path.relative(path.resolve(root), value).split(path.sep).join('/');
+      relative =
+        lexical.startsWith('../') || path.isAbsolute(lexical)
+          ? path.relative(canonicalRoot, value).split(path.sep).join('/')
+          : lexical;
+    } else if (value.startsWith('./') || value.startsWith('../'))
+      relative = path.posix.join(path.posix.dirname(from), value);
+    else return;
+    relative = path.posix.normalize(relative);
+    if (
+      !relative ||
+      relative.startsWith('../') ||
+      path.isAbsolute(relative) ||
+      relative.split('/').some((part) => ['node_modules', '.git', '__preview'].includes(part))
+    )
+      throw new Error('PREVIEW_MODULE_BOUNDARY');
+    return relative;
+  }
+
   return {
     name: 'pixelprint-preview-rn-assets',
     enforce: 'pre',
+    async resolveId(specifier, importer) {
+      if (missing.has(specifier)) return specifier;
+      const relative = await localImage(specifier, importer);
+      if (!relative) return;
+      const exists = await isInputFile(inputRoot, relative);
+      // Vite保留缺失CSS url为浏览器URI；不能交给虚拟JS模块或当成图片字节加载。
+      if (/\.(?:css|scss|sass|less|styl)(?:\?|$)/i.test(importer ?? '')) return;
+      if (exists)
+        return path.join(canonicalRoot, relative) + (specifier.endsWith('?url') ? '?url' : '');
+      const id = virtualPrefix + relative;
+      missing.set(id, './' + relative);
+      return id;
+    },
+    load(id) {
+      if (!missing.has(id)) return;
+      return `export default ${JSON.stringify(missing.get(id))};`;
+    },
     async transform(code, id) {
-      if (target !== 'rn') return;
       canonicalRoot ??= await realpath(root);
       const filename = id.split('?')[0];
       const relativeSource = path.relative(canonicalRoot, filename).split(path.sep).join('/');
       if (
-        target !== 'rn' ||
         !/\.[cm]?[jt]sx?$/.test(filename) ||
         relativeSource.startsWith('../') ||
         path.isAbsolute(relativeSource) ||
@@ -84,6 +142,14 @@ export function createPreviewRnAssets(target, root, aliasRoot = root, inputRoot 
       const imports = [];
       let images;
       for (const node of calls) {
+        // H5非图片require沿用原编译行为，不能通过图片兼容层放宽模块边界。
+        if (
+          target === 'h5' &&
+          (node.arguments.length !== 1 ||
+            !ts.isStringLiteral(node.arguments[0]) ||
+            !imagePattern.test(node.arguments[0].text))
+        )
+          continue;
         if (node.arguments.length !== 1 || !ts.isStringLiteral(node.arguments[0]))
           fail(node, 'RN_ASSET_DYNAMIC_REQUIRE', 'UNSUPPORTED_IMPORT');
         const specifier = node.arguments[0].text;
@@ -131,12 +197,24 @@ export function createPreviewRnAssets(target, root, aliasRoot = root, inputRoot 
             exists = true;
           }
         }
-        if (!exists) fail(node, 'RN_ASSET_NOT_FOUND');
+        if (!exists) {
+          const uri = JSON.stringify('./' + relative);
+          edits.push({
+            start: node.getStart(ast),
+            end: node.end,
+            text: target === 'h5' ? uri : `({ uri: ${uri} })`,
+          });
+          continue;
+        }
         let name = `__pixelprintRnAsset${imports.length}`;
         while (names.has(name)) name += '_';
         names.add(name);
         imports.push(`import ${name} from ${JSON.stringify(path.join(root, relative) + '?url')};`);
-        edits.push({ start: node.getStart(ast), end: node.end, text: `({ uri: ${name} })` });
+        edits.push({
+          start: node.getStart(ast),
+          end: node.end,
+          text: target === 'h5' ? name : `({ uri: ${name} })`,
+        });
       }
       let output = code;
       for (const edit of edits.reverse())

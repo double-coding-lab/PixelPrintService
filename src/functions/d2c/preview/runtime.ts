@@ -47,12 +47,16 @@ export function installPreview(
           run: runPreviewBuild,
           notify: options.notify,
           readLimits: () => readConfig().d2c.limits,
-          report: (phase, reason, details) =>
-            app.logging.error({
+          report: (phase, reason, details) => {
+            const missingImage = reason === 'PREVIEW_IMAGE_MISSING';
+            const entry = {
               title: 'D2C 预览构建',
-              message: '预览构建失败',
+              message: missingImage ? '图片资源缺失，继续编译预览' : '预览构建失败',
               addInfo: { phase, reason, ...details },
-            }),
+            };
+            if (missingImage) app.logging.warn(entry);
+            else app.logging.error(entry);
+          },
         });
       })
       .catch((error) => {
@@ -75,12 +79,16 @@ export function installPreview(
         const binary = createImageFileClient(app, readConfig, 'pro');
         return createEditService(app.mysql, {
           store: createRedisEditStore(app.redis),
-          report: (details) =>
-            app.logging.error({
+          report: (details) => {
+            const missingImage = details.reason === 'PREVIEW_IMAGE_MISSING';
+            const entry = {
               title: 'D2C 临时预览',
-              message: '临时预览构建失败',
+              message: missingImage ? '图片资源缺失，继续临时预览' : '临时预览构建失败',
               addInfo: details,
-            }),
+            };
+            if (missingImage) app.logging.warn(entry);
+            else app.logging.error(entry);
+          },
           binary: () => binary,
           readLimits: () => readConfig().d2c.limits,
           /** 只发布应用回原文件后已提交的事件，临时保存不污染会话时间线。 */
