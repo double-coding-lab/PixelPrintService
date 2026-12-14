@@ -128,7 +128,19 @@ test(
 
 test('部分失败先保存成功图片及断点，重建调用只导出失败项，完整清单仍需全成功', async (t) => {
   const f = await fixture(t);
-  await assert.rejects(prepareSlices(f.input));
+  let rootName: string | undefined;
+  await assert.rejects(
+    prepareSlices({
+      ...f.input,
+      async onRootName(name) {
+        rootName = name;
+      },
+      async saveBinary(relative, content) {
+        assert.equal(rootName, 'Page');
+        await f.input.saveBinary(relative, content);
+      },
+    }),
+  );
   assert.deepEqual(f.calls, ['2:1', '2:2']);
   const partial = JSON.parse(
     await fs.readFile(

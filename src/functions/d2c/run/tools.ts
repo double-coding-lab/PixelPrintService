@@ -2343,6 +2343,12 @@ export async function createGenerationTools(input: {
           request: network.request,
           assertLease: input.assertLease,
           saveText: saveCacheText,
+          async onRootName(name) {
+            if (!sessionNameRead && (!boundDesign || sameTarget(design, boundDesign))) {
+              await input.onFigmaRoot?.(name);
+              sessionNameRead = true;
+            }
+          },
           async saveBinary(relative, content) {
             await input.assertLease();
             input.signal.throwIfAborted();

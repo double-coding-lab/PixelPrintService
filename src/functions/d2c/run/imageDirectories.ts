@@ -5,13 +5,14 @@ import type { ExecutionFile } from './workspace';
 
 /** 与旧映射分开保存，滚动发布时旧执行器仍能读取自己的目录格式。 */
 export const imageDirectoriesPath = '.d2c-cache/image-task-directories.json';
+const asciiTaskDirectory = /^\d{14}_[a-z0-9._-]+_\d+(?:_\d+)?$/i;
 const taskDirectoryPattern = /^\d{14}_[\p{L}\p{N}._-]+_\d+(?:_\d+)?$/u;
 
 /** 一个主题只分配一次上传目录；主题内子目录原样保留，避免同名文件相互覆盖。 */
 export function createImageDirectories(input: {
   files: ExecutionFile[];
   assetsDir: string;
-  taskDirectory: () => string;
+  taskDirectory: (fallbackName: string) => string;
   save: (content: string) => Promise<void>;
 }) {
   const root = normalizeRelativePath(input.assetsDir.replace(/^\//, '').replace(/\/$/, ''));
@@ -59,10 +60,14 @@ export function createImageDirectories(input: {
       const { scope, name } = locate(relative);
       const result = queue.then(async () => {
         let directory = directories.get(scope);
-        const next = new Map(directories);
-        if (!directory) {
-          const base = input.taskDirectory();
-          if (!taskDirectoryPattern.test(base)) throw new Error('图片目录映射无效');
+        if (!directory || !asciiTaskDirectory.test(directory)) {
+          const label =
+            scope === root || scope === '.'
+              ? 'design-assets'
+              : path.posix.basename(scope).replace(/^theme-/, '');
+          const base = input.taskDirectory(label);
+          if (!asciiTaskDirectory.test(base)) throw new Error('图片目录映射无效');
+          const next = new Map(directories);
           const used = new Set(next.values());
           directory = base;
           for (let suffix = 2; used.has(directory); suffix++) directory = `${base}_${suffix}`;

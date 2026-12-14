@@ -77,6 +77,7 @@ export async function prepareSlices(options: {
   saveText: (relative: string, content: string) => Promise<void>;
   saveBinary: (relative: string, content: Buffer) => Promise<void>;
   progress?: (value: SliceProgress) => Promise<void>;
+  onRootName?: (name: string) => Promise<void>;
 }) {
   let target: ReturnType<typeof designTarget>;
   let base: ReturnType<typeof designTarget> | undefined;
@@ -152,6 +153,7 @@ export async function prepareSlices(options: {
   }
   await progress('fetching');
   const current = await fetchTree(fileKey, nodeId);
+  if (typeof current.root.name === 'string') await options.onRootName?.(current.root.name);
   let baseline: FigmaSliceNode | undefined;
   if (base) {
     baseline =

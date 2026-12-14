@@ -1212,7 +1212,7 @@ export function createPreviewService(
                 content: file.content,
                 fileName:
                   frozenVersion && file.mimeType.startsWith('image/')
-                    ? `${taskImageDirectory(frozenVersion)}/预览/${file.path}`
+                    ? `${taskImageDirectory(frozenVersion)}/preview/${file.path}`
                     : `preview-${row.previewId}-${randomUUID()}.${file.path.split('.').at(-1)}`,
                 contentType: file.mimeType.split(';', 1)[0].trim(),
                 renameOnConflict: file.mimeType.startsWith('image/'),

@@ -44,6 +44,7 @@
     "langsmith": "0.9.0",
     "monaco-editor": "0.57.0",
     "mysql2": "^3.24.4",
+    "pinyin-pro": "3.29.5",
     "prismjs": "1.30.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

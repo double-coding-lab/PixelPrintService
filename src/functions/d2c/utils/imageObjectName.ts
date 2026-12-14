@@ -1,4 +1,6 @@
 import { randomInt } from 'node:crypto';
+import { pinyin } from 'pinyin-pro';
+import { englishSliceName } from '../run/sliceNames';
 
 const beijingTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai',
@@ -55,17 +57,28 @@ export function imageObjectDirectory(now: Date = new Date()): string {
   return `${imageTimestamp(now)}_${randomInt(1000, 10000)}`;
 }
 
-/** 会话编号用于隔离同一时间创建的同名会话。目录保留可读名称，不记录用户消息。 */
-export function taskImageDirectory(task: { name?: string | null; createdAt: Date; id: string }) {
+function directorySlug(value: string) {
+  const text = value.normalize('NFKD').replace(/\p{M}/gu, '');
+  const latin =
+    englishSliceName(text) ??
+    pinyin(text, { toneType: 'none', nonZh: 'consecutive', v: true, traditional: true });
+  return latin
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+}
+
+/** 使用设计或会话标题的英文目录，缺少标题时沿用当前图片分组。 */
+export function taskImageDirectory(
+  task: { name?: string | null; createdAt: Date; id: string },
+  fallbackName = 'design-assets',
+) {
+  const title = task.name?.normalize('NFKC').trim() ?? '';
+  const defaultTitle = /^(?:(?:h5|rn|xtaro)[\s_-]*)?会话$|^未命名会话$/iu.test(title);
   const name =
-    Array.from(
-      (task.name ?? '')
-        .normalize('NFC')
-        .replace(/[^\p{L}\p{N}._-]+/gu, '-')
-        .replace(/^[.\-]+|[.\-]+$/g, ''),
-    )
-      .slice(0, 30)
-      .join('') || '会话';
+    (!defaultTitle && directorySlug(title)) || directorySlug(fallbackName) || 'design-assets';
   const taskId = String(task.id);
   if (!/^\d+$/.test(taskId)) throw new Error('图片目录会话编号无效');
   return `${imageTimestamp(new Date(task.createdAt))}_${name}_${taskId}`;

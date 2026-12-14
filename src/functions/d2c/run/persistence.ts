@@ -279,9 +279,9 @@ export function createRunPersistence(
     },
     /** 在租约事务中只更新默认会话名称，事件与标题同时提交，重复读取不反复改名。 */
     async nameFromFigma(nodeName: string) {
-      await commit(async (session, transaction) => {
+      return commit(async (session, transaction) => {
         const name = figmaSessionName(session.name, session.target!, options.redact(nodeName));
-        if (!name) return;
+        if (!name) return session.name;
         await session.update({ name }, { transaction });
         await appendSessionEvent(mysql, session, transaction, {
           runId: lease.runId,
@@ -289,6 +289,7 @@ export function createRunPersistence(
           displayPayload: { name },
         });
         notify(session, transaction);
+        return name;
       });
     },
     /**

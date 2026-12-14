@@ -293,7 +293,7 @@ export async function executeGenerationRun(input: {
     const imageDirectories = await boundary('STORAGE_FAILED', 'storage', async () =>
       createImageDirectories({
         files: snapshot.files,
-        taskDirectory: () => taskImageDirectory(snapshot.imageTask),
+        taskDirectory: (fallbackName) => taskImageDirectory(snapshot.imageTask, fallbackName),
         assetsDir: (snapshot.configSnapshot.config as WorkspaceConfigs['h5' | 'rn']).images
           .assetsDir,
         save: (content) =>
@@ -336,7 +336,9 @@ export async function executeGenerationRun(input: {
         uploadBytes: config.d2c.limits.uploadBytes,
         signal,
         progress: (entry) => persistence.recordProgress(entry),
-        onFigmaRoot: (name) => persistence.nameFromFigma(name),
+        onFigmaRoot: async (name) => {
+          snapshot.imageTask.name = await persistence.nameFromFigma(name);
+        },
         onFigmaDesign: (address) =>
           boundary('STORAGE_FAILED', 'storage', () => persistence.bindDesign(address)),
         token,

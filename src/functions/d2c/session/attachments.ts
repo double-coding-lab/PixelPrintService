@@ -386,7 +386,7 @@ export function createAttachmentService(
       try {
         locator = await options.binary.uploadFile({
           content: data,
-          fileName: `${taskImageDirectory(session)}/会话附件/${input.fileName}`,
+          fileName: `${taskImageDirectory(session)}/attachments/${input.fileName}`,
           renameOnConflict: true,
           contentType: image.mimeType,
         });

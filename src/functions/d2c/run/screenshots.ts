@@ -74,7 +74,7 @@ export function createRunScreenshotWriter(input: {
       objectNames.set(
         attachmentId,
         input.imageDirectory
-          ? `${input.imageDirectory()}/运行截图/${fileName}`
+          ? `${input.imageDirectory()}/run-screenshots/${fileName}`
           : imageObjectName(fileName),
       );
     const locator = await input.binary.uploadFile({
