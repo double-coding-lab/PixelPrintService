@@ -18,6 +18,7 @@ import { ownedSession, requireIdentifier, requireRevision, SessionError } from '
 import { EDIT_TTL_MS, type EditRecord, type EditStore } from './store';
 import { createEditAssetCache } from './assetCache';
 import { createWarmPreviewRunner } from '../preview/warmRunner';
+import { isMissingImageAsset } from '../utils/missingImageAsset';
 
 export type { EditSourceSnapshot } from '../preview/session';
 
@@ -271,16 +272,38 @@ export function createEditService(
       progress('input', file.path);
       signal.throwIfAborted();
       const source = record.files.find((item) => item.path === file.path);
-      const content =
-        file.kind === 'source'
-          ? Buffer.from(source!.content)
-          : assetCache
-            ? await assetCache.read(
-                file,
-                () => options.binary().downloadFile(file.objectLocator!),
-                signal,
-              )
-            : await options.binary().downloadFile(file.objectLocator!);
+      let content: Buffer;
+      try {
+        content =
+          file.kind === 'source'
+            ? Buffer.from(source!.content)
+            : assetCache
+              ? await assetCache.read(
+                  file,
+                  () => options.binary().downloadFile(file.objectLocator!, { signal }),
+                  signal,
+                )
+              : await options.binary().downloadFile(file.objectLocator!, { signal });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!isMissingImageAsset(file, error)) throw error;
+        try {
+          void Promise.resolve(
+            options.report?.({
+              editId: record.editId,
+              sourceId: record.sessionId,
+              revision: record.revision,
+              editor: detached ? previewPrefix.slice(0, -1) : 'workspace',
+              phase: 'input',
+              reason: 'PREVIEW_IMAGE_MISSING',
+              artifactPath: file.path,
+            }),
+          ).catch(() => undefined);
+        } catch {
+          /** 缺图日志失败不阻断编译，不创建占位图片或改写源码。 */
+        }
+        continue;
+      }
       signal.throwIfAborted();
       if (file.kind !== 'source' && (content.length !== file.size || sha(content) !== file.sha256))
         throw new Error('EDIT_INPUT_CORRUPT');
