@@ -34,6 +34,8 @@
     "构建复用",
     "PREVIEW_INVALID_INPUT",
     "锁文件",
-    "bundle-block"
+    "bundle-block",
+    "缺图编译",
+    "图片丢失"
   ]
 }
