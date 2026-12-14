@@ -1,0 +1,36 @@
+src/functions/d2c/run/execute.ts
+  s_f084de538b079d::t_265fb6881ccf09 11,235,237,282,284-291,311-312,393,503
+  s_f084de538b079d::t_78eaca3a564d09 283
+src/functions/d2c/run/tools.ts
+  s_f084de538b079d::t_31d094823fb60c 109
+src/functions/d2c/utils/missingImageAsset.ts
+  s_f084de538b079d::t_78eaca3a564d09 41
+src/functions/d2c/run/persistence.ts
+  s_f084de538b079d::t_6b5c39d792c72d 20,668,689-693
+src/functions/d2c/run/workspace.ts
+  s_f084de538b079d::t_b4719420679509 8,117,151-162,185
+test/designReferenceExecution.test.ts
+  s_f084de538b079d::t_9e2cbbd35d05f0 17,62-74,109-113,122-126
+test/executionWorkspace.test.ts
+  s_f084de538b079d::t_469f9d3e83278f 1-321
+test/missingImageAsset.test.ts
+  s_f084de538b079d::t_3f4207ad8dedb8 1-36
+test/parallelPersistence.test.ts
+  s_f084de538b079d::t_673b326b1d2d63 1-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "074490393248e35b1f6c0d59222464dcb1b5be9e",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
