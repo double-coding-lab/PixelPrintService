@@ -11,10 +11,38 @@ import { sameUser } from '../team/access';
 import { findOrderedRows } from '../utils/orderedRead';
 import type { StorageFileObject } from '@/hooks/tools/storage';
 import { contentAttributes, contentModel } from '../content/runtime';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseTextContentReference } from '../content/store';
 
 const DAY = 86_400_000;
+
+/** 版本资源回收审计白名单；不包含 URL、正文、凭据或上游异常文本。 */
+export type VersionRetentionAuditEvent = {
+  event:
+    | 'version_invalidated'
+    | 'object_retained'
+    | 'delete_started'
+    | 'delete_succeeded'
+    | 'delete_failed';
+  versionId: string;
+  sessionId?: string;
+  workspaceId?: string;
+  reason: 'VERSION_EXPIRED' | 'VERSION_DELETED';
+  observedAt: string;
+  attemptId?: string;
+  objectId?: string;
+  objectName?: string;
+  provider?: StorageFileObject['provider'];
+  contentSha256?: string;
+  bytes?: number;
+  durationMs?: number;
+  statusCode?: number;
+  failureCode?: 'VERSION_OBJECT_DELETE_TIMEOUT' | 'VERSION_OBJECT_DELETE_FAILED';
+  outcome?: 'unknown';
+  pendingObjectCount?: number;
+  retainedObjectCount?: number;
+  prunedFileCount?: number;
+};
 type Version = Pick<
   D2cVersion,
   'status' | 'clientRequestId' | 'createdAt' | 'configSnapshot' | 'error'
@@ -269,6 +297,7 @@ export function createVersionRetentionService(
     now?: () => number;
     batchSize?: number;
     onBackgroundError?: () => void;
+    onAudit?: (event: VersionRetentionAuditEvent) => void | Promise<void>;
     deleteObject?: (locator: StorageFileObject) => Promise<void>;
   } = {},
 ) {
@@ -283,6 +312,55 @@ export function createVersionRetentionService(
   let running: Promise<{ expired: number; pruned: number }> | undefined;
   let closed = false;
 
+  /** 日志失败不影响删除结果；对象使用稳定摘要及有界安全 basename 关联。 */
+  function audit(
+    event: VersionRetentionAuditEvent['event'],
+    row: Pick<D2cVersion, 'versionId' | 'sessionId' | 'workspaceId' | 'error'>,
+    locator?: StorageFileObject,
+    details: Partial<
+      Pick<
+        VersionRetentionAuditEvent,
+        | 'attemptId'
+        | 'durationMs'
+        | 'statusCode'
+        | 'failureCode'
+        | 'outcome'
+        | 'pendingObjectCount'
+        | 'retainedObjectCount'
+        | 'prunedFileCount'
+      >
+    > = {},
+  ) {
+    if (!options.onAudit) return;
+    try {
+      const name = locator?.fileName.split('/').at(-1);
+      void Promise.resolve(
+        options.onAudit({
+          event,
+          versionId: row.versionId!,
+          ...(row.sessionId ? { sessionId: row.sessionId } : {}),
+          ...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+          reason: row.error?.reason === 'VERSION_DELETED' ? 'VERSION_DELETED' : 'VERSION_EXPIRED',
+          observedAt: new Date(now()).toISOString(),
+          ...(locator
+            ? {
+                objectId: createHash('sha256').update(objectKey(locator)).digest('hex'),
+                ...(name && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(name)
+                  ? { objectName: name }
+                  : {}),
+                provider: locator.provider,
+                contentSha256: locator.sha256,
+                bytes: locator.size,
+              }
+            : {}),
+          ...details,
+        }),
+      ).catch(() => {});
+    } catch {
+      /* 审计日志不参与业务成功或失败判定。 */
+    }
+  }
+
   function pendingObjects(row: D2cVersion) {
     const values = (row.configSnapshot?.retention as Record<string, unknown> | undefined)
       ?.pendingObjects;
@@ -296,16 +374,16 @@ export function createVersionRetentionService(
   async function drainObjects(versionId: string) {
     const deleteObject = options.deleteObject;
     const attempt = randomUUID();
-    const batch = await mysql.transaction(async (transaction) => {
+    const claimed = await mysql.transaction(async (transaction) => {
       const row = await versions.findOne({
         where: { versionId },
         transaction,
         lock: transaction.LOCK.UPDATE,
       });
       if (!row || !['VERSION_EXPIRED', 'VERSION_DELETED'].includes(String(row.error?.reason)))
-        return [];
+        return;
       const retention = row.configSnapshot?.retention as Record<string, unknown>;
-      if (Number(retention.deleteLeaseUntil) > now()) return [];
+      if (Number(retention.deleteLeaseUntil) > now()) return;
       const pending = Array.isArray(retention.pendingObjects) ? retention.pendingObjects : [];
       const { retained: images, reclaimable } = partitionObjects(
         pending,
@@ -313,7 +391,7 @@ export function createVersionRetentionService(
       );
       const moved = pending.length !== reclaimable.length;
       const values = deleteObject ? reclaimable.slice(0, 2) : [];
-      if (!values.length && !moved) return [];
+      if (!values.length && !moved) return;
       const remaining = moved ? await files.count({ where: { versionId }, transaction }) : 0;
       await row.update(
         {
@@ -341,13 +419,24 @@ export function createVersionRetentionService(
         },
         { transaction },
       );
-      return values;
+      const protectedKeys = new Set(images.map(objectKey));
+      return {
+        row,
+        values,
+        retained: uniqueObjects(pending).filter((object) => protectedKeys.has(objectKey(object))),
+      };
     });
+    if (!claimed) return;
+    for (const locator of claimed.retained)
+      audit('object_retained', claimed.row, locator, { attemptId: attempt });
+    const batch = claimed.values;
     if (!batch.length || !deleteObject) return;
     const deleted = new Set<string>();
     for (const locator of batch) {
       if (closed) break;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const started = performance.now();
+      let deleting = false;
       try {
         // 领取后仍可能收到迟到图片回执；每个网络删除前重新核对物理对象身份。
         const ownership = await mysql.transaction(async (transaction) => {
@@ -372,9 +461,12 @@ export function createVersionRetentionService(
         });
         if (ownership === 'unavailable') break;
         if (ownership === 'shared') {
+          audit('object_retained', claimed.row, locator, { attemptId: attempt });
           deleted.add(objectKey(locator));
           continue;
         }
+        deleting = true;
+        audit('delete_started', claimed.row, locator, { attemptId: attempt });
         await Promise.race([
           deleteObject(locator),
           new Promise<never>((_, reject) => {
@@ -382,7 +474,29 @@ export function createVersionRetentionService(
           }),
         ]);
         deleted.add(objectKey(locator));
-      } catch {
+        audit('delete_succeeded', claimed.row, locator, {
+          attemptId: attempt,
+          durationMs: Math.max(0, Math.round(performance.now() - started)),
+        });
+      } catch (error) {
+        if (deleting) {
+          const status = (error as { statusCode?: unknown } | null)?.statusCode;
+          audit('delete_failed', claimed.row, locator, {
+            attemptId: attempt,
+            durationMs: Math.max(0, Math.round(performance.now() - started)),
+            failureCode:
+              error instanceof Error && error.message === 'VERSION_OBJECT_DELETE_TIMEOUT'
+                ? 'VERSION_OBJECT_DELETE_TIMEOUT'
+                : 'VERSION_OBJECT_DELETE_FAILED',
+            ...(typeof status === 'number' &&
+            Number.isInteger(status) &&
+            status >= 100 &&
+            status <= 599
+              ? { statusCode: status }
+              : {}),
+            outcome: 'unknown',
+          });
+        }
         /* 定位持久保留，只写固定失败原因。 */
       } finally {
         if (timer) clearTimeout(timer);
@@ -545,6 +659,21 @@ export function createVersionRetentionService(
       },
       { transaction },
     );
+    if (options.onAudit)
+      transaction.afterCommit(() => {
+        audit('version_invalidated', row, undefined, {
+          pendingObjectCount: retention.pendingObjects.length,
+          retainedObjectCount: partitioned.retained.length,
+          prunedFileCount: result.removed,
+        });
+        const prior = new Set(
+          uniqueObjects(
+            Array.isArray(stored?.retainedImageObjects) ? stored.retainedImageObjects : [],
+          ).map(objectKey),
+        );
+        for (const object of partitioned.retained)
+          if (!prior.has(objectKey(object))) audit('object_retained', row, object);
+      });
     return result.removed;
   }
 

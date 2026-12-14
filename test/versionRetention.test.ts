@@ -9,6 +9,7 @@ import {
   versionRetention,
   versionAvailableWhere,
   registerVersionObject,
+  type VersionRetentionAuditEvent,
 } from '../src/functions/d2c/version/retention';
 import { FIRST_GENERATION_REQUEST_ID } from '../src/functions/d2c/version/firstGeneration';
 import { initD2cVersion, type D2cVersion } from '../src/models/D2cVersion';
@@ -147,12 +148,21 @@ function fixture() {
       });
       await previous;
       activeTransactions++;
+      const afterCommit: Array<() => void | Promise<void>> = [];
+      let result: any;
       try {
-        return await callback({ LOCK: { UPDATE: 'UPDATE' } } as Transaction);
+        result = await callback({
+          LOCK: { UPDATE: 'UPDATE' },
+          afterCommit: (hook: () => void | Promise<void>) => {
+            afterCommit.push(hook);
+          },
+        } as unknown as Transaction);
       } finally {
         activeTransactions--;
         release();
       }
+      for (const hook of afterCommit) await hook();
+      return result;
     },
   } as unknown as Sequelize;
   installTextContentRuntime(mysql, {
@@ -713,4 +723,114 @@ test('删除第一项期间收到第二项的图片回执，已领取的第二�
   assert.equal(root.configSnapshot.retention.retainedImageObjects.length, 1);
   assert.equal(root.configSnapshot.retention.cleanupPending, false);
   await f.close();
+});
+
+test('清理日志关联版本、对象及重试批次，记录删除前后结果而不泄露定位和异常正文', async () => {
+  const f = fixture();
+  const root = f.add('root');
+  root.archiveObject = {
+    ...object('private/safe.zip'),
+    url: 'https://storage.invalid/private/safe.zip?token=do-not-log',
+  };
+  const events: VersionRetentionAuditEvent[] = [];
+  let fail = true;
+  const gc = createVersionRetentionService(f.mysql, {
+    now: f.time,
+    onAudit: (event) => {
+      assert.equal(f.inTransaction(), false);
+      events.push(event);
+    },
+    deleteObject: async () => {
+      assert.equal(events.at(-1)?.event, 'delete_started');
+      if (fail) throw Object.assign(new Error('secret-response do-not-log'), { statusCode: 503 });
+    },
+  });
+  f.advance(DAY + 1);
+  await gc.cleanup();
+  assert.deepEqual(
+    events.map((value) => value.event),
+    ['version_invalidated', 'delete_started', 'delete_failed'],
+  );
+  assert.equal(events[0].reason, 'VERSION_EXPIRED');
+  assert.equal(events[0].pendingObjectCount, 1);
+  assert.equal(events[2].statusCode, 503);
+  assert.equal(events[2].failureCode, 'VERSION_OBJECT_DELETE_FAILED');
+  assert.equal(events[2].outcome, 'unknown');
+  assert.equal(root.configSnapshot.retention.pendingObjects.length, 1);
+  fail = false;
+  await gc.cleanup();
+  assert.deepEqual(
+    events.slice(-2).map((value) => value.event),
+    ['delete_started', 'delete_succeeded'],
+  );
+  assert.equal(events[4].versionId, 'root');
+  assert.equal(events[4].sessionId, 'session');
+  assert.equal(events[4].workspaceId, 'workspace');
+  assert.equal(events[4].objectName, 'safe.zip');
+  assert.match(events[4].objectId!, /^[a-f0-9]{64}$/);
+  assert.equal(events[1].objectId, events[4].objectId);
+  assert.equal(events[1].attemptId, events[2].attemptId);
+  assert.notEqual(events[1].attemptId, events[4].attemptId);
+  assert.equal(root.configSnapshot.retention.pendingObjects.length, 0);
+  assert.doesNotMatch(JSON.stringify(events), /private\/|https:|do-not-log|secret-response/);
+  await f.close();
+});
+
+test('手动删除与历史图片保护各有审计记录，图片不记录删除成功', async () => {
+  const f = fixture();
+  const root = f.add('root', 'manual');
+  root.archiveObject = object('manual.zip');
+  root.configSnapshot.retention.ownedObjects = [storedImage()];
+  const events: VersionRetentionAuditEvent[] = [];
+  const gc = createVersionRetentionService(f.mysql, {
+    now: f.time,
+    onAudit: (event) => {
+      events.push(event);
+    },
+  });
+  await gc.remove('owner', 'root');
+  assert.deepEqual(
+    events.map((value) => value.event),
+    ['version_invalidated', 'object_retained'],
+  );
+  assert.ok(events.every((value) => value.reason === 'VERSION_DELETED'));
+  assert.equal(events[1].objectName, 'shared-design.png');
+  assert.equal(events[0].retainedObjectCount, 1);
+  const old = f.add('old');
+  old.status = 'failed';
+  old.error = { reason: 'VERSION_EXPIRED' };
+  old.configSnapshot.retention.pendingObjects = [storedImage()];
+  old.configSnapshot.retention.cleanupPending = true;
+  await gc.cleanup();
+  assert.equal(events.at(-1)?.event, 'object_retained');
+  assert.equal(events.at(-1)?.versionId, 'old');
+  const count = events.length;
+  await gc.cleanup();
+  assert.equal(events.length, count);
+  await f.close();
+});
+
+test('同步和异步审计日志失败均不影响版本失效、远端删除及清理结算', async () => {
+  for (const asyncFailure of [false, true]) {
+    const f = fixture();
+    const root = f.add('root');
+    root.archiveObject = object('version-root.zip');
+    let deleted = 0;
+    const gc = createVersionRetentionService(f.mysql, {
+      now: f.time,
+      onAudit: () => {
+        if (asyncFailure) return Promise.reject(new Error('log unavailable'));
+        throw new Error('log unavailable');
+      },
+      deleteObject: async () => {
+        deleted++;
+      },
+    });
+    f.advance(DAY + 1);
+    await gc.cleanup();
+    assert.equal(deleted, 1);
+    assert.equal(root.configSnapshot.retention.cleanupPending, false);
+    assert.equal(root.error.reason, 'VERSION_EXPIRED');
+    await f.close();
+  }
 });

@@ -261,6 +261,15 @@ export default async function sessionRoutes(
       .then(([{ createImageFileClient }, { createVersionCaptureService }]) => {
         const binary = createImageFileClient(app, readConfig, 'pro');
         versionRetention = createVersionRetentionService(app.mysql, {
+          onAudit: (event) => {
+            const entry = {
+              title: 'D2C 版本资源清理',
+              message: event.event,
+              addInfo: { ...event },
+            };
+            if (event.event === 'delete_failed') app.logging.warn(entry);
+            else app.logging.info(entry);
+          },
           deleteObject: async (locator) => {
             if (!binary.deleteFile) throw new Error('VERSION_DELETE_UNAVAILABLE');
             await binary.deleteFile(locator, { signal: versionCaptureAbort.signal });
