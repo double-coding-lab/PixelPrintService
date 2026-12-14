@@ -1,0 +1,37 @@
+src/functions/d2c/version/capture.ts
+  s_f084de538b079d::t_bf85187a737040 17,130,290-291
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_695a2fa3176705 3,58-59
+.Knowledge/topics/d2c-session-plaza.md
+  s_f084de538b079d::t_695a2fa3176705 3,135
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_f084de538b079d::t_695a2fa3176705 66
+src/functions/d2c/run/imageDirectories.ts
+  s_f084de538b079d::t_bf85187a737040 2,6-8,14,32,64-68
+src/functions/d2c/utils/imageObjectName.ts
+  s_f084de538b079d::t_bf85187a737040 14-32,35,55-76
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_f084de538b079d::t_695a2fa3176705 184-185
+src/functions/d2c/files/service.ts
+  s_f084de538b079d::t_bf85187a737040 281
+src/functions/d2c/images/variants.ts
+  s_f084de538b079d::t_bf85187a737040 137,148
+src/functions/d2c/run/persistence.ts
+  s_f084de538b079d::t_4b9e11df1b479a 501
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "3249466abce52ad972e9eded618692241012004b",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
