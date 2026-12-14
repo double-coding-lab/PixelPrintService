@@ -152,7 +152,7 @@ export default function WorkspacePanel({
     }
   }
 
-  /** 会话仅隐藏不清理产物；后端事务保证不会删除仍在执行的会话。 */
+  /** 确认删除后由服务端取消未完成的任务并软删除会话。 */
   async function remove(session: Session) {
     if (pending || blocked || !mayDeleteSession(session)) return;
     setPending(true);
@@ -162,8 +162,7 @@ export default function WorkspacePanel({
       if (
         !(await confirm({
           title: `删除会话「${session.name}」？`,
-          content:
-            '会话将从列表隐藏，已保存的文件和对话历史仍保留。当前会话未保存的草稿会丢失。有未结束任务时不能删除，暂不提供恢复入口。',
+          content: '删除后，未完成的任务会取消，未保存的草稿会丢失。已保存的文件和对话历史会保留。',
           okText: '删除会话',
           danger: true,
         }))

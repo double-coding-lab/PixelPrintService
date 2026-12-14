@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 13
+revision: 14
 summary: "团队成员、工作区会话管理权限、创建人与凭据隔离"
 primary: feature
 confidence: inferred
@@ -81,7 +81,7 @@ confidence: inferred
 - 普通成员和公共空间隐式成员保留协作代码编辑与聊天权限；公共空间没有团队创建者。“上层”指所属对象关系，所有会话操作仍须有当前工作区访问权；归属调整后按新团队复查。
 - 服务端摘要返回工作区 `canRename/canChangeTeam/canDelete`、会话 `canRename/canDelete`，`isOwner` 仅表示创建者。前端按能力展示入口，写接口在事务中复核持久化创建者与当前团队，不能通过提交能力字段授权。分页摘要按团队批量计算能力。
 - 工作区卡片、切换列表及标题，会话列表及标题持续显示现有 `creatorName` 和 `createdUserId`；账号可来自本地登录、GitHub或签名访客。不额外读取用户目录；无创建人时显示“未记录”，历史缺少会话创建者时禁止改名，所属上层仍可删除。
-- 所有删除沿用软删除及未结束任务保护。身份认证、个人模型与Figma凭据隔离保持现有规则；无需新增数据库迁移或配置。
+- 会话和工作区沿用软删除。删除会话会取消未结束任务，删除工作区时仍检查未结束任务。身份认证、个人模型与Figma凭据隔离保持现有规则；无需新增数据库迁移或配置。
 - 实现为 `team/access.ts`、`session/access.ts`、`workspace/service.ts`、`session/service.ts`、`managementPermissions.ts` 与 `creatorLabel.ts`；回归见 `metadataPermissions`、`managementUi`、`managementBrowser`。
 
 ## 团队管理表单

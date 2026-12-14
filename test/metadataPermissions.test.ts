@@ -509,7 +509,7 @@ test('账号成员与访客不能伪造会话能力，公共空间读取和文�
   }
 });
 
-test('管理员删除也保留 busy/未结束运行门禁，软删除不删除文件或历史', async () => {
+test('管理员可删除有未结束任务的会话，整工作区仍受运行门禁', async () => {
   for (const status of ['preparing', 'updating']) {
     const f = await fixture();
     f.tables.D2cWorkspace[0].status = status;
@@ -533,11 +533,15 @@ test('管理员删除也保留 busy/未结束运行门禁，软删除不删除�
       denied(409, 'UNSETTLED_RUNS'),
     );
     await assert.rejects(
-      f.sessions.remove('team-creator', 'session-a'),
-      denied(409, 'SESSION_BUSY'),
+      f.sessions.remove('member', 'session-a'),
+      denied(403, 'SESSION_DELETE_FORBIDDEN'),
     );
-    assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
+    assert.equal(f.tables.D2cRun[0].status, status);
     assert.equal(f.tables.D2cSession[0].deletedAt, undefined);
+    await f.sessions.remove('team-creator', 'session-a');
+    assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
+    assert.ok(f.tables.D2cSession[0].deletedAt);
+    assert.equal(f.tables.D2cRun[0].status, 'cancelled');
   }
   const deletedChild = await fixture();
   deletedChild.tables.D2cSession[0].deletedAt = new Date();
@@ -556,8 +560,8 @@ test('管理员删除也保留 busy/未结束运行门禁，软删除不删除�
     f.workspaces.remove('team-creator', 'workspace-a'),
     denied(409, 'UNSETTLED_RUNS'),
   );
-  await assert.rejects(f.sessions.remove('team-creator', 'session-a'), denied(409, 'SESSION_BUSY'));
-  f.tables.D2cSession[0].activeRunId = null;
+  await f.sessions.remove('team-creator', 'session-a');
+  assert.equal(f.tables.D2cSession[0].activeRunId, null);
   f.tables.D2cFile.push({ fileId: 'history', sessionId: 'session-a', content: 'preserved' });
   f.tables.D2cTimeline.push({ entryId: 'history', sessionId: 'session-a' });
   f.tables.D2cRun.push({ runId: 'done', sessionId: 'session-a', status: 'succeeded' });

@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 50
+revision: 51
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -30,7 +30,7 @@ confidence: inferred
 
 `src/functions/d2c/workspace/`、`session/`、`run/tools.ts`、`run/persistence.ts`、`files.ts`、`version/` 和 `credential/`。
 
-工作区、会话软删除仍受归属和活跃轮次检查。具体执行恢复见 `deep-agents-execution`，预览编辑见 `d2c-preview-editing`，权限见 `d2c-team-collaboration`。
+工作区、会话软删除均校验归属。有权用户删除单个会话时，在工作区→会话锁事务内取消尚未结束的轮次，清空租约、等待回答和 activeRunId，再软删除会话。后台不能再领取、恢复或用旧租约写入。已结束轮次、历史对话和文件保留。删除整个工作区仍检查未结束轮次。具体执行恢复见 `deep-agents-execution`，预览编辑见 `d2c-preview-editing`，权限见 `d2c-team-collaboration`。
 
 ## 代码存储与数据库大字段
 
@@ -167,7 +167,7 @@ confidence: inferred
 
 ## 个人CLI工作区与凭据
 
-- POST /api/d2c/workspaces/cli按认证userId幂等创建或复用个人CLI工作区，跨进程并发由已有workspaceId唯一索引仲裁。名称变化仍按稳定业务标识复用，默认workspace不可删除、不可转团队；能力摘要canDelete/canChangeTeam为false，删除接口返回CLI_WORKSPACE_PROTECTED。会话删除保持原创建者/工作区管理权限和未结束轮次保护。
+- POST /api/d2c/workspaces/cli按认证userId幂等创建或复用个人CLI工作区，跨进程并发由已有workspaceId唯一索引仲裁。名称变化仍按稳定业务标识复用，默认workspace不可删除、不可转团队；能力摘要canDelete/canChangeTeam为false，删除接口返回CLI_WORKSPACE_PROTECTED。会话删除保持原创建者或工作区管理者权限，删除时取消未结束轮次。
 - CLI继续使用本人模型与Figma凭据；设计稿会话即使缺少credentialId，也在入队事务选用当前发起人的有效Figma凭据，缺失时原子拒绝。普通无设计稿对话保持原行为；显式workspace/new-workspace覆盖默认选择。无需DDL或新增配置。
 
 ## 设计稿绑定回归与凭据前置

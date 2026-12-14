@@ -8,7 +8,7 @@ import { sessionStore } from './helpers/sessionStore';
 import { messageFixture } from './helpers/messages';
 import { createRunLeases } from '../src/functions/d2c/run/leases';
 
-test('删除与消息入队共用父行锁，先删则拒绝入队，先入队则拒绝删除', async () => {
+test('删除与消息入队共用父行锁，先删则拒绝入队，先入队则取消轮次', async () => {
   for (const deletingFirst of [true, false]) {
     const f = await messageFixture();
     const remove = () => f.sessions.remove('employee-a', f.id);
@@ -40,10 +40,18 @@ test('删除与消息入队共用父行锁，先删则拒绝入队，先入队�
     release();
     const [first, second] = await Promise.allSettled([firstOperation, secondOperation]);
     assert.equal(first.status, 'fulfilled');
-    assert.equal(second.status, 'rejected');
-    if (second.status === 'rejected')
-      assert.equal(second.reason.statusCode, deletingFirst ? 404 : 409);
-    assert.equal(f.tables.D2cRun.length, deletingFirst ? 0 : 1);
+    if (deletingFirst) {
+      assert.equal(second.status, 'rejected');
+      if (second.status === 'rejected') assert.equal(second.reason.statusCode, 404);
+      assert.equal(f.tables.D2cRun.length, 0);
+    } else {
+      assert.equal(second.status, 'fulfilled');
+      assert.equal(f.tables.D2cRun.length, 1);
+      assert.equal(f.tables.D2cRun[0].status, 'cancelled');
+      assert.equal(f.tables.D2cRun[0].cancelRequested, true);
+    }
+    assert.ok(f.tables.D2cSession[0].deletedAt);
+    assert.equal(f.tables.D2cSession[0].activeRunId, null);
   }
 });
 
@@ -127,7 +135,7 @@ test('工作区级联软删除会话，其他工作区不受影响，资源和�
   );
 });
 
-test('所有未结束轮次和遗留 activeRunId 阻止软删除，已结束轮次可删除且保留', async () => {
+test('删除会话取消所有未结束轮次并清除遗留占用，工作区仍校验未结束轮次', async () => {
   for (const status of [
     'queued',
     'running',
@@ -137,20 +145,29 @@ test('所有未结束轮次和遗留 activeRunId 阻止软删除，已结束轮�
     'waiting_input',
   ]) {
     const f = await fixture();
-    f.tables.D2cRun.push({ runId: 'run-a', sessionId: f.id, status });
-    await assert.rejects(f.sessions.remove('employee-a', f.id), { statusCode: 409 });
+    f.tables.D2cRun.push({ runId: 'run-a', sessionId: f.id, status, pendingInteraction: {} });
+    f.tables.D2cSession[0].activeRunId = 'run-a';
     await assert.rejects(f.workspaces.remove('employee-a', 'workspace-a'), { statusCode: 409 });
-    assert.equal(f.tables.D2cSession[0].deletedAt, undefined);
+    await f.sessions.remove('employee-a', f.id);
+    const run = f.tables.D2cRun[0];
+    assert.equal(run.status, 'cancelled');
+    assert.equal(run.stage, 'cancelled');
+    assert.equal(run.pendingInteraction, null);
+    assert.equal(run.leaseOwner, null);
+    assert.equal(run.leaseExpiresAt, null);
+    assert.equal(f.tables.D2cSession[0].activeRunId, null);
+    assert.ok(f.tables.D2cSession[0].deletedAt);
+    await f.workspaces.remove('employee-a', 'workspace-a');
   }
   const f = await fixture();
   f.tables.D2cSession[0].activeRunId = 'orphan';
-  await assert.rejects(f.sessions.remove('employee-a', f.id), { statusCode: 409 });
   await assert.rejects(f.workspaces.remove('employee-a', 'workspace-a'), { statusCode: 409 });
-  f.tables.D2cSession[0].activeRunId = null;
   for (const status of ['succeeded', 'failed', 'cancelled'])
     f.tables.D2cRun.push({ runId: status, sessionId: f.id, status });
-  await f.workspaces.remove('employee-a', 'workspace-a');
-  assert.equal(f.tables.D2cRun.length, 3);
+  const settled = structuredClone(f.tables.D2cRun);
+  await f.sessions.remove('employee-a', f.id);
+  assert.equal(f.tables.D2cSession[0].activeRunId, null);
+  assert.deepEqual(f.tables.D2cRun, settled);
 });
 
 test('删除事务失败整体回滚，准备与升级中的工作区不能删除', async () => {
@@ -159,11 +176,36 @@ test('删除事务失败整体回滚，准备与升级中的工作区不能删�
   await assert.rejects(f.workspaces.remove('employee-a', 'workspace-a'));
   assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
   assert.equal(f.tables.D2cSession[0].deletedAt, undefined);
+  const run = { runId: 'run-a', sessionId: f.id, status: 'running', leaseOwner: 'worker-a' };
+  f.tables.D2cRun.push(run);
+  f.tables.D2cSession[0].activeRunId = run.runId;
+  const before = structuredClone(f.tables.D2cRun);
   f.failNext('D2cSession');
   await assert.rejects(f.sessions.remove('employee-a', f.id));
   assert.equal(f.tables.D2cSession[0].deletedAt, undefined);
+  assert.equal(f.tables.D2cSession[0].activeRunId, run.runId);
+  assert.deepEqual(f.tables.D2cRun, before);
   for (const status of ['preparing', 'updating']) {
     f.tables.D2cWorkspace[0].status = status;
     await assert.rejects(f.workspaces.remove('employee-a', 'workspace-a'), { statusCode: 409 });
   }
+});
+
+test('删除会话撤销真实领取的租约，旧 Worker 无法续租、写入或成功结算', async () => {
+  const f = await messageFixture();
+  const queued = await f.messages.enqueue('employee-a', f.id, {
+    clientRequestId: 'delete-running',
+    content: '生成',
+  });
+  const leases = createRunLeases(f.mysql, { leaseMs: 60000, now: async () => Date.now() });
+  const lease = await leases.claim(queued.runId, 'worker-a');
+  assert.ok(lease);
+  await f.sessions.remove('employee-a', f.id);
+  assert.equal(await leases.heartbeat(lease), null);
+  await assert.rejects(
+    leases.commit(lease, async () => assert.fail('已删除会话不得写入')),
+    { reason: 'LEASE_LOST' },
+  );
+  assert.equal(await leases.settle(lease, 'succeeded'), false);
+  assert.equal(f.tables.D2cRun[0].status, 'cancelled');
 });

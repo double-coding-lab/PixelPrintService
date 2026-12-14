@@ -412,7 +412,7 @@ export function createSessionService(mysql: Sequelize) {
         return summary(session, workspace, userId);
       });
     },
-    /** 会话创建者或上层创建者可删除空闲会话；软删除保留文件与历史。 */
+    /** 会话创建者或上层创建者可软删除会话，同时取消尚未结束的轮次。 */
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
         const { session, workspace } = await ownedSession(mysql, userId, id, transaction);
@@ -422,15 +422,22 @@ export function createSessionService(mysql: Sequelize) {
         )
           throw new SessionError(403, 'SESSION_DELETE_FORBIDDEN', '无权删除此会话');
         const runs = mysql.models.D2cRun as typeof D2cRun;
-        if (
-          session.activeRunId ||
-          (await runs.findOne({
+        // 持有工作区和会话锁，撤销全部未结束轮次的租约，避免删除后占用并发配额。
+        await runs.update(
+          {
+            status: 'cancelled',
+            stage: 'cancelled',
+            leaseOwner: null,
+            leaseExpiresAt: null,
+            cancelRequested: true,
+            pendingInteraction: null,
+          },
+          {
             where: { sessionId: id, status: { [Op.notIn]: ['succeeded', 'failed', 'cancelled'] } },
             transaction,
-            lock: transaction.LOCK.UPDATE,
-          }))
-        )
-          throw new SessionError(409, 'SESSION_BUSY', '请先完成或明确结束当前轮次再删除会话');
+          },
+        );
+        if (session.activeRunId) await session.update({ activeRunId: null }, { transaction });
         await session.destroy({ transaction });
         return { sessionId: id, deleted: true };
       });
