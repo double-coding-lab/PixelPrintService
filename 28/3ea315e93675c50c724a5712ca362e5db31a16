@@ -1,0 +1,23 @@
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_f084de538b079d::t_5de71b45989310 77-78
+.Knowledge/matchers/m-d2c-session-plaza.json
+  s_f084de538b079d::t_5de71b45989310 43-45
+.Knowledge/topics/d2c-session-plaza.md
+  s_f084de538b079d::t_5de71b45989310 3,154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "283ea315e93675c50c724a5712ca362e5db31a16",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
