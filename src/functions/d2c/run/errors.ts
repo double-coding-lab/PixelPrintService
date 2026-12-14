@@ -91,6 +91,10 @@ const reasons = {
     '请核对切图工具反馈中的缺失图层、基线与目标节点，已完成切图可继续复用。',
   ],
   FIGMA_REQUEST_FAILED: ['Figma 请求或响应校验失败', '请检查设计稿权限、Figma 凭据与代理连接。'],
+  FIGMA_EXPORT_URL_MISSING: [
+    '有图层暂未取得 Figma 导出地址',
+    '已保留完成的切图。请按切图清单定位缺图，可补切指定图层后继续。',
+  ],
   FIGMA_ADDRESS_MISSING: ['会话尚未绑定有效 Figma 地址', '请在会话中配置有效设计稿地址。'],
   CREDENTIAL_UNAVAILABLE: ['Figma 凭据不可用', '请检查本人凭据配置及服务端加密材料。'],
   VALIDATION_FAILED: ['生成产物未通过规则检查', '请检查源码、前置切图证据和规则报告。'],
@@ -502,7 +506,7 @@ export function diagnoseRunFailure(
     if (current instanceof RunExecutionError && current.context.feedback) {
       const feedback = current.context.feedback;
       const allowedFeedback =
-        /^(?:FILE_NOT_FOUND|NON_TEXT_FILE|FILE_DELETE_NOT_ALLOWED|FIGMA_CACHE_INCOMPLETE|FIGMA_NODE_NOT_FOUND|FIGMA_IMAGE_NOT_FOUND|INVALID_ARGUMENT|FIGMA_ARGUMENT_CONFLICT|RULES_FAILED|NETWORK_RETRY|RATE_LIMITED|RATE_LIMIT_WAIT|ACCESS_REQUIRED|RESOURCE_UNAVAILABLE|TLS_REQUIRED|CONFIRMATION_REQUIRED|RETRY_EXHAUSTED|ADJUSTMENT_EXHAUSTED)$/;
+        /^(?:FILE_NOT_FOUND|NON_TEXT_FILE|FILE_DELETE_NOT_ALLOWED|FIGMA_CACHE_INCOMPLETE|FIGMA_NODE_NOT_FOUND|FIGMA_IMAGE_NOT_FOUND|SLICE_EXPORT_INCOMPLETE|INVALID_ARGUMENT|FIGMA_ARGUMENT_CONFLICT|RULES_FAILED|NETWORK_RETRY|RATE_LIMITED|RATE_LIMIT_WAIT|ACCESS_REQUIRED|RESOURCE_UNAVAILABLE|TLS_REQUIRED|CONFIRMATION_REQUIRED|RETRY_EXHAUSTED|ADJUSTMENT_EXHAUSTED)$/;
       if (allowedFeedback.test(feedback.code)) diagnostics.feedbackCode ??= feedback.code;
       if (allowedFeedback.test(feedback.originalCode))
         diagnostics.originalFeedbackCode ??= feedback.originalCode;

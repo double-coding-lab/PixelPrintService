@@ -35,6 +35,7 @@ const entrySchema = z.object({
   sizeWarning: z.string().nullable(),
   background: backgroundGeometrySchema.optional(),
   scale: z.number().positive().max(4).optional(),
+  scaleFallback: z.literal(true).optional(),
   sharedFrom: z.string().optional(),
   sharedFromReason: z.string().optional(),
   supplemental: z.boolean().optional(),
@@ -247,6 +248,13 @@ export async function prepareSlices(options: {
       ),
     ]),
   );
+  function matchesScale(entry: Entry) {
+    const requested = scales.get(entry.nodeId);
+    return (
+      (entry.scale ?? 2) === requested ||
+      (requested === 3 && entry.scale === 2 && entry.scaleFallback === true)
+    );
+  }
   let previous: z.infer<typeof checkpointSchema>['entries'] = [];
   try {
     const parsed = checkpointSchema.parse(
@@ -256,7 +264,7 @@ export async function prepareSlices(options: {
     );
     // Legacy checkpoints remain usable only for the exact full-tree scope.
     previous = parsed.entries.filter((item) =>
-      (item.entry.scale ?? 2) !== scales.get(item.entry.nodeId)
+      !matchesScale(item.entry)
         ? false
         : item.fingerprint
           ? hasRevision && item.fingerprint === fingerprints.get(item.entry.nodeId)
@@ -369,7 +377,7 @@ export async function prepareSlices(options: {
   }
   for (const entry of retained) {
     if (
-      (entry.scale ?? 2) === scales.get(entry.nodeId) &&
+      matchesScale(entry) &&
       entry.fingerprint &&
       entry.fingerprint === fingerprints.get(entry.nodeId) &&
       hasRevision &&
@@ -387,7 +395,9 @@ export async function prepareSlices(options: {
   const saved: typeof previous = [];
   const contents = new Map<string, Entry>();
   const groups = new Map<string, Entry>();
-  let failure: unknown;
+  let failure: ToolIssue | undefined;
+  const missingExports: Array<{ nodeId: string; name: string; filepath: string }> = [];
+  let firstMissingExport: SliceDiagnosticError | undefined;
   /** 成功项已持久化后才记录断点；重启恢复时逐项复核图片摘要。 */
   async function checkpoint(entry: Entry, bytes: Buffer) {
     entry = {
@@ -426,14 +436,15 @@ export async function prepareSlices(options: {
       currentEntriesVersion: 2,
       backgroundGeometryVersion: 1,
       history: { entries: [...retained, ...historical] },
-      themes: [{ slug: options.slug, outDir, hit: 0, miss: total, confirmed: true, entries: [] }],
+      themes: [{ slug: options.slug, outDir, hit: 0, miss: total, confirmed: false, entries: [] }],
     }),
   );
   await progress('exporting');
   for (const item of plan.items) {
     await guard();
     const background = backgroundNodes.get(item.nodeId);
-    const scale = scales.get(item.nodeId)!;
+    const requestedScale = scales.get(item.nodeId)!;
+    let scale = requestedScale;
     const destination = assertArtifactPath(`${outDir}/${item.filename}.png`);
     const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null;
     const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null;
@@ -457,7 +468,7 @@ export async function prepareSlices(options: {
         reused++;
         await checkpoint(old.entry, bytes);
         contents.set(hash(bytes), old.entry);
-        if (group) groups.set(group, old.entry);
+        if (group && !old.entry.scaleFallback) groups.set(group, old.entry);
         continue;
       }
     }
@@ -468,21 +479,47 @@ export async function prepareSlices(options: {
       if (shared)
         bytes = await fs.readFile(await resolveWorkspacePath(options.workspace, shared.filepath));
       else {
-        const addressRequest = `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: String(scale), use_absolute_bounds: 'true' })}`;
-        let address = '',
-          responseBytes = 0;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          await guard();
-          const result = await jsonRequest(addressRequest, 'export_image', item.nodeId);
-          responseBytes = result.bytes;
-          const value = result.value?.images?.[item.nodeId];
-          address = typeof value === 'string' ? value.trim() : '';
-          if (address || attempt === 2) break;
-          await sleep(500 * 2 ** attempt, undefined, { signal: options.signal });
+        async function exportImage(scale: number) {
+          const { value: response, bytes: responseBytes } = await jsonRequest(
+            `https://api.figma.com/v1/images/${fileKey}?${new URLSearchParams({ ids: item.nodeId, format: 'png', scale: String(scale), use_absolute_bounds: 'true' })}`,
+            'export_image',
+            item.nodeId,
+          );
+          // 仅在响应包含有效图片映射时，按节点处理缺少导出地址。
+          if (
+            response?.err ||
+            !response?.images ||
+            typeof response.images !== 'object' ||
+            Array.isArray(response.images)
+          )
+            throw invalid('export_image', 'EXPORT_URL_MISSING', item.nodeId, responseBytes);
+          const address = response.images[item.nodeId];
+          return { address: typeof address === 'string' ? address.trim() : '', responseBytes };
         }
-        if (!address)
-          throw invalid('export_image', 'EXPORT_URL_MISSING', item.nodeId, responseBytes);
-        bytes = await options.request(address, 'image');
+        let exported = await exportImage(scale);
+        if (!exported.address && scale === 3) {
+          await guard();
+          scale = 2;
+          exported = await exportImage(scale);
+        }
+        for (let attempt = 0; !exported.address && attempt < 2; attempt++) {
+          await sleep(500 * 2 ** attempt, undefined, { signal: options.signal });
+          await guard();
+          exported = await exportImage(scale);
+        }
+        if (!exported.address) {
+          missingExports.push({ nodeId: item.nodeId, name: item.name, filepath: destination });
+          firstMissingExport ??= new SliceDiagnosticError({
+            phase: 'export_image',
+            reason: 'EXPORT_URL_MISSING',
+            nodeId: item.nodeId,
+            bytes: exported.responseBytes,
+          });
+          failed++;
+          await progress('exporting');
+          continue;
+        }
+        bytes = await options.request(exported.address, 'image');
         if (
           bytes.length < 24 ||
           !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
@@ -519,9 +556,13 @@ export async function prepareSlices(options: {
         /^\d{1,20}:\d{1,20}$/.test(item.nodeId)
       )
         error.failure.cause.diagnostic.nodeId ??= item.nodeId;
+      if (error.feedback.action === 'user') {
+        failure = error;
+        await progress('exporting');
+        break;
+      }
       failure ??= error;
       await progress('exporting');
-      if (error.feedback.action === 'user') break;
       continue;
     }
     await guard();
@@ -547,6 +588,7 @@ export async function prepareSlices(options: {
       bboxWidth: item.boundingBox?.width ?? null,
       bboxHeight: item.boundingBox?.height ?? null,
       scale,
+      ...(scale !== requestedScale ? { scaleFallback: true as const } : {}),
       sizeWarning:
         bbW !== null &&
         bbH !== null &&
@@ -563,7 +605,7 @@ export async function prepareSlices(options: {
     if (!shared) await options.saveBinary(destination, bytes);
     await checkpoint(entry, bytes);
     contents.set(hash(bytes), entry);
-    if (group) groups.set(group, entry);
+    if (group && !entry.scaleFallback) groups.set(group, entry);
   }
   await progress('saving');
   const completedCount = entries.length;
@@ -591,13 +633,26 @@ export async function prepareSlices(options: {
         outDir,
         hit: entries.length,
         miss: total - completedCount,
-        confirmed: true,
+        confirmed: completedCount === total,
         entries,
+        ...(missingExports.length ? { missingExports } : {}),
       },
     ],
   };
   await options.saveText(manifestPath, JSON.stringify(manifest));
   if (failure) throw failure;
+  if (firstMissingExport)
+    throw toolIssue(
+      'SLICE_EXPORT_INCOMPLETE',
+      'FIGMA_EXPORT_URL_MISSING',
+      context,
+      {
+        path: manifestPath,
+        resource: false,
+        detail: `已完成 ${completedCount} 项，${missingExports.length} 张未取得导出地址，首个缺图节点 ${firstMissingExport.diagnostic.nodeId}。缺图列表在清单的 missingExports。`,
+      },
+      firstMissingExport,
+    );
   if (plan.missing.length)
     throw toolIssue(
       'SLICE_ALIGNMENT_REQUIRED',

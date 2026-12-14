@@ -60,6 +60,10 @@ const definitions = {
     'adjust',
     '切图需要补全英文语义名称；请按 needsNames 提供 names 映射后继续，键使用基线 nodeId 或原图层名，值使用简短英文文件名。本次尚未导出或保存图片，无需重导出已有图片。清单分批返回时累计 names 映射后继续。',
   ],
+  SLICE_EXPORT_INCOMPLETE: [
+    'adjust',
+    '部分图层暂时拿不到导出地址，已完成的切图可继续使用。读取 path 指向的部分清单，按 missingExports 定点检查或补切，先处理可继续的区块。不要重复提交相同的批量切图，也不要猜图片地址。仍缺图时标明受影响区域，保留草稿。',
+  ],
   SLICE_ALIGNMENT_REQUIRED: [
     'adjust',
     '目标主题与切图基线未能完整对齐，请读取缺失图层并核对 baseUrl 和目标节点。独立页面请显式传 baseUrl 为本次 figmaUrl；同一页面多主题需核对真实对应图层，不能用基线图片冒充目标主题。无需用户重新授权或原样重试。',

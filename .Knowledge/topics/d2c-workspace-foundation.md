@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 48
+revision: 49
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -80,7 +80,8 @@ confidence: inferred
 
 ## 切图请求与响应诊断
 
-- 切图请求对连接中断、超时、5xx及可等待的限流最多发起5次请求，按1/2/4/8秒退避并遵守Retry-After；权限拒绝、证书、取消和租约失效保持立即退出。成功响应暂缺导出地址时仅补取当前节点，最多3轮，成功项沿用原断点。
+- 切图请求对连接中断、超时、5xx及可等待的限流最多发起5次请求，按1/2/4/8秒退避并遵守Retry-After；权限拒绝、证书、取消和租约失效保持立即退出。Figma 返回有效图片映射但单节点无地址时，3 倍切图先回退到 2 倍，最终倍率最多请求 3 次。可校验的实际 2 倍回退产物允许复用。
+- 有限补取后仍为空时，继续同批其余切图并保存成功断点，在清单的 `missingExports` 记录节点、名称和路径，保留缺图计数与未确认状态。以 `SLICE_EXPORT_INCOMPLETE` 给 Agent 纠正反馈，允许读取清单、处理不依赖缺图的代码，以及在取得新证据后补切缺项。真实权限或响应错误继续按原分类处理，存储失败、取消及租约失效继续中止。
 - manifest/MANIFEST_INCOMPLETE表示目标主题未匹配全部基线槽位，返回SLICE_ALIGNMENT_REQUIRED供Agent核对缺失图层及baseUrl；界面使用SLICE_ALIGNMENT_FAILED。独立页面可显式以当前设计作基线，多主题保持真实对应关系与不完整清单，不把缺图归为凭据失败。
 
 - prepare_slices按社区版proxyUrl配置选择代理或直连；每次调用独享请求与重试状态，diagnostics.slice.proxyUsed记录实际是否使用代理。

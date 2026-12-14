@@ -8,7 +8,8 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { prepareSlices } from '../src/functions/d2c/run/slices';
-import { ToolIssue, toolIssue } from '../src/functions/d2c/run/toolFeedback';
+import { ToolIssue, toolIssue, readToolFeedback } from '../src/functions/d2c/run/toolFeedback';
+import { createDeepToolFeedback } from '../src/functions/d2c/run/agent/feedback';
 
 /** 离线字节和节点替身；不冒充真实Figma/对象存储联调。 */
 async function fixture(t: import('node:test').TestContext) {
@@ -439,8 +440,14 @@ test('切图诊断区分节点、导出地址、JSON与图片校验失败', asyn
     await assert.rejects(prepareSlices(f.input), (error) => {
       assert.ok(error instanceof ToolIssue);
       const report = diagnoseRunFailure(error.failure);
-      assert.equal(report.failure.code, 'FIGMA_REQUEST_FAILED');
-      assert.equal(error.feedback.code, 'RESOURCE_UNAVAILABLE');
+      assert.equal(
+        report.failure.code,
+        scenario === 'export' ? 'FIGMA_EXPORT_URL_MISSING' : 'FIGMA_REQUEST_FAILED',
+      );
+      assert.equal(
+        error.feedback.code,
+        scenario === 'export' ? 'SLICE_EXPORT_INCOMPLETE' : 'RESOURCE_UNAVAILABLE',
+      );
       assert.equal(
         report.diagnostics.slice?.reason,
         {
@@ -460,6 +467,114 @@ test('切图诊断区分节点、导出地址、JSON与图片校验失败', asyn
       return true;
     });
   }
+});
+
+test('首张缺少 Figma 导出地址时继续切图，Agent 仍可处理其他文件', async (t) => {
+  const f = await fixture(t);
+  f.healthy();
+  const request = f.input.request;
+  const manifestPath = '.d2c-cache/key/slice-manifest-page.json';
+  let canExport = false;
+  let denied = false;
+  const authError = toolIssue('ACCESS_REQUIRED', 'FIGMA_REQUEST_FAILED', {
+    stage: 'tool',
+    tool: 'prepare_slices',
+  });
+  f.input.request = async (address, kind) => {
+    const url = new URL(address);
+    if (url.pathname.startsWith('/v1/images/')) {
+      const nodeId = url.searchParams.get('ids');
+      if (denied && nodeId === '2:2') throw authError;
+      if (!canExport && nodeId === '2:1') {
+        f.calls.push(nodeId);
+        return Buffer.from('{"err":null,"images":{"2:1":null}}');
+      }
+    }
+    return request(address, kind);
+  };
+
+  denied = true;
+  await assert.rejects(prepareSlices(f.input), (error) => error === authError);
+  denied = false;
+  f.calls.length = 0;
+  const feedback = createDeepToolFeedback({
+    signal: f.signal.signal,
+    assertLease: f.input.assertLease,
+  });
+  const output = readToolFeedback(
+    await feedback.run('prepare_slices', () => prepareSlices(f.input)),
+  );
+  assert.equal(output?.code, 'SLICE_EXPORT_INCOMPLETE');
+  assert.equal(output?.action, 'adjust');
+  assert.equal(output?.path, manifestPath);
+  assert.deepEqual(f.calls, ['2:1', '2:1', '2:1', '2:2']);
+  assert.deepEqual(f.saved, ['static/theme-page/second.png']);
+  const partial = JSON.parse(await fs.readFile(path.join(f.input.workspace, manifestPath), 'utf8'));
+  assert.equal(partial.themes[0].miss, 1);
+  assert.equal(partial.themes[0].confirmed, false);
+  assert.deepEqual(partial.themes[0].missingExports, [
+    { nodeId: '2:1', name: 'img-first', filepath: 'static/theme-page/first.png' },
+  ]);
+  assert.equal(await feedback.run('write_file', async () => 'draft saved'), 'draft saved');
+  feedback.assertUnblocked();
+
+  f.calls.length = 0;
+  canExport = true;
+  const complete = await prepareSlices(f.input);
+  assert.deepEqual(f.calls, ['2:1']);
+  assert.equal(complete.manifest.themes[0].miss, 0);
+  assert.equal(complete.manifest.themes[0].confirmed, true);
+  assert.equal(complete.manifest.themes[0].missingExports, undefined);
+});
+
+test('Figma 小图的 3 倍 PNG 地址为空时补试 2 倍并复用真实成功图', async (t) => {
+  const f = await fixture(t);
+  f.healthy();
+  const request = f.input.request;
+  const scales: string[] = [];
+  const imageId = '2:1';
+  f.input.request = async (address, kind) => {
+    const url = new URL(address);
+    if (url.pathname.endsWith('/nodes'))
+      return Buffer.from(
+        JSON.stringify({
+          lastModified: 'v1',
+          nodes: {
+            '1:2': {
+              document: {
+                id: '1:2',
+                name: 'Page',
+                children: [
+                  {
+                    id: imageId,
+                    name: 'img-first',
+                    absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      );
+    if (url.pathname.startsWith('/v1/images/')) {
+      const scale = url.searchParams.get('scale')!;
+      scales.push(scale);
+      assert.equal(url.searchParams.get('ids'), imageId);
+      assert.equal(url.searchParams.get('use_absolute_bounds'), 'true');
+      if (scale === '3') return Buffer.from('{"err":null,"images":{"2:1":null}}');
+    }
+    return request(address, kind);
+  };
+
+  const { manifest } = await prepareSlices(f.input);
+  const [image] = manifest.themes[0].entries;
+  assert.deepEqual(scales, ['3', '2']);
+  assert.equal(image.scale, 2);
+  assert.equal(image.scaleFallback, true);
+  assert.equal(image.sizeWarning, null);
+  assert.equal((await prepareSlices(f.input)).reused, true);
+  assert.deepEqual(scales, ['3', '2']);
+  assert.deepEqual(f.saved, ['static/theme-page/first.png']);
 });
 
 test('上次页面基线缺少目标图层时给模型纠正反馈，保留已完成切图而不误报凭据', async (t) => {

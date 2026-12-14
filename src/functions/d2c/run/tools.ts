@@ -386,6 +386,7 @@ export async function createGenerationTools(input: {
           (entry: {
             supplemental?: boolean;
             scale?: number;
+            scaleFallback?: boolean;
             bboxWidth?: number;
             bboxHeight?: number;
             name?: string;
@@ -396,7 +397,8 @@ export async function createGenerationTools(input: {
               executionConfig.unit?.figmaBase ?? 375,
               entry.name,
             ) === 3 &&
-            (entry.scale ?? 2) < 3,
+            (entry.scale ?? 2) < 3 &&
+            !(raw && entry.scale === 2 && entry.scaleFallback === true),
         )
       )
         return null;
