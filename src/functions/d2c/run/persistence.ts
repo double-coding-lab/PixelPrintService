@@ -17,6 +17,7 @@ import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { AgentTextSnapshot } from './agent/textStream';
 import { sliceProgressSchema, type SliceProgress } from './sliceProgress';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Sequelize, Transaction } from 'sequelize';
 import type { D2cRun } from '@/models/D2cRun';
@@ -664,7 +665,7 @@ export function createRunPersistence(
 
     /**
      * 保存已上传二进制的不可变定位、字节数和摘要，数据库不保存二进制正文。
-     * 相同摘要及大小视为无变化；事务失败不回滚先前外部上传，也不会登记新定位。
+     * 相同摘要、大小和定位视为无变化；补传得到的新定位须保存并推进文件修订。
      * @param objectLocator 可信存储返回的下载定位，后续恢复时仍须核对实际字节及摘要。
      */
     async writeBinary(relative: string, content: Buffer, objectLocator: Record<string, unknown>) {
@@ -685,7 +686,11 @@ export function createRunPersistence(
         });
         if (prior && (prior.path !== relative || prior.kind !== 'asset'))
           throw new Error('资源类型冲突');
-        if (prior?.sha256 === sha256 && prior.size === content.length) {
+        if (
+          prior?.sha256 === sha256 &&
+          prior.size === content.length &&
+          isDeepStrictEqual(prior.objectLocator, objectLocator)
+        ) {
           const clean = copyTextStorage(mysql, { content: null });
           const mimeType = binaryMimeType(objectLocator, prior.mimeType);
           if (prior.mimeType !== mimeType || ('contentRef' in clean && prior.contentRef != null))

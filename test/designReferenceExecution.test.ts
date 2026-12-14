@@ -14,6 +14,7 @@ import {
   validateResourceBundle,
 } from '../src/functions/d2c/workspace/resources';
 import { regenerateDesignReferenceCommand } from '../src/shared/designReferenceCommand';
+import { StorageError } from '../src/hooks/tools/storage';
 
 test('按钮命令经过真实执行器与持久化保存基准、结算任务，不调用模型且保留源码', async (t) => {
   const f = await messageFixture();
@@ -58,6 +59,19 @@ test('按钮命令经过真实执行器与持久化保存基准、结算任务�
     content: source,
     baseFileRevision: 0,
   });
+  // 真实执行器必须能在模型/命令开始前越过历史切图404，而不是整轮失败。
+  f.tables.D2cFile.push({
+    fileId: 'missing-image',
+    sessionId: f.id,
+    path: 'static/gone.png',
+    pathHash: createHash('sha256').update('static/gone.png').digest('hex'),
+    kind: 'asset',
+    content: null,
+    objectLocator: { fileName: 'gone.png', mimeType: 'image/png' },
+    size: 1,
+    sha256: 'a'.repeat(64),
+    revision: 1,
+  });
   const run = await f.messages.enqueue('employee-a', f.id, {
     clientRequestId: 'regenerate-reference',
     content: regenerateDesignReferenceCommand,
@@ -92,7 +106,11 @@ test('按钮命令经过真实执行器与持久化保存基准、结算任务�
           mimeType: 'image/png',
         };
       },
-      downloadFile: async () => uploaded,
+      downloadFile: async (locator) => {
+        if ((locator as { fileName?: string }).fileName === 'gone.png')
+          throw new StorageError('download', 'NOT_FOUND', 404);
+        return uploaded;
+      },
     },
     proxyUrl: 'http://unused.internal:8080',
     signal: new AbortController().signal,
@@ -101,6 +119,11 @@ test('按钮命令经过真实执行器与持久化保存基准、结算任务�
     testModel,
   });
   assert.equal(f.tables.D2cRun[0].status, 'succeeded');
+  assert.ok(
+    f.tables.D2cTimeline.some((row) =>
+      String(row.displayPayload?.text).includes('产物图片已不存在'),
+    ),
+  );
   assert.equal(
     f.tables.D2cFile.find((file) => file.path === 'pages/home/index.tsx')?.content,
     source,

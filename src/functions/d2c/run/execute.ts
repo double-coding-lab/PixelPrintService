@@ -8,6 +8,7 @@ import { redactPartialText } from './agent/textStream';
 import { localSourceChange } from './agent/firstEditSource';
 import { toolIssue, ToolIssue } from './toolFeedback';
 import { assetUrl } from '../utils/assetUrls';
+import { missingImageGuidance } from '../utils/missingImageAsset';
 import { isImageFileName } from '../utils/imageObjectName';
 import { createImageDirectories, imageDirectoriesPath } from './imageDirectories';
 import type { WorkspaceConfigs } from '../utils/config';
@@ -231,8 +232,9 @@ export async function executeGenerationRun(input: {
     },
   );
   const assetUrls: Record<string, string> = {};
+  const missingImages = new Set(restored.missingImages);
   for (const file of snapshot.files) {
-    if (file.kind !== 'asset' || !file.objectLocator) continue;
+    if (file.kind !== 'asset' || !file.objectLocator || missingImages.has(file.path)) continue;
     const url = assetUrl(file.objectLocator);
     if (url) assetUrls[file.path] = url;
   }
@@ -277,6 +279,16 @@ export async function executeGenerationRun(input: {
       () => controller.abort(new RunExecutionError('RUN_TIMEOUT', { stage: 'worker' })),
       Math.max(1, snapshot.model.runTimeoutMs - (snapshot.interaction?.activeMs ?? 0)),
     );
+    if (missingImages.size) {
+      const text = `检测到 ${missingImages.size} 张产物图片已不存在，对话、代码修改和编译将继续；预览中对应图片仍会缺失。`;
+      await boundary('STORAGE_FAILED', 'storage', () =>
+        persistence.record({
+          kind: 'message',
+          text,
+          sdkItem: { role: 'assistant', content: text, status: 'completed' },
+        }),
+      );
+    }
     const imageDirectories = await boundary('STORAGE_FAILED', 'storage', async () =>
       createImageDirectories({
         files: snapshot.files,
@@ -296,7 +308,8 @@ export async function executeGenerationRun(input: {
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
         restored,
-        savedFiles: snapshot.files,
+        // 缺图不能沿用旧同步摘要，否则补切相同字节会被误判为已上传而继续保留死链。
+        savedFiles: snapshot.files.filter((file) => !missingImages.has(file.path)),
         trackLocalEditEvidence:
           !snapshot.interaction &&
           localSourceChange(
@@ -377,6 +390,7 @@ export async function executeGenerationRun(input: {
           );
           const url = assetUrl(locator);
           if (url) assetUrls[relative] = url;
+          missingImages.delete(relative);
           preview?.changed({ path: relative, kind: 'asset' });
         },
         remove: async (relative) => {
@@ -486,6 +500,7 @@ export async function executeGenerationRun(input: {
       ]),
       instructions:
         createGenerationInstructions(target, snapshot.figmaUrl) +
+        redact(missingImageGuidance([...missingImages])) +
         `\n${runtime.tools.outputPlan ?? ''}` +
         (snapshot.userDecisions ? `\n${redact(snapshot.userDecisions)}` : '') +
         (snapshot.sourceChangedByUser

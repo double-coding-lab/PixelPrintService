@@ -5,6 +5,7 @@ import { restoreConfigSnapshot, type createConfigSnapshot } from '../utils/confi
 import { isExecutionDocument, assertArtifactPath, normalizeRelativePath } from '../utils/paths';
 import { resolveTarget } from '../utils/targets';
 import { validateResourceBundle, type ResourceBundleStore } from '../workspace/resources';
+import { isMissingImageAsset } from '../utils/missingImageAsset';
 
 type ConfigSnapshot = ReturnType<typeof createConfigSnapshot>;
 
@@ -113,6 +114,7 @@ export async function restoreExecutionWorkspace(input: ExecutionWorkspaceInput) 
   const resources = path.join(directory, 'resources');
   const workspace = path.join(directory, 'workspace');
   let disposed = false;
+  const missingImages: string[] = [];
 
   /** 仅移除本次随机目录；重复调用安全，路径被替换时拒绝删除。 */
   async function dispose() {
@@ -146,10 +148,18 @@ export async function restoreExecutionWorkspace(input: ExecutionWorkspaceInput) 
     /** 二进制从可信定位下载，文本使用 MySQL 正文；实际内容校验通过后才独占落盘。 */
     for (const { file, relative } of files) {
       await check();
-      const content =
-        file.content === null
-          ? Buffer.from(await input.readBinary!(file))
-          : Buffer.from(file.content, 'utf8');
+      let content: Buffer;
+      try {
+        content =
+          file.content === null
+            ? Buffer.from(await input.readBinary!(file))
+            : Buffer.from(file.content, 'utf8');
+      } catch (error) {
+        await check();
+        if (!isMissingImageAsset(file, error)) throw error;
+        missingImages.push(relative);
+        continue;
+      }
       await check();
       if (
         (file.content !== null &&
@@ -172,6 +182,7 @@ export async function restoreExecutionWorkspace(input: ExecutionWorkspaceInput) 
       skill,
       configHash: rebuilt.hash,
       bundleHash: bundle.hash,
+      missingImages,
       dispose,
     };
   } catch (error) {

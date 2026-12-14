@@ -106,7 +106,7 @@ const networkPrelude = createScriptNetworkPrelude();
  * @returns SDK 工具和最终校验器；后续 mutation 会使已有 merge 报告失效。
  */
 export async function createGenerationTools(input: {
-  restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle'>;
+  restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle' | 'missingImages'>;
   assetUrls?: () => Record<string, string>;
   trackLocalEditEvidence?: boolean;
   savedFiles?: ReadonlyArray<{ path: string; sha256: string; kind?: string; size?: number }>;
