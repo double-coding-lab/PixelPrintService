@@ -309,7 +309,7 @@ test('主指令区分按需语义重扫与最终组合布局验收，并声明�
   assert.match(instructions, /组合完成后仍须对最终修订做一次整体运行截图和轻量布局核对/);
   assert.match(instructions, /复用有效局部证据/);
   assert.match(instructions, /首次出码前.*command=screenshot,nodeId=会话绑定根,scale=1/);
-  assert.match(instructions, /design-reference根图及元数据.*不能用切图代替/);
+  assert.match(instructions, /design-reference基准.*saved=true，不能用切图代替/);
   assert.match(instructions, /按设计版本复用或重建.*失败如实报告/);
   assert.doesNotMatch(instructions, /未接入预览/);
 });

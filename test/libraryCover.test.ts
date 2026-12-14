@@ -60,6 +60,29 @@ function raster(path: string, size = 1000, label = path.split('/').pop()!): Row 
 /** Execute real Sequelize MySQL SELECTs in SQLite, including OR pairs and REGEXP filters. */
 function fixture() {
   const db = new DatabaseSync(':memory:');
+  db.function('LOCATE', (needle, value) =>
+    needle == null || value == null ? null : String(value).indexOf(String(needle)) + 1,
+  );
+  // SQLite returns native SQL values for JSON scalars; MySQL keeps them as JSON.
+  db.function('JSON_EXTRACT', (document, path) => {
+    if (document === null || typeof path !== 'string') return null;
+    let value: unknown = JSON.parse(String(document));
+    for (const key of path.slice(2).split('.')) {
+      if (value === null || typeof value !== 'object') return null;
+      value = (value as Record<string, unknown>)[key];
+    }
+    return value === undefined ? null : JSON.stringify(value);
+  });
+  db.function('JSON_UNQUOTE', (value) => {
+    if (value === null) return null;
+    const text = String(value);
+    return text.startsWith('"') ? String(JSON.parse(text)) : text;
+  });
+  db.function('UNIX_TIMESTAMP', (value) => {
+    if (value === null) return null;
+    const timestamp = Date.parse(String(value));
+    return Number.isFinite(timestamp) ? Math.floor(timestamp / 1000) : null;
+  });
   db.function('regexp', (pattern, value) =>
     Number(value != null && new RegExp(String(pattern)).test(String(value))),
   );
@@ -182,8 +205,9 @@ test('gallery batches one metadata query for the authorized ready page and numer
   assert.equal(result.rows[0].coverUrl, raster('static/theme-page/cover.JPEG').objectLocator.url);
   assert.equal(result.rows[1].coverUrl, image('2_2').objectLocator.url);
   assert.doesNotMatch(JSON.stringify(result), /objectLocator|sha256|pathHash|configSnapshot/);
-  assert.doesNotMatch(f.queries.join('\n'), /\b(content|contentRef|configSnapshot)\b/);
+  assert.doesNotMatch(f.queries.join('\n'), /\b(content|contentRef)\b/);
   const [query] = coverQueries(f.queries, 'd2c_version_file');
+  assert.doesNotMatch(query, /\bconfigSnapshot\b/);
   assert.equal(coverQueries(f.queries, 'd2c_version_file').length, 1);
   assert.match(query, /`versionId` IN \('b', 'a'\)/);
   assert.doesNotMatch(query, /off-page|not-ready|foreign/);

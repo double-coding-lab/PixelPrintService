@@ -2,7 +2,7 @@ import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { Op, type Sequelize, type Transaction } from 'sequelize';
+import { Op, Utils, type Sequelize, type Transaction } from 'sequelize';
 import { createGalleryService } from '../src/functions/d2c/version/gallery';
 import {
   createSavedWorkService,
@@ -87,16 +87,30 @@ function fixture() {
   const calls: Array<{ table: string; operation: string; options: Row }> = [];
   let failAt = '';
   let tail = Promise.resolve();
-  const matches = (row: Row, where: Row): boolean =>
-    Reflect.ownKeys(where).every((key) => {
+  const matches = (row: Row, where: Row): boolean => {
+    if (Array.isArray(where)) return where.every((clause) => matches(row, clause));
+    if (where instanceof Utils.Literal) {
+      const sql = String(where.val);
+      // This fixture has only permanent manual versions and no shared frozen references.
+      // SQL semantics for dependent versions and pagination are covered by the SQLite tests.
+      if (sql.startsWith('EXISTS (')) return false;
+      assert.match(sql, /^(?:NOT EXISTS \(|\(\`D2cVersion\`\.\`clientRequestId\` IS NULL)/);
+      return true;
+    }
+    if (where instanceof Utils.Where)
+      return String(row.clientRequestId ?? '').startsWith(String(where.attribute.args[0]));
+    return Reflect.ownKeys(where).every((key) => {
       const value = Reflect.get(where, key);
       if (key === Op.not) return !matches(row, value);
       if (key === Op.and) return value.every((part: Row) => matches(row, part));
       if (key === Op.or) return value.some((part: Row) => matches(row, part));
       if (value && typeof value === 'object' && Op.in in value)
         return value[Op.in].includes(Reflect.get(row, key));
-      return Reflect.get(row, key) === value;
+      if (value && typeof value === 'object' && Op.ne in value)
+        return (Reflect.get(row, key) ?? null) !== value[Op.ne];
+      return (Reflect.get(row, key) ?? null) === value;
     });
+  };
   const models = Object.fromEntries(
     Object.keys(tables).map((table) => [
       table,
@@ -110,9 +124,20 @@ function fixture() {
           }
           const row = tables[table].find((item) => matches(item, options.where));
           if (!row) return null;
-          return Array.isArray(options.attributes)
-            ? Object.fromEntries(options.attributes.map((key: string) => [key, row[key]]))
-            : { ...row };
+          if (Array.isArray(options.attributes))
+            return Object.fromEntries(options.attributes.map((key: string) => [key, row[key]]));
+          const view = { ...row };
+          return {
+            ...view,
+            async update(values: Row, updateOptions: Row) {
+              calls.push({ table, operation: 'update', options: updateOptions });
+              assert.ok(updateOptions.transaction?.locked.has(table));
+              if (failAt === table) throw new Error('injected update failure');
+              Object.assign(row, values);
+              Object.assign(this, values);
+              return this;
+            },
+          };
         },
         async findAll(options: Row) {
           calls.push({ table, operation: 'findAll', options });
@@ -209,7 +234,7 @@ test('gallery exposes creator-only canDelete, using the established employee ide
   assert.equal((await f.gallery.get('bob', 'version-own')).canDelete, false);
 });
 
-test('version deletion atomically removes its frozen files and every preview without deleting sources or copied works', async () => {
+test('version deletion records a tombstone and atomically removes its files and previews without deleting copies', async () => {
   const f = fixture();
   const kept = structuredClone({
     works: f.tables.D2cSavedWork,
@@ -221,10 +246,10 @@ test('version deletion atomically removes its frozen files and every preview wit
     versionId: 'version-own',
     deleted: true,
   });
-  assert.equal(
-    f.tables.D2cVersion.some((row) => row.versionId === 'version-own'),
-    false,
-  );
+  const deleted = f.tables.D2cVersion.find((row) => row.versionId === 'version-own')!;
+  assert.equal(deleted.status, 'failed');
+  assert.equal(deleted.error.reason, 'VERSION_DELETED');
+  assert.equal(deleted.archiveObject, null);
   assert.equal(
     f.tables.D2cVersionFile.some((row) => row.versionId === 'version-own'),
     false,
@@ -244,7 +269,7 @@ test('version deletion atomically removes its frozen files and every preview wit
     kept,
   );
   const lock = f.calls.find((call) => call.operation === 'findOne')!;
-  assert.deepEqual(lock.options.attributes, ['versionId', 'createdUserId', 'status']);
+  assert.equal(lock.options.lock, 'UPDATE');
   assert.equal(new Set(f.calls.map((call) => call.options.transaction)).size, 1);
   for (const token of ['a'.repeat(64), 'b'.repeat(64)])
     await assert.rejects(
@@ -255,17 +280,18 @@ test('version deletion atomically removes its frozen files and every preview wit
     f.preview.create('alice', 'version-own', entryPath),
     failure(404, 'VERSION_NOT_FOUND'),
   );
-  await assert.rejects(f.gallery.get('alice', 'version-own'), failure(404, 'VERSION_NOT_FOUND'));
-  await assert.rejects(f.gallery.remove('alice', 'version-own'), failure(404, 'VERSION_NOT_FOUND'));
+  await assert.rejects(f.gallery.get('alice', 'version-own'), failure(410, 'VERSION_DELETED'));
 });
 
-test('missing and foreign versions are hidden; saving and failed versions cannot be deleted', async () => {
+test('missing and foreign versions are hidden; an in-progress save cannot be deleted', async () => {
   const f = fixture();
   const before = structuredClone(f.tables);
   for (const id of ['missing', 'version-foreign'])
     await assert.rejects(f.gallery.remove('alice', id), failure(404, 'VERSION_NOT_FOUND'));
-  for (const id of ['version-saving', 'version-failed'])
-    await assert.rejects(f.gallery.remove('alice', id), failure(409, 'VERSION_NOT_READY'));
+  await assert.rejects(
+    f.gallery.remove('alice', 'version-saving'),
+    failure(409, 'VERSION_NOT_READY'),
+  );
   assert.deepEqual(f.tables, before);
   assert.equal(
     f.calls.some((call) => call.operation === 'destroy'),
@@ -274,11 +300,14 @@ test('missing and foreign versions are hidden; saving and failed versions cannot
 });
 
 for (const table of ['D2cPreview', 'D2cVersionFile', 'D2cVersion']) {
-  test(`version deletion rolls back all tables when ${table} deletion fails`, async () => {
+  test(`version deletion rolls back all tables when writing ${table} fails`, async () => {
     const f = fixture();
     const before = structuredClone(f.tables);
     f.fail(table);
-    await assert.rejects(f.gallery.remove('alice', 'version-own'), /injected delete failure/);
+    await assert.rejects(
+      f.gallery.remove('alice', 'version-own'),
+      /injected (?:delete|update) failure/,
+    );
     assert.deepEqual(f.tables, before);
   });
 }

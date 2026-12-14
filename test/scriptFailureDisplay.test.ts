@@ -1,5 +1,6 @@
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -10,7 +11,6 @@ import {
   runFailureSchema,
 } from '../src/functions/d2c/run/errors';
 import { readFailureDetails, scriptFailureFacts } from '../src/shared/failureDetails';
-import { TimelineEvent } from '../web/src/workspace/SessionPanel';
 import { getEventFailure } from '../web/src/workspace/timeline';
 import {
   ErrorDiagnosticsResults,
@@ -19,6 +19,18 @@ import {
 } from '../web/src/workspace/ErrorDiagnostics';
 import type { TimelineEntry } from '../web/src/workspace/types';
 import type { ErrorDiagnostics } from '../shared/errorDiagnostics';
+
+// Node can render the component markup without Vite's stylesheet transform.
+const styles = registerHooks({
+  load(url, context, nextLoad) {
+    if (url.startsWith('file:') && url.endsWith('.css'))
+      return { format: 'module', source: '', shortCircuit: true };
+    return nextLoad(url, context);
+  },
+});
+const { TimelineEvent } = await import('../web/src/workspace/SessionPanel').finally(() =>
+  styles.deregister(),
+);
 
 /** Fixed safe diagnostics survive the normal classifier, public schema and browser projection. */
 function report() {
