@@ -79,6 +79,30 @@ test('local: stable keys reuse equal bytes, reject conflict, and suffix differen
   );
 });
 
+test('local: named original and WebP share the task directory and remain readable', async () => {
+  const storage = createStorageFileClient(runtime);
+  const png = await storage.uploadFile({
+    fileName: '20261214115818_命名验证_12/banner.png',
+    content: Buffer.from('png-bytes'),
+    contentType: 'image/png',
+  });
+  const alternate = await storage.uploadFile({
+    fileName: png.fileName,
+    content: Buffer.from('changed-png-bytes'),
+    contentType: 'image/png',
+    renameOnConflict: true,
+  });
+  const webp = await storage.uploadFile({
+    fileName: `${alternate.fileName}_.webp`,
+    content: Buffer.from('webp-bytes'),
+    contentType: 'image/webp',
+  });
+  assert.equal(alternate.fileName, '20261214115818_命名验证_12/banner_2.png');
+  assert.equal(webp.fileName, '20261214115818_命名验证_12/banner_2.png_.webp');
+  assert.equal(decodeURIComponent(new URL(webp.url).pathname), `/files/${webp.fileName}`);
+  assert.deepEqual(await storage.downloadFile(webp), Buffer.from('webp-bytes'));
+});
+
 test('local: concurrent writers never overwrite an existing stable key', async () => {
   const storage = createStorageFileClient(runtime);
   const results = await Promise.allSettled(

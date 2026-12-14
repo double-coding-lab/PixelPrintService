@@ -14,7 +14,7 @@ import type { PreviewService } from '../preview/service';
 import { defaultPreviewEntry, participates } from '../preview/sourcePaths';
 import { assertArtifactPath } from '../utils/paths';
 import { findOrderedRows } from '../utils/orderedRead';
-import { imageObjectName } from '../utils/imageObjectName';
+import { taskImageDirectory } from '../utils/imageObjectName';
 import { assertVersionAvailable, registerVersionObject } from './retention';
 
 const TIMEOUT = 180_000;
@@ -127,6 +127,7 @@ export function createVersionCaptureService(
           sourceFileRevision: row.sourceFileRevision,
           target: row.target,
           workspaceId: row.workspaceId,
+          imageDirectory: taskImageDirectory(row),
         };
         await row.update(
           {
@@ -286,7 +287,8 @@ export function createVersionCaptureService(
           const locator = await binary.uploadFile({
             content: image.image,
             contentType: 'image/png',
-            fileName: imageObjectName(`version-${versionId}.png`),
+            fileName: `${baseline.imageDirectory}/封面.png`,
+            renameOnConflict: true,
             webpRequired: true,
             signal: controller.signal,
           });

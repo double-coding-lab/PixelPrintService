@@ -312,6 +312,7 @@ export function sessionStore() {
           const row = {
             createdAt: new Date(),
             updatedAt: new Date(),
+            ...(table === 'D2cSession' ? { id: String(tables[table].length + 1) } : {}),
             ...(table === 'D2cWorkspace' ? { teamId: null } : {}),
             ...clone(values),
           };

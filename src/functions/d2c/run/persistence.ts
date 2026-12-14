@@ -498,6 +498,7 @@ export function createRunPersistence(
           reusableLegacyManifests,
           resumeFromRunId: run.resumeFromRunId,
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,
+          imageTask: { name: session.name, createdAt: session.createdAt, id: session.id },
           figmaUrl: session.figmaUrl,
           subagentDesignUrl,
           verifiedDesigns,

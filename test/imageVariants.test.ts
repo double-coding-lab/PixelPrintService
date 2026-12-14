@@ -132,8 +132,7 @@ async function fixture(t: TestContext, enabled?: () => boolean) {
   const cache = createPreviewCache(root, { requireIndex: false, maxBytes: 65536 });
   const store = new MemoryStore();
   const source = locator('folder/original.png', originalBytes);
-  // Returned URLs may differ from the requested name; callers must trust the actual receipt.
-  const derivative = locator('uploaded/actual-thumbnail.webp', webpBytes, 'image/webp');
+  const derivative = locator('folder/original.png_.webp', webpBytes, 'image/webp');
   const uploads: UploadInput[] = [];
   const downloads: Array<{ value: unknown; maxBytes?: number }> = [];
   const phases: string[] = [];
@@ -262,9 +261,9 @@ test('runOnce uploads the suffixed WebP once, indexes the receipt and caches suc
   assert.equal(f.downloads.length, 0);
   await f.variants.runOnce();
   assert.equal(f.uploads.length, 2);
-  assert.equal(f.uploads[1].fileName, `${f.input.fileName}_.webp`);
+  assert.equal(f.uploads[1].fileName, `${f.source.fileName}_.webp`);
   assert.equal(f.uploads[1].contentType, 'image/webp');
-  assert.equal(f.uploads[1].renameOnConflict, true);
+  assert.equal(f.uploads[1].renameOnConflict, undefined);
   assert.deepEqual(f.uploads[1].content, webpBytes);
   assert.equal(f.downloads[0].maxBytes, f.source.size);
   assert.equal(f.store.completed.length, 1);

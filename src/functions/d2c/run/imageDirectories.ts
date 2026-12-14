@@ -1,15 +1,17 @@
 import path from 'node:path';
-import { imageObjectDirectory, isImageFileName } from '../utils/imageObjectName';
+import { isImageFileName } from '../utils/imageObjectName';
 import { normalizeRelativePath } from '../utils/paths';
 import type { ExecutionFile } from './workspace';
 
-export const imageDirectoriesPath = '.d2c-cache/image-directories.json';
-const directoryPattern = /^\d{14}_[1-9]\d{3}$/;
+/** 与旧映射分开保存，滚动发布时旧执行器仍能读取自己的目录格式。 */
+export const imageDirectoriesPath = '.d2c-cache/image-task-directories.json';
+const taskDirectoryPattern = /^\d{14}_[\p{L}\p{N}._-]+_\d+(?:_\d+)?$/u;
 
 /** 一个主题只分配一次上传目录；主题内子目录原样保留，避免同名文件相互覆盖。 */
 export function createImageDirectories(input: {
   files: ExecutionFile[];
   assetsDir: string;
+  taskDirectory: () => string;
   save: (content: string) => Promise<void>;
 }) {
   const root = normalizeRelativePath(input.assetsDir.replace(/^\//, '').replace(/\/$/, ''));
@@ -27,7 +29,7 @@ export function createImageDirectories(input: {
         typeof entry.scope !== 'string' ||
         (entry.scope !== '.' && normalizeRelativePath(entry.scope) !== entry.scope) ||
         typeof entry.directory !== 'string' ||
-        !directoryPattern.test(entry.directory) ||
+        !taskDirectoryPattern.test(entry.directory) ||
         directories.has(entry.scope) ||
         [...directories.values()].includes(entry.directory)
       )
@@ -49,21 +51,6 @@ export function createImageDirectories(input: {
     return { scope, name: scope === '.' ? normalized : normalized.slice(scope.length + 1) };
   }
 
-  /** 存量逐图目录选择该主题最早的时间戳目录，已有对象与历史链接保持原样。 */
-  const candidates = input.files
-    .filter((file) => file.kind === 'asset' && isImageFileName(file.path))
-    .map((file) => ({ file, directory: String(file.objectLocator?.fileName ?? '').split('/')[2] }))
-    .filter(({ directory }) => directoryPattern.test(directory ?? ''))
-    .sort((left, right) => left.directory.localeCompare(right.directory));
-  let inferred = false;
-  for (const { file, directory } of candidates) {
-    const { scope } = locate(file.path);
-    if (!directories.has(scope) && ![...directories.values()].includes(directory)) {
-      directories.set(scope, directory);
-      inferred = true;
-    }
-  }
-  let persisted = Boolean(saved) && !inferred;
   let queue = Promise.resolve();
 
   return {
@@ -74,12 +61,12 @@ export function createImageDirectories(input: {
         let directory = directories.get(scope);
         const next = new Map(directories);
         if (!directory) {
-          do {
-            directory = imageObjectDirectory();
-          } while ([...next.values()].includes(directory));
+          const base = input.taskDirectory();
+          if (!taskDirectoryPattern.test(base)) throw new Error('图片目录映射无效');
+          const used = new Set(next.values());
+          directory = base;
+          for (let suffix = 2; used.has(directory); suffix++) directory = `${base}_${suffix}`;
           next.set(scope, directory);
-        }
-        if (!persisted || !directories.has(scope)) {
           await input.save(
             JSON.stringify({
               format: 1,
@@ -87,7 +74,6 @@ export function createImageDirectories(input: {
             }),
           );
           directories.set(scope, directory);
-          persisted = true;
         }
         return `${directory}/${name}`;
       });

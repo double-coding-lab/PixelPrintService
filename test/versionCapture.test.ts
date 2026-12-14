@@ -61,6 +61,9 @@ async function fixture() {
   };
   f.tables.D2cVersionFile.push(file);
   const version = {
+    id: '1',
+    name: '暂存版本',
+    createdAt: new Date('2026-12-14T03:30:00Z'),
     versionId: 'version-a',
     sessionId: f.id,
     workspaceId: 'workspace-a',

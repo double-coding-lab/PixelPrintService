@@ -25,7 +25,7 @@ import type { D2cVersionFile } from '@/models/D2cVersionFile';
 import type { StorageFileClient } from '@/hooks/tools/storage';
 import { ownedSession, requireIdentifier, SessionError } from '../session/access';
 import { assertArtifactPath } from '../utils/paths';
-import { imageObjectName } from '../utils/imageObjectName';
+import { taskImageDirectory } from '../utils/imageObjectName';
 import type { runPreviewBuild } from './runner';
 import { contentModel, resolveTextContent } from '../content/runtime';
 
@@ -1199,6 +1199,10 @@ export function createPreviewService(
           await cache.write(cacheKey(row), built);
         }
         phase = row.sessionId ? 'cache' : 'upload';
+        const frozenVersion =
+          row.versionId && built.some((file) => file.mimeType.startsWith('image/'))
+            ? await versions.findOne({ where: { versionId: row.versionId } })
+            : null;
         const output: NonNullable<Manifest['files']> = [];
         for (const file of built) {
           controller.signal.throwIfAborted();
@@ -1206,10 +1210,12 @@ export function createPreviewService(
             ? undefined
             : await options.binary().uploadFile({
                 content: file.content,
-                fileName: file.mimeType.startsWith('image/')
-                  ? imageObjectName(file.path.split('/').pop()!)
-                  : `preview-${row.previewId}-${randomUUID()}.${file.path.split('.').at(-1)}`,
+                fileName:
+                  frozenVersion && file.mimeType.startsWith('image/')
+                    ? `${taskImageDirectory(frozenVersion)}/预览/${file.path}`
+                    : `preview-${row.previewId}-${randomUUID()}.${file.path.split('.').at(-1)}`,
                 contentType: file.mimeType.split(';', 1)[0].trim(),
+                renameOnConflict: file.mimeType.startsWith('image/'),
               });
           if (
             object &&

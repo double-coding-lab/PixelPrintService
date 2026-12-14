@@ -134,19 +134,18 @@ export function createImageVariants(options: {
     try {
       const input = await read(source, controller.signal);
       const content = await (options.convert ?? createWebpThumbnail)(input, controller.signal);
+      const digest = sha(content);
       const locator = await options.binary.uploadFile({
         content,
         contentType: 'image/webp',
-        fileName:
-          Buffer.byteLength(fileName) <= 500 ? `${fileName}_.webp` : `webp-${claim.id}.webp`,
-        renameOnConflict: true,
+        fileName: `${source.fileName}_.webp`,
         signal: controller.signal,
       });
       if (
         !validLocator(locator) ||
         locator.mimeType !== 'image/webp' ||
         locator.size !== content.length ||
-        locator.sha256 !== sha(content)
+        locator.sha256 !== digest
       )
         throw new Error('IMAGE_VARIANT_UPLOAD');
       await options.store.complete(claim, { sourceSha: source.sha256, locator });

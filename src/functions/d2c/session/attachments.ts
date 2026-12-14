@@ -4,7 +4,7 @@ import { DatabaseError, type Sequelize, type Transaction } from 'sequelize';
 import type { D2cMessageAttachment } from '../../../models/D2cMessageAttachment';
 import { StorageError, type StorageFileClient } from '../../../hooks/tools/storage';
 import { ownedSession, requireIdentifier, SessionError } from './access';
-import { imageObjectName } from '../utils/imageObjectName';
+import { taskImageDirectory } from '../utils/imageObjectName';
 import { createRunImageCache, type RunImageCache } from '../run/agent/imageCache';
 
 export const attachmentMaxBytes = 10 * 1024 * 1024;
@@ -349,7 +349,7 @@ export function createAttachmentService(
   return {
     /** 两次校验会话归属，避免未授权上传；外部存储失败返回稳定 SessionError。 */
     async upload(userId: string, sessionId: string, input: AttachmentUpload) {
-      await ownedSession(mysql, userId, sessionId, undefined, 'read');
+      const { session } = await ownedSession(mysql, userId, sessionId, undefined, 'read');
       /** 在上传之前确认附件表可读，缺表时不产生无法登记的远端图片。 */
       await attachmentDatabase(() =>
         model(mysql).findOne({ where: { sessionId, userId }, attributes: ['attachmentId'] }),
@@ -382,15 +382,12 @@ export function createAttachmentService(
       const image = inspectAttachmentImage(data);
       if (image.mimeType !== input.mimeType) invalid();
       const attachmentId = randomUUID();
-      /** 非 ASCII 原名仅替换存储 basename，业务显示名保留原文，不推断或翻译图片语义。 */
-      const basename = /^[\x20-\x7e]+$/.test(input.fileName)
-        ? input.fileName
-        : `attachment.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}`;
       let locator;
       try {
         locator = await options.binary.uploadFile({
           content: data,
-          fileName: imageObjectName(basename),
+          fileName: `${taskImageDirectory(session)}/会话附件/${input.fileName}`,
+          renameOnConflict: true,
           contentType: image.mimeType,
         });
       } catch (error) {

@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 47
+revision: 48
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -55,7 +55,8 @@ confidence: inferred
 
 ## 图片目录映射只读查看
 
-`.d2c-cache/image-directories.json` 保存主题与上传目录的稳定映射，源码文件接口仅对这个准确的根级缓存路径额外开放只读查看。读取仍校验工作区权限、会话归属、路径及内容摘要；禁止编辑和删除，其他根级内部缓存继续受保护。验证见 `test/imageDirectoryRead.test.ts`。
+新切图、附件和截图按 `北京时间_会话或版本名称_数字编号` 建目录，沿用原图文件名和合法子目录。重名不同内容在扩展名前追加 _2、_3，原图与 WebP 使用同目录。
+`.d2c-cache/image-task-directories.json` 保存新主题映射，重试及跨轮补切复用。新旧两份映射分别存储，可经源码文件接口按准确路径只读查看，旧对象继续按原定位读取。
 
 ## 大字段排序与数据库诊断
 

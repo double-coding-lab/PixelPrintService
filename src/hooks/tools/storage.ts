@@ -341,7 +341,8 @@ export function createStorageFileClient(
       try {
         for (let suffix = 1; suffix <= 101; suffix++) {
           signal.throwIfAborted();
-          const extension = path.posix.extname(input.fileName);
+          const extension =
+            /\.[^./]+_\.webp$/i.exec(input.fileName)?.[0] ?? path.posix.extname(input.fileName);
           const key =
             suffix === 1
               ? input.fileName

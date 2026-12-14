@@ -278,6 +278,7 @@ export function createFileService(
         cacheJson =
           normalizeRelativePath(file.path!) === file.path &&
           (file.path === '.d2c-cache/image-directories.json' ||
+            file.path === '.d2c-cache/image-task-directories.json' ||
             /^\.d2c-cache\/[^/]+\/.+\.json$/.test(file.path!));
       } catch {
         /** 不符合受控缓存路径的内部资料继续拒绝读取。 */

@@ -26,6 +26,7 @@ export function createRunScreenshotWriter(input: {
   binary: AttachmentBinary;
   userId: string;
   uploadBytes: number;
+  imageDirectory?: () => string;
   assertLease: () => Promise<void>;
   notify: (sessionId: string, seq: number) => void;
 }) {
@@ -69,11 +70,18 @@ export function createRunScreenshotWriter(input: {
       };
     const fileName = `preview-r${value.fileRevision}.png`;
     /** 数据库提交失败后重试仍用原对象名，由存储客户端核对内容且禁止覆写。 */
-    if (!objectNames.has(attachmentId)) objectNames.set(attachmentId, imageObjectName(fileName));
+    if (!objectNames.has(attachmentId))
+      objectNames.set(
+        attachmentId,
+        input.imageDirectory
+          ? `${input.imageDirectory()}/运行截图/${fileName}`
+          : imageObjectName(fileName),
+      );
     const locator = await input.binary.uploadFile({
       content: capture.image,
       fileName: objectNames.get(attachmentId)!,
       contentType: capture.mimeType,
+      renameOnConflict: Boolean(input.imageDirectory),
       webpRequired: true,
     });
     await input.assertLease();

@@ -9,7 +9,7 @@ import { localSourceChange } from './agent/firstEditSource';
 import { toolIssue, ToolIssue } from './toolFeedback';
 import { assetUrl } from '../utils/assetUrls';
 import { missingImageGuidance } from '../utils/missingImageAsset';
-import { isImageFileName } from '../utils/imageObjectName';
+import { imageContentType, taskImageDirectory } from '../utils/imageObjectName';
 import { createImageDirectories, imageDirectoriesPath } from './imageDirectories';
 import type { WorkspaceConfigs } from '../utils/config';
 import { randomUUID } from 'node:crypto';
@@ -244,6 +244,7 @@ export async function executeGenerationRun(input: {
     lease,
     binary: input.binary,
     userId: snapshot.ownerUserId,
+    imageDirectory: () => taskImageDirectory(snapshot.imageTask),
     uploadBytes: config.d2c.limits.uploadBytes,
     assertLease,
     notify: input.notify,
@@ -292,6 +293,7 @@ export async function executeGenerationRun(input: {
     const imageDirectories = await boundary('STORAGE_FAILED', 'storage', async () =>
       createImageDirectories({
         files: snapshot.files,
+        taskDirectory: () => taskImageDirectory(snapshot.imageTask),
         assetsDir: (snapshot.configSnapshot.config as WorkspaceConfigs['h5' | 'rn']).images
           .assetsDir,
         save: (content) =>
@@ -365,7 +367,8 @@ export async function executeGenerationRun(input: {
           if (!content.length || content.length > config.d2c.limits.uploadBytes)
             throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
           await assertLease();
-          const fileName = isImageFileName(relative)
+          const mimeType = imageContentType(relative);
+          const fileName = mimeType
             ? await imageDirectories.name(relative)
             : `d2c/${lease.sessionId}/${relative.split('/').pop()}`;
           const locator = await boundary(
@@ -376,7 +379,7 @@ export async function executeGenerationRun(input: {
                 content,
                 fileName,
                 renameOnConflict: true,
-                contentType: 'application/octet-stream',
+                contentType: mimeType ?? 'application/octet-stream',
                 signal,
               }),
             { operation: 'upload', path: relative, bytes: content.length },
