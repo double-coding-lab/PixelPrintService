@@ -1,0 +1,277 @@
+.rule-center {
+  min-width: 0;
+  min-height: 0;
+  padding: 24px clamp(14px, 3vw, 44px);
+  background: #f6f8fb;
+  color: #253049;
+  overflow: auto;
+  font-size: 14px;
+}
+.rc-heading,
+.rc-footer,
+.rc-controls,
+.rc-tabs,
+.rc-counts button span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rc-heading,
+.rc-footer {
+  justify-content: space-between;
+}
+.rc-heading h1 {
+  font-size: 22px;
+  margin: 0;
+  font-weight: 650;
+}
+.rc-counts {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin: 20px 0;
+}
+.rc-counts button,
+.rc-surface {
+  background: white;
+  border: 1px solid #e3e7ef;
+  border-radius: 12px;
+}
+.rc-counts button {
+  padding: 16px 20px;
+  text-align: left;
+  color: #59657c;
+  cursor: pointer;
+}
+.rc-counts button:hover,
+.rc-counts button[aria-pressed='true'] {
+  border-color: #7096ee;
+  background: #f0f5ff;
+  color: #365eb9;
+}
+.rc-counts b {
+  display: block;
+  font-size: 26px;
+  color: #1d2840;
+  margin-top: 8px;
+  line-height: 1.15;
+}
+.rc-counts i,
+.rc-state:before {
+  content: '';
+  display: inline-block;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--dot);
+}
+.rc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rc-enabled {
+  --dot: #1a9d78;
+}
+.rc-disabled {
+  --dot: #a4adbb;
+}
+.rc-observe {
+  --dot: #4472cf;
+}
+.rc-pending {
+  --dot: #df9429;
+}
+.rc-surface {
+  padding: 0 20px;
+}
+.rc-tabs {
+  gap: 22px;
+  border-bottom: 1px solid #eef0f4;
+}
+.rc-tabs button,
+.rc-scroll button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+.rc-tabs button {
+  padding: 16px 0;
+  border-bottom: 2px solid transparent;
+  color: #636f82;
+}
+.rc-tabs button[aria-pressed='true'] {
+  border-color: #3e69c8;
+  color: #365eb9;
+  font-weight: 600;
+}
+.rc-tabs small {
+  font-size: 12px;
+  margin-left: 3px;
+}
+.rc-controls {
+  margin: 16px 0;
+  flex-wrap: wrap;
+}
+.rc-controls .ant-input-affix-wrapper {
+  width: min(100%, 320px);
+  margin-right: auto;
+}
+.rc-controls .ant-select {
+  min-width: 128px;
+  max-width: 230px;
+}
+.rc-scroll {
+  overflow-x: auto;
+}
+.rc-scroll table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.rc-scroll th,
+.rc-scroll td {
+  padding: 12px;
+  border-bottom: 1px solid #edf0f4;
+}
+.rc-scroll th {
+  background: #f6f8fb;
+  font-weight: 500;
+  color: #637087;
+}
+.rc-scroll tr {
+  cursor: pointer;
+}
+.rc-scroll tbody tr:hover {
+  background: #f5f8ff;
+  color: #3964bf;
+}
+.rc-scroll small {
+  display: block;
+  font-size: 12px;
+  color: #8591a4;
+  margin-top: 3px;
+}
+.rc-footer {
+  padding: 16px 0;
+  color: #69758a;
+  font-size: 13px;
+}
+.rc-detail,
+.rc-run {
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.rc-detail h3 {
+  font-size: 15px;
+  margin: 22px 0 6px;
+}
+.rc-detail p,
+.rc-run p {
+  color: #56647a;
+  margin: 5px 0;
+}
+.rc-run summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.rc-run details {
+  padding: 6px;
+  border-top: 1px solid #edf0f4;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .rc-counts {
+    gap: 5px;
+  }
+  .rc-counts button {
+    padding: 10px 4px;
+    text-align: center;
+    font-size: 12px;
+  }
+  .rc-counts button span {
+    justify-content: center;
+  }
+  .rc-counts b {
+    font-size: 20px;
+  }
+  .rc-counts i {
+    display: none;
+  }
+  .rc-surface {
+    padding: 0 10px;
+  }
+  .rc-tabs {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .rc-controls .ant-select {
+    min-width: 0;
+    flex: auto;
+  }
+  .rc-controls .ant-input-affix-wrapper {
+    width: 100%;
+  }
+}
+.rule-center .rc-counts button {
+  display: block;
+  min-width: 0;
+  height: auto;
+}
+.rule-center .rc-tabs button,
+.rule-center .rc-scroll button {
+  height: auto;
+  border-radius: 0;
+}
+.rule-center .rc-counts {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .rule-center .rc-counts button {
+    padding: 10px 0;
+  }
+  .rule-center .rc-tabs button {
+    padding: 14px 0;
+  }
+  .rc-scroll table,
+  .rc-scroll tbody,
+  .rc-scroll tr {
+    display: block;
+  }
+  .rc-scroll thead {
+    display: none;
+  }
+  .rc-scroll tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px 10px;
+    padding: 12px 0;
+    border-top: 1px solid #edf0f4;
+  }
+  .rc-scroll td {
+    padding: 0;
+    border: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: #626e84;
+  }
+  .rc-scroll td:first-child {
+    grid-column: 1 / -1;
+    color: #253049;
+  }
+  .rc-scroll td:nth-child(even) {
+    grid-column: 1;
+  }
+  .rc-scroll td:nth-child(6):before {
+    content: '检查 / 命中 ';
+  }
+  .rc-scroll td:nth-child(7):before {
+    content: '更新 ';
+  }
+}

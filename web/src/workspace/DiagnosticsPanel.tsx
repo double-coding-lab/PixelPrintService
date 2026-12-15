@@ -1,3 +1,4 @@
+import { RunRules } from './RuleCenter';
 import { formatTime } from './time';
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Drawer, Empty, Select, Spin } from 'antd';
@@ -291,6 +292,9 @@ export function DiagnosticsContent({
           未报告用量不代表零消耗。
         </p>
       </section>
+      {snapshot.runId && (
+        <RunRules key={snapshot.runId} session={snapshot.sessionId} run={snapshot.runId} />
+      )}
       {(interruption === 'worker' || interruption === 'lease' || interruption === 'unknown') && (
         <Alert
           type="info"

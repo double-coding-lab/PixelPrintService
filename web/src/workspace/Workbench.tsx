@@ -33,7 +33,7 @@ type Row = Omit<ActiveSessionSummary, 'status' | 'runId'> & {
   collaboratorUserIds?: string[];
 };
 type Props = {
-  page: 'home' | 'detail' | 'works' | 'plaza';
+  page: 'home' | 'detail' | 'works' | 'plaza' | 'rules';
   children: (backLabel: string) => React.ReactNode;
   busy: boolean;
   onBusy: (busy: boolean) => void;
@@ -42,6 +42,7 @@ type Props = {
   onCreate: (workspace: string) => void;
   onWorks: () => void;
   onPlaza: () => void;
+  onRules: () => void;
 };
 const labels: Record<string, string> = {
   idle: '未开始',
@@ -260,6 +261,7 @@ export default function Workbench({
   onCreate,
   onWorks,
   onPlaza,
+  onRules,
 }: Props) {
   const directory = useTeams();
   const [folders, setFolders] = useState(false);
@@ -417,6 +419,14 @@ export default function Workbench({
           >
             <Icon name="compass" />
             广场
+          </button>
+          <button
+            disabled={blocked}
+            aria-current={page === 'rules' ? 'page' : undefined}
+            onClick={onRules}
+          >
+            <Icon name="sliders" />
+            规则
           </button>
         </nav>
         <div className="wb-spaces">

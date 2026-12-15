@@ -1,8 +1,10 @@
+import './workspace/ruleCenter.css';
 import Icon from './components/Icon';
 import SessionSearch from './workspace/SessionSearch';
 import './components/actionMenu.css';
 import './workspace/sessionResources.css';
 import { createAppHistory, readAppRoute, type AppRoute } from './workspace/appRoutes';
+import RuleCenter from './workspace/RuleCenter';
 import CommunityPanel from './workspace/CommunityPanel';
 import './components/fileTypeIcon.css';
 import './workspace/editorSearch.css';
@@ -60,6 +62,7 @@ function App() {
   });
   function workSelection(route: AppRoute) {
     return {
+      query: route.query ?? '',
       active: route.view !== 'workbench',
       view: route.view === 'workbench' ? 'works' : route.view,
       versionId: route.versionId ?? '',
@@ -217,9 +220,11 @@ function App() {
     <Workbench
       page={
         works.active
-          ? works.view === 'works'
-            ? 'works'
-            : 'plaza'
+          ? works.view === 'rules'
+            ? 'rules'
+            : works.view === 'works'
+              ? 'works'
+              : 'plaza'
           : selection.workspaceId
             ? 'detail'
             : 'home'
@@ -233,6 +238,7 @@ function App() {
         void select(workspaceId);
       }}
       onWorks={() => void openWorks()}
+      onRules={() => void navigation.current?.navigate({ view: 'rules' })}
       onPlaza={() => void openWorks('', 'plaza')}
     >
       {(backLabel) => (
@@ -309,7 +315,14 @@ function App() {
           </header>
           <div className="app-layout">
             {works.active ? (
-              works.view === 'plaza' || works.view === 'my-works' ? (
+              works.view === 'rules' ? (
+                <RuleCenter
+                  query={works.query}
+                  navigate={(query, replace) =>
+                    void navigation.current?.navigate({ view: 'rules', query }, replace)
+                  }
+                />
+              ) : works.view === 'plaza' || works.view === 'my-works' ? (
                 <div className="plaza-layout">
                   <CommunityPanel
                     key={works.view}

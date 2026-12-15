@@ -1,3 +1,4 @@
+import ruleRoutes from './rules/routes';
 import { installContentStorage } from './content/install';
 import sharingRoutes from './sharing/routes';
 import { registerAuthGuard } from '@/hooks/http/auth';
@@ -19,6 +20,7 @@ export default async function d2cRoutes(
   installContentStorage(app);
   /** 团队及成员管理沿用当前用户登录，权限在服务端复查。 */
   app.register(teamRoutes);
+  app.register(ruleRoutes, { templateRoot: options.templateRoot });
   /** 上传授权：为图片上传申请 Storage 令牌。 */
   app.register(uploadRoutes);
   /** 工作区管理：创建、查询、配置编辑、模板升级与软删除。 */

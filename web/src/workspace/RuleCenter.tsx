@@ -1,0 +1,428 @@
+import React, { useState, useEffect } from 'react';
+import { Alert, Button, Drawer, Empty, Input, Pagination, Select, Spin } from 'antd';
+import type { RuleDirectory, RuleEntry, RuleRun, RuleStatus } from '../../../src/shared/ruleCenter';
+import { data, id } from './api';
+import Icon from '../components/Icon';
+
+const states = { enabled: '已启用', observe: '观察中', pending: '待审核', disabled: '已停用' };
+const sources = { builtin: '平台内置', learned: '系统生成' };
+const kinds = { hard: '硬规则', soft: '软规则' };
+const targets = { h5: 'H5', rn: 'RN' };
+const results = {
+  passed: '通过',
+  failed: '违规',
+  warning: '警告',
+  skipped: '已跳过',
+  hit: '命中',
+  reviewed: '不适用',
+  unmeasured: '未测到',
+};
+const date = (v?: string) => (v ? new Date(v).toLocaleDateString() : '—');
+const keyOf = (r: RuleEntry) => [r.scope, r.id].join('/');
+function Badge({ status }: { status: RuleStatus }) {
+  return <span className={'rc-state rc-' + status}>{states[status]}</span>;
+}
+function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function review(status: RuleStatus) {
+    setBusy(true);
+    setError('');
+    try {
+      await data('/rules/review', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: r.scope,
+          rule: r.id,
+          revision: Number(r.revision),
+          status,
+          reason,
+        }),
+      });
+      setReason('');
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rc-detail">
+      <Badge status={r.status} /> · {sources[r.source]} · {kinds[r.kind]} · {r.scopeName || '平台'}
+      <h3>检查条件</h3>
+      {Object.entries(r.descriptions).map(([t, d]) => (
+        <p key={t}>
+          <strong>{targets[t as keyof typeof targets]}</strong>　{d}
+        </p>
+      ))}
+      <h3>处理方式</h3>
+      <p>{r.action}</p>
+      <h3>近 30 天</h3>
+      {r.stats ? (
+        <p>
+          检查 {r.stats.checks} 次 · 命中 {r.stats.hits} 次 · 误报反馈 {r.stats.reports} 轮<br />
+          最近记录于 {date(r.stats.latest)}
+        </p>
+      ) : (
+        <p>暂无执行记录</p>
+      )}
+      {r.source === 'learned' && <p>已收集 {r.samples ?? 0} 个修订样例</p>}
+      <h3>版本 {r.revision}</h3>
+      {r.source === 'builtin' ? (
+        <p>平台内置，只读。不同工作区使用的模板版本可能不同。</p>
+      ) : r.history?.length ? (
+        r.history
+          .slice()
+          .reverse()
+          .map((h, i) => (
+            <p key={i}>
+              {date(h.at)} · {states[h.status]}　{h.reason}
+            </p>
+          ))
+      ) : (
+        <p>等待首次审核</p>
+      )}
+      {r.canManage && (
+        <>
+          <h3>审核规则</h3>
+          <Input
+            maxLength={120}
+            value={reason}
+            placeholder="填写变更原因，团队成员可见"
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="rc-controls">
+            {(['observe', 'enabled', 'disabled'] as const).map((s) =>
+              s === r.status ||
+              (s === 'enabled' && r.status !== 'observe') ||
+              (s === 'disabled' && r.status === 'disabled') ? null : (
+                <Button
+                  key={s}
+                  disabled={!reason.trim() || busy}
+                  type={s === 'enabled' ? 'primary' : 'default'}
+                  onClick={() => void review(s)}
+                >
+                  {{ observe: '进入观察', enabled: '确认启用', disabled: '停用' }[s]}
+                </Button>
+              ),
+            )}
+          </div>
+          {error && <Alert type="error" title={error} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function RuleCenter({
+  query,
+  navigate,
+}: {
+  query: string;
+  navigate: (value: string, replace?: boolean) => void;
+}) {
+  const [directory, setDirectory] = useState<RuleDirectory>();
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    const ctl = new AbortController();
+    setBusy(true);
+    setError('');
+    data<RuleDirectory>('/rules', { signal: ctl.signal })
+      .then((value) => {
+        if (!ctl.signal.aborted) setDirectory(value);
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) setError(e.message);
+      })
+      .finally(() => {
+        if (!ctl.signal.aborted) setBusy(false);
+      });
+    return () => ctl.abort();
+  }, [refresh]);
+  const params = new URLSearchParams(query);
+  const get = (k: string) => params.get(k) || '';
+  function set(k: string, value: string, replace = false) {
+    const next = new URLSearchParams(query);
+    if (value) next.set(k, value);
+    else next.delete(k);
+    if (k !== 'page' && k !== 'rule') next.delete('page');
+    navigate(next.toString(), replace);
+  }
+  const all = directory?.rules ?? [];
+  const active = all.find((r) => keyOf(r) === get('rule'));
+  const scopes = Object.fromEntries(all.map((r) => [r.scope || 'platform', r.scopeName || '平台']));
+  function matches(r: RuleEntry, omit = '') {
+    return (
+      (omit === 'status' || !get('status') || r.status === get('status')) &&
+      (omit === 'source' || !get('source') || r.source === get('source')) &&
+      (omit === 'kind' || !get('kind') || r.kind === get('kind')) &&
+      (omit === 'scope' || !get('scope') || (r.scope || 'platform') === get('scope')) &&
+      (omit === 'target' || !get('target') || Object.hasOwn(r.descriptions, get('target'))) &&
+      [r.id, r.name, ...Object.values(r.descriptions)]
+        .join(' ')
+        .toLowerCase()
+        .includes(get('q').trim().toLowerCase())
+    );
+  }
+  const rows = all
+    .filter((r) => matches(r))
+    .sort((a, b) => Object.keys(states).indexOf(a.status) - Object.keys(states).indexOf(b.status));
+  const page = Math.max(
+    1,
+    Math.min(Math.ceil(rows.length / 15), Math.floor(Number(get('page'))) || 1),
+  );
+  function filter(key: string, label: string, options: Record<string, string>) {
+    const base = all.filter((r) => matches(r, key));
+    return (
+      <Select
+        aria-label={label}
+        value={get(key)}
+        onChange={(v) => set(key, v)}
+        popupMatchSelectWidth={false}
+        options={Object.entries({ '': label, ...options }).map(([value, title]) => ({
+          value,
+          label:
+            title +
+            ' · ' +
+            base.filter(
+              (r) =>
+                !value ||
+                (key === 'target'
+                  ? Object.hasOwn(r.descriptions, value)
+                  : key === 'scope'
+                    ? (r.scope || 'platform') === value
+                    : r.kind === value),
+            ).length,
+        }))}
+      />
+    );
+  }
+  return (
+    <main className="rule-center">
+      <div className="rc-heading">
+        <h1>规则中心</h1>
+        <Button onClick={() => setRefresh((n) => n + 1)} loading={busy}>
+          刷新
+        </Button>
+      </div>
+      {error && <Alert type="error" showIcon title={error} />}
+      {directory?.unavailable && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前仅展示内置规则，系统生成的规则和执行统计暂不可用。"
+        />
+      )}
+      {!directory && busy ? (
+        <Spin />
+      ) : (
+        directory && (
+          <>
+            <div className="rc-counts">
+              {Object.entries({ '': '全部规则', ...states }).map(([v, title]) => (
+                <button
+                  key={v}
+                  aria-pressed={get('status') === v}
+                  onClick={() => (v ? set('status', get('status') === v ? '' : v) : navigate(''))}
+                >
+                  <span>
+                    {v && <i className={'rc-' + v} />}
+                    {title}
+                  </span>
+                  <b>{all.filter((r) => !v || r.status === v).length}</b>
+                </button>
+              ))}
+            </div>
+            <div className="rc-surface">
+              <div className="rc-tabs">
+                {Object.entries({ '': '全部', ...sources }).map(([v, title]) => (
+                  <button
+                    key={v}
+                    aria-pressed={get('source') === v}
+                    onClick={() => set('source', v)}
+                  >
+                    {title}{' '}
+                    <small>
+                      {all.filter((r) => matches(r, 'source') && (!v || r.source === v)).length}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              <div className="rc-controls">
+                <Input
+                  allowClear
+                  prefix={<Icon name="search" />}
+                  aria-label="搜索规则"
+                  placeholder="搜索规则名称、编号或关键词"
+                  value={get('q')}
+                  onChange={(e) => set('q', e.target.value, true)}
+                />
+                {filter('kind', '全部类型', kinds)}
+                {filter('target', '全部端', targets)}
+                {filter('scope', '全部范围', scopes)}
+                {query && (
+                  <Button type="text" onClick={() => navigate('')}>
+                    重置
+                  </Button>
+                )}
+              </div>
+              <div className="rc-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        '规则名称',
+                        '来源',
+                        '类型',
+                        '适用端',
+                        '状态',
+                        '检查 / 命中 · 30 天',
+                        '更新日期',
+                      ].map((h) => (
+                        <th key={h}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.slice((page - 1) * 15, page * 15).map((r) => (
+                      <tr key={keyOf(r)} onClick={() => set('rule', keyOf(r))}>
+                        <td>
+                          <button>
+                            <strong>{r.name}</strong>
+                            <small>{r.id}</small>
+                          </button>
+                        </td>
+                        <td>
+                          {sources[r.source]}
+                          {r.scopeName && <small>{r.scopeName}</small>}
+                        </td>
+                        <td>{kinds[r.kind]}</td>
+                        <td>
+                          {Object.keys(r.descriptions)
+                            .map((t) => targets[t as keyof typeof targets])
+                            .join(' / ')}
+                        </td>
+                        <td>
+                          <Badge status={r.status} />
+                        </td>
+                        <td>{r.stats ? r.stats.checks + ' / ' + r.stats.hits : '未记录'}</td>
+                        <td>{date(r.updated)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!rows.length && (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    get('source') === 'learned' && !all.some((r) => r.source === 'learned')
+                      ? '尚无系统生成的规则'
+                      : '没有符合条件的规则'
+                  }
+                />
+              )}
+              <div className="rc-footer">
+                <span>共 {rows.length} 条</span>
+                <Pagination
+                  size="small"
+                  current={page}
+                  pageSize={15}
+                  total={rows.length}
+                  showSizeChanger={false}
+                  onChange={(n) => set('page', String(n))}
+                />
+              </div>
+            </div>
+            <Drawer title={active?.name} open={!!active} onClose={() => set('rule', '', true)}>
+              {active && (
+                <Detail
+                  key={keyOf(active)}
+                  rule={active}
+                  refresh={() => setRefresh((n) => n + 1)}
+                />
+              )}
+            </Drawer>
+          </>
+        )
+      )}
+    </main>
+  );
+}
+
+export function RunRules({ session, run }: { session: string; run: string }) {
+  const [value, setValue] = useState<RuleRun | null>();
+  const [error, setError] = useState('');
+  const path = '/rules/' + id(session) + '/' + id(run);
+  async function load() {
+    setError('');
+    try {
+      setValue(await data<RuleRun | null>(path));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function report(rule: string) {
+    try {
+      await data(path + '/report', { method: 'POST', body: JSON.stringify({ rule }) });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <details
+      className="diagnostics-section rc-run"
+      onToggle={(e) => {
+        if (e.currentTarget.open) void load();
+      }}
+    >
+      <summary>本次规则</summary>
+      {error ? (
+        <Alert title={error} type="warning" />
+      ) : value === undefined ? (
+        <Spin />
+      ) : !value ? (
+        <p>暂无执行记录，历史轮次或尚未结束的任务可能未记录。</p>
+      ) : (
+        <>
+          <p>
+            {targets[value.target]} · 资源版本 {value.resource}
+          </p>
+          {Array.from(new Set(value.events.map((e) => e.id))).map((k) => {
+            const events = value.events.filter((e) => e.id === k);
+            return (
+              <details key={k}>
+                <summary>
+                  {k.startsWith('review-') ? '语义复核 · ' + k.slice(7) : k} · {events.length}{' '}
+                  条记录 {events[0].mode && states[events[0].mode]}
+                </summary>
+                {events.map((e, i) => (
+                  <p key={i}>
+                    {e.mode === 'enabled' && e.result === 'hit' ? '重点关注 · ' : ''}
+                    {results[e.result]} {e.node} {e.expected !== undefined && '预期 ' + e.expected}{' '}
+                    {e.actual !== undefined && '实测 ' + e.actual}{' '}
+                    {e.revision && '版本 ' + e.revision}
+                  </p>
+                ))}
+                {events.some((e) => ['warning', 'failed', 'hit'].includes(e.result)) && (
+                  <Button
+                    size="small"
+                    disabled={value.reported.includes(k)}
+                    onClick={() => void report(k)}
+                  >
+                    {value.reported.includes(k) ? '已反馈' : '反馈误报'}
+                  </Button>
+                )}
+              </details>
+            );
+          })}
+        </>
+      )}
+    </details>
+  );
+}

@@ -1,0 +1,242 @@
+import { createHash } from 'node:crypto';
+import { QueryTypes, type Sequelize } from 'sequelize';
+import type { RuleEvidence, RuleTarget } from '../../../shared/ruleCenter';
+import type { PreviewLayoutCheck, PreviewLayoutResult } from '../preview/interaction';
+import { metricKeys, semantic } from './catalog';
+import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
+
+export function scopeKey(team: string | null | undefined, account: string) {
+  return team ? 't:' + team : 'p:' + account.trim().toLowerCase();
+}
+const codes = {
+  centerX: 'center_x_mismatch',
+  centerY: 'center_y_mismatch',
+  width: 'width_mismatch',
+  height: 'height_mismatch',
+};
+const interests = {
+  centerX: /居中|偏左|偏右/,
+  centerY: /居中|偏上|偏下/,
+  width: /宽度|太窄|太宽/,
+  height: /高度|太矮|太高/,
+};
+type Candidate = { ruleId: string; revision: number; status: 'enabled' | 'observe' };
+type Run = {
+  sessionId: string;
+  runId: string;
+  scope: string;
+  target: RuleTarget;
+  resource: string;
+  design?: string;
+};
+
+/** Never persist prompts, arbitrary selectors, source fragments or raw tool responses. */
+function node(value: unknown) {
+  if (typeof value !== 'string') return;
+  return /^(?:\[data-node-id=")?([\w:./-]{1,80})(?:"\])?$/.exec(value)?.[1];
+}
+export function ruleRecorder(run: Run) {
+  const groups = new Map<string, { checks: number; hits: number; events: RuleEvidence[] }>();
+  const active = new Map<string, Candidate>();
+  const reviews = new Set<string>();
+  function semanticEvent(id: string, nodeId: unknown, hit: boolean) {
+    if (!Object.hasOwn(semantic, id)) return;
+    const n = node(nodeId);
+    if (!n) return;
+    const key = id + ':' + n + ':' + hit;
+    if (reviews.has(key)) return;
+    reviews.add(key);
+    const e: RuleEvidence = { id, node: n, result: hit ? 'hit' : 'reviewed' };
+    add(e);
+    const learned = active.get('review-' + id);
+    if (learned)
+      add({ ...e, id: learned.ruleId, mode: learned.status, revision: String(learned.revision) });
+  }
+  function add(e: RuleEvidence) {
+    const group = groups.get(e.id) ?? { checks: 0, hits: 0, events: [] };
+    if (e.result !== 'skipped' && e.result !== 'unmeasured') group.checks++;
+    if (['failed', 'warning', 'hit'].includes(e.result)) group.hits++;
+    if (group.events.length === 32) group.events.splice(1, 1);
+    group.events.push(e);
+    groups.set(e.id, group);
+  }
+  return {
+    groups,
+    async load(db: Sequelize) {
+      const rows = await db.query<Candidate>(
+        "SELECT ruleId,revision,status FROM d2c_rule_candidate WHERE scopeKey=:scope AND status IN ('enabled','observe')",
+        { type: QueryTypes.SELECT, replacements: { scope: run.scope } },
+      );
+      for (const row of rows) active.set(row.ruleId, row);
+    },
+    select(checks: PreviewLayoutCheck[]) {
+      return checks.flatMap((c) => {
+        const item: PreviewLayoutCheck = {
+          selector: c.selector,
+          tolerance: c.tolerance,
+          container: c.container,
+        };
+        for (const k of metricKeys)
+          if (c[k] && active.get('edit-' + k)?.status === 'enabled')
+            Object.assign(item, { [k]: c[k] });
+        return metricKeys.some((k) => item[k]) ? [item] : [];
+      });
+    },
+    enabled() {
+      return [...active.values()].some(
+        (c) => c.ruleId.startsWith('edit-') && c.status === 'enabled',
+      );
+    },
+    report(output: string) {
+      try {
+        const r = JSON.parse(output);
+        if (
+          !Array.isArray(r.checked) ||
+          !Array.isArray(r.skipped) ||
+          !Array.isArray(r.passed) ||
+          !Array.isArray(r.failed)
+        )
+          return;
+        for (const id of new Set<string>([...r.checked, ...r.skipped, ...r.failed])) {
+          if (typeof id !== 'string' || !/^RN?\d{2}$/.test(id)) continue;
+          const issue = r.violations?.find((v: { rule: string }) => v?.rule === id);
+          const warning = r.warnings?.some((v: { rule: string }) => v?.rule === id);
+          add({
+            id,
+            result: r.skipped.includes(id)
+              ? 'skipped'
+              : r.failed.includes(id)
+                ? 'failed'
+                : warning
+                  ? 'warning'
+                  : r.passed.includes(id)
+                    ? 'passed'
+                    : 'unmeasured',
+            node: node(issue?.nodeId),
+          });
+        }
+      } catch {
+        /* An unrecognized report must not affect delivery. */
+      }
+    },
+    review(report: { nativeReview?: unknown; hits?: unknown }) {
+      if (Array.isArray(report.hits))
+        for (const h of report.hits)
+          if (typeof h?.rule === 'string') semanticEvent(h.rule, h.nodeId, true);
+      if (Array.isArray(report.nativeReview))
+        for (const v of report.nativeReview)
+          if (typeof v?.rule === 'string' && ['hit', 'not_applicable'].includes(v.decision))
+            semanticEvent(v.rule, v.nodeId, v.decision === 'hit');
+    },
+    layout(layout: PreviewLayoutResult, checks: PreviewLayoutCheck[]) {
+      for (const c of checks) {
+        const blocked =
+          layout.truncated ||
+          layout.checked !== checks.length ||
+          layout.issues.some(
+            (i) =>
+              (i.selector === c.selector || i.selector === c.container) &&
+              !/(mismatch|overflow)$/.test(i.code),
+          );
+        for (const k of metricKeys) {
+          if (c[k] === undefined || c[k] === false) continue;
+          const issue = layout.issues.find((i) => i.selector === c.selector && i.code === codes[k]);
+          const event: RuleEvidence = {
+            id: 'layout-' + k,
+            result: issue ? 'failed' : blocked ? 'unmeasured' : 'passed',
+            node: node(c.selector),
+            // A changed size, parent or tolerance describes a different check.
+            constraint: createHash('sha256')
+              .update(JSON.stringify([k, c[k], c.container, c.tolerance]))
+              .digest('hex')
+              .slice(0, 16),
+            expected: typeof issue?.expected === 'number' ? issue.expected : undefined,
+            actual: typeof issue?.actual === 'number' ? issue.actual : undefined,
+          };
+          add(event);
+          const learned = active.get('edit-' + k);
+          if (learned)
+            add({
+              ...event,
+              id: learned.ruleId,
+              mode: learned.status,
+              revision: String(learned.revision),
+            });
+        }
+      }
+    },
+    /** Only propose a registered measurement. A correction request alone never enables a rule. */
+    candidates(text: string) {
+      return metricKeys.filter(
+        (k) =>
+          interests[k].test(text) &&
+          groups.get('layout-' + k)?.events.some((e) => e.node && e.result === 'passed'),
+      );
+    },
+    async save(db: Sequelize, feedback: string, account: string) {
+      if (!groups.size) return;
+      const replacements: Record<string, unknown> = { ...run, design: run.design ?? '' };
+      const rows = [...groups].map(([id, g], i) => {
+        Object.assign(replacements, {
+          ['id' + i]: id,
+          ['checks' + i]: g.checks,
+          ['hits' + i]: g.hits,
+          ['events' + i]: JSON.stringify(g.events),
+        });
+        return `(:runId,:sessionId,:scope,:id${i},:target,:resource,:design,:checks${i},:hits${i},:events${i})`;
+      });
+      await db.query(
+        'INSERT INTO d2c_rule_event (runId,sessionId,scopeKey,ruleId,target,resource,design,checks,hits,evidence) VALUES ' +
+          rows.join(',') +
+          ' ON DUPLICATE KEY UPDATE runId=VALUES(runId)',
+        { replacements },
+      );
+      if (!feedback || run.target !== 'h5' || run.scope === 't:' + PUBLIC_TEAM_ID) return;
+      const proposals = new Set<string>();
+      for (const [rule, pattern] of Object.entries(semantic)) {
+        if (pattern.test(feedback) && groups.get(rule)?.hits) proposals.add('review-' + rule);
+      }
+      for (const k of this.candidates(feedback)) {
+        if (!run.design) continue;
+        const passed = groups
+          .get('layout-' + k)!
+          .events.filter(
+            (e, i, all) =>
+              e.result === 'passed' && e.node && !all.slice(i + 1).some((v) => v.node === e.node),
+          );
+        // Match prior measured failure for the same session, resource, axis and node.
+        const previous = await db.query<{ evidence: string | RuleEvidence[] | null }>(
+          'SELECT evidence FROM d2c_rule_event WHERE sessionId=:sessionId AND scopeKey=:scope AND resource=:resource AND design=:design AND ruleId=:id AND runId<>:runId ORDER BY createdAt DESC LIMIT 1',
+          { type: QueryTypes.SELECT, replacements: { ...run, id: 'layout-' + k } },
+        );
+        if (!previous.length) continue;
+        const value = previous[0].evidence;
+        const events: RuleEvidence[] =
+          (typeof value === 'string' ? JSON.parse(value) : value) ?? [];
+        if (
+          !passed.some(
+            (e) =>
+              events
+                .slice()
+                .reverse()
+                .find((v) => v.node === e.node && v.constraint === e.constraint)?.result ===
+              'failed',
+          )
+        )
+          continue;
+        proposals.add('edit-' + k);
+      }
+      for (const id of proposals) {
+        const params = { ...run, id, account };
+        await db.query(
+          'INSERT INTO d2c_rule_candidate(scopeKey,ruleId,history) VALUES(:scope,:id,JSON_ARRAY()) ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)',
+          { replacements: params },
+        );
+        await db.query(
+          "INSERT INTO d2c_rule_feedback(scopeKey,ruleId,runId,kind,userId) VALUES(:scope,:id,:runId,'sample',:account) ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)",
+          { replacements: params },
+        );
+      }
+    },
+  };
+}

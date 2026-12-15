@@ -1,3 +1,4 @@
+import { ruleRecorder, scopeKey } from '../rules/record';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
 import { createPreviewInspection } from '../preview/inspection';
@@ -12,7 +13,7 @@ import { missingImageGuidance } from '../utils/missingImageAsset';
 import { imageContentType, taskImageDirectory } from '../utils/imageObjectName';
 import { createImageDirectories, imageDirectoriesPath } from './imageDirectories';
 import type { WorkspaceConfigs } from '../utils/config';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { D2cRuntimeConfig } from '@/config/d2c';
 import type { StorageFileClient } from '@/hooks/tools/storage';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -249,6 +250,21 @@ export async function executeGenerationRun(input: {
     assertLease,
     notify: input.notify,
   });
+  const editing = snapshot.files.some((file) => /\.[jt]sx?$/.test(file.path));
+  const record = ruleRecorder({
+    sessionId: lease.sessionId,
+    runId: lease.runId,
+    scope: scopeKey(snapshot.ruleTeamId, snapshot.ruleOwner ?? snapshot.ownerUserId),
+    target,
+    resource: snapshot.resourceRevisionId,
+    design: snapshot.figmaUrl
+      ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
+      : undefined,
+  });
+  if (target === 'h5' && editing && input.preview)
+    void record.load(input.mysql).catch(() => undefined);
+  let feedback = '';
+  let completed = false;
   const preview = input.preview
     ? createPreviewInspection({
         fontFaces: config.d2c.fontFaces,
@@ -258,10 +274,18 @@ export async function executeGenerationRun(input: {
         signal,
         assertLease,
         requireWholePage: !snapshot.files.some((file) => /\.[jt]sx?$/.test(file.path)),
+        onLayout: record.layout,
         layoutChecks:
-          target === 'h5' && !snapshot.files.some((file) => /\.[jt]sx?$/.test(file.path))
-            ? () => cachedLayoutChecks(restored.workspace, snapshot.figmaUrl)
-            : undefined,
+          target !== 'h5'
+            ? undefined
+            : !editing
+              ? () => cachedLayoutChecks(restored.workspace, snapshot.figmaUrl)
+              : async () => {
+                  if (!record.enabled()) return [];
+                  return record.select(
+                    await cachedLayoutChecks(restored.workspace, snapshot.figmaUrl).catch(() => []),
+                  );
+                },
         saveCapture: (value) => boundary('STORAGE_FAILED', 'storage', () => saveScreenshot(value)),
       })
     : undefined;
@@ -307,8 +331,10 @@ export async function executeGenerationRun(input: {
       typeof message === 'string'
         ? message
         : message.flatMap((block) => (block.type === 'input_text' ? [block.text] : [])).join('\n');
+    feedback = editing ? editText.slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
+        ruleRecord: record,
         restored,
         // 缺图不能沿用旧同步摘要，否则补切相同字节会被误判为已上传而继续保留死链。
         savedFiles: snapshot.files.filter((file) => !missingImages.has(file.path)),
@@ -562,6 +588,7 @@ export async function executeGenerationRun(input: {
       throw executionError(signal.reason, 'WORKER_INTERRUPTED', { stage: 'worker' });
     if (!(await boundary('STORAGE_FAILED', 'storage', () => leases.settle(lease, 'succeeded'))))
       throw new RunExecutionError('LEASE_LOST', { stage: 'worker' });
+    completed = true;
   } catch (error) {
     failed = true;
     throw executionError(
@@ -574,6 +601,9 @@ export async function executeGenerationRun(input: {
     controller.abort();
     clearTimeout(timeout);
     await stopHeartbeat();
+    void record
+      .save(input.mysql, completed && changed ? feedback : '', snapshot.ownerUserId)
+      .catch(() => undefined);
     await preview?.close();
     try {
       await boundary('RESOURCE_RESTORE_FAILED', 'prepare', () => restored.dispose());

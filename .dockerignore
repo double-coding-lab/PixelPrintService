@@ -24,5 +24,8 @@ image-compression/.venv
 .claude
 .cursor
 .github
-docs
+docs/**
+!docs/sql/
+docs/sql/**
+!docs/sql/rule-center.sql
 test

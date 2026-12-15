@@ -26,3 +26,10 @@ FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('d2c_session_share', 'd2c_saved_work', 'd2c_saved_work_file')
 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;
+
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_DEFAULT, EXTRA
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME IN ('d2c_rule_event', 'd2c_rule_candidate', 'd2c_rule_feedback')
+  AND COLUMN_NAME = 'datachange_lasttime'
+ORDER BY TABLE_NAME;

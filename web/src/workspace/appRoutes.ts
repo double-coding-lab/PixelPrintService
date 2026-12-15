@@ -1,6 +1,7 @@
 /** 页面定位使用路径；接口、预览票据和下载地址继续使用各自接口协议。 */
 export type AppRoute = {
-  view: 'workbench' | 'works' | 'my-works' | 'plaza';
+  view: 'workbench' | 'works' | 'my-works' | 'plaza' | 'rules';
+  query?: string;
   workspaceId?: string;
   sessionId?: string;
   versionId?: string;
@@ -9,6 +10,8 @@ export type AppRoute = {
 
 export function appPath(route: AppRoute): string {
   const id = encodeURIComponent;
+  if (route.view === 'rules')
+    return '/rules' + (route.query ? '?' + new URLSearchParams(route.query).toString() : '');
   if (route.view === 'plaza') return `/plaza${route.resourceId ? `/${id(route.resourceId)}` : ''}`;
   if (route.view === 'my-works')
     return `/plaza/saved${route.resourceId ? `/${id(route.resourceId)}` : ''}`;
@@ -25,6 +28,8 @@ export function readAppRoute(url: URL): AppRoute {
   } catch {
     return { view: 'workbench' };
   }
+  if (parts[0] === 'rules' && parts.length === 1)
+    return { view: 'rules', query: url.searchParams.toString() };
   // saved 是广场保留分类，须先于单个公开作品ID解析。
   if (parts[0] === 'plaza' && parts[1] === 'saved' && parts.length <= 3)
     return { view: 'my-works', resourceId: parts[2] ?? '' };

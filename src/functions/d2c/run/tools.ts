@@ -106,6 +106,7 @@ const networkPrelude = createScriptNetworkPrelude();
  * @returns SDK 工具和最终校验器；后续 mutation 会使已有 merge 报告失效。
  */
 export async function createGenerationTools(input: {
+  ruleRecord?: Pick<ReturnType<typeof import('../rules/record').ruleRecorder>, 'report' | 'review'>;
   restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle' | 'missingImages'>;
   assetUrls?: () => Record<string, string>;
   trackLocalEditEvidence?: boolean;
@@ -2015,7 +2016,10 @@ export async function createGenerationTools(input: {
         }
         const current = await scanRules(file, savedReport.context?.rootNodeId);
         const problems = nativeScanProblems(current, content);
-        if (!problems.length) continue;
+        if (!problems.length) {
+          input.ruleRecord?.review(savedReport);
+          continue;
+        }
         const output = JSON.stringify({
           ok: false,
           violations: problems.map((message) => ({ rule: 'GATE-native-rule-scan', file, message })),
@@ -2229,6 +2233,7 @@ export async function createGenerationTools(input: {
         JSON.stringify(input.assetUrls?.() ?? {}) !== JSON.stringify(urls)
       )
         throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+      input.ruleRecord?.report(result.output);
       if (mode === 'merge') {
         await saveRuleResult(normalized, checkedMutation, result);
       }

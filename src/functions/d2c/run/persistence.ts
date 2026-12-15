@@ -498,6 +498,8 @@ export function createRunPersistence(
           generationOrigin: generationOrigin(rows, entries),
           reusableLegacyManifests,
           resumeFromRunId: run.resumeFromRunId,
+          ruleTeamId: workspace.teamId,
+          ruleOwner: workspace.createdUserId,
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,
           imageTask: { name: session.name, createdAt: session.createdAt, id: session.id },
           figmaUrl: session.figmaUrl,
