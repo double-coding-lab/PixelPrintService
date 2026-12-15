@@ -1,0 +1,31 @@
+.Knowledge/topics/d2c-session-plaza.md
+  s_cf05011a651109::t_6c2e71728cc1a1 50
+test/workbenchBrowser.test.ts
+  s_cf05011a651109::t_24fc6b3ab4682e 76-79,173-174,204-210,212-218,258-261,291-296
+web/src/main.tsx
+  s_cf05011a651109::t_817d2d5859b136 1,217-282,284-293,295-307,309-357,359-383
+web/src/theme.css
+  s_cf05011a651109::t_080985680c8653 199
+web/src/workspace/Workbench.tsx
+  s_cf05011a651109::t_8ea4feaca9d07d 36-37,254-255,291,304,328,361-362,368-369,380-386,399,405-409,413-417,426-428,437-441,449-455,457-480,482-496,499-533
+web/src/workspace/community.css
+  s_cf05011a651109::t_f028020b1a021d 247-248,253-257,260,262,264,268-270,273-274,277-279,294-296,298-305
+web/src/workspace/workbench.css
+  s_cf05011a651109::t_c46f8e20463eb3 12,66,468,476-478,487,494,502-503,508-509,512,577-645
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "5660dd4eb675745b51b017441af668625fde967b",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
