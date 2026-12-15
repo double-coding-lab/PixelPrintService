@@ -48,6 +48,8 @@ test(
       figmaUrl: 'https://www.figma.com/design/example?node-id=1-2',
       collaboratorUserIds: ['tester', 'alice', 'bob'],
       sessionId: 's' + i,
+      timelineSeq: 2,
+      canRename: true,
       workspaceId: 'w',
       workspaceName: '出行产品',
       target: ['h5', 'rn'][i % 2],
@@ -63,16 +65,28 @@ test(
         localStorage.setItem('pixelprint.recent-sessions.v1:tester', JSON.stringify(rows)),
       sessions,
     );
+    let simulateRename = false;
     await page.route(
       '**/*',
       async (route: {
-        request: () => { url: () => string };
+        request: () => {
+          url: () => string;
+          method: () => string;
+          postDataJSON: () => { name: string };
+        };
         fulfill: (options: Record<string, unknown>) => Promise<void>;
       }) => {
         const url = new URL(route.request().url());
         if (url.pathname === '/auth/me')
           return route.fulfill({ json: { userId: 'tester', name: '小明', provider: 'local' } });
         const path = url.pathname.replace(/^\/api\/d2c/, '');
+        if (simulateRename && path === '/sessions/s0') {
+          const patch = route.request().method() === 'PATCH';
+          const name = patch ? route.request().postDataJSON().name : '快照新标题';
+          return route.fulfill({
+            json: { success: true, data: { ...sessions[0], name, timelineSeq: patch ? 5 : 3 } },
+          });
+        }
         if (path === '/versions' || path === '/plaza/sessions') {
           const data = { rows: [], items: [], total: 0, page: 1, pageSize: 12 };
           return route.fulfill({ json: { success: true, data, rows: [], total: 0 } });
@@ -232,6 +246,13 @@ test(
     await modal.getByRole('button', { name: '取消' }).click();
     await modal.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 1440, height: 900 });
+    simulateRename = true;
+    await page.addInitScript(`
+      window.EventSource = class extends EventTarget {
+        constructor() { super(); window.sessionStream = this; }
+        close() { if (window.sessionStream === this) delete window.sessionStream; }
+      };
+    `);
     await page.goto('http://localhost/workbench/w/sessions/s0');
     await page
       .locator('.session-heading .wb-portrait')
@@ -255,6 +276,29 @@ test(
       ),
     );
     await page.locator('.session-heading .session-design-link').waitFor();
+    const activeTitle = page.locator('.item-list [aria-current="page"] .session-title-text');
+    await activeTitle.filter({ hasText: '快照新标题' }).waitFor();
+    await page.waitForFunction('!!window.sessionStream');
+    const emitTitle = (seq: number, name: string) =>
+      page.evaluate(
+        (data: string) => {
+          (window as unknown as { sessionStream: EventTarget }).sessionStream.dispatchEvent(
+            new MessageEvent('session_changed', { data }),
+          );
+        },
+        JSON.stringify({ sessionId: 's0', seq, kind: 'session_changed', data: { name } }),
+      );
+    await emitTitle(4, '自动命名');
+    await activeTitle.filter({ hasText: '自动命名' }).waitFor();
+    await page.locator('.session-name-button').click();
+    const input = page.locator('.session-name-edit input');
+    await input.fill('手动改名');
+    await input.press('Enter');
+    await activeTitle.filter({ hasText: '手动改名' }).waitFor();
+    await emitTitle(4, '迟到的旧标题');
+    await page.getByRole('button', { name: '刷新会话列表' }).first().click();
+    await activeTitle.filter({ hasText: '手动改名' }).waitFor();
+    assert.equal(await page.locator('.session-name-button').innerText(), '手动改名');
     await page.getByRole('button', { name: '打开工作台菜单' }).click();
     await side.waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');
@@ -293,6 +337,7 @@ test(
     await back.click();
     await page.locator('button.wb-row').first().waitFor();
     assert.equal(new URL(page.url()).pathname, '/workbench');
+    await page.locator('.wb-recent strong').filter({ hasText: '手动改名' }).waitFor();
     assert.ok(await side.isVisible());
     assert.deepEqual(errors, []);
   },

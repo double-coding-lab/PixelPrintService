@@ -17,8 +17,6 @@ import { useConfirm } from './components/useConfirm';
 import WorkspaceSwitcher from './workspace/WorkspaceSwitcher';
 import ActiveSessions from './workspace/ActiveSessions';
 import RecentSessions from './workspace/RecentSessions';
-import { recentSessionActor } from './workspace/recentSessionActor';
-import { rememberSession } from './workspace/recentSessionHistory';
 import WorkspacePanel from './workspace/WorkspacePanel';
 import { SessionMigrationNavigation } from './workspace/SessionMigration';
 
@@ -167,12 +165,8 @@ function App() {
     if (works.active || !selection.sessionId) return;
     const controller = new AbortController();
     /** 即使原工作区已失权，仍按会话自身的授权读取结果修正旧深链。 */
-    const actor = recentSessionActor(controller.signal).catch(() => undefined);
     void data<Session>(`/sessions/${id(selection.sessionId)}`, { signal: controller.signal }).then(
       (session) => {
-        void actor.then((value) => {
-          if (!controller.signal.aborted && value) rememberSession(value, session);
-        });
         if (controller.signal.aborted || session.workspaceId === selection.workspaceId) return;
         setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId });
       },

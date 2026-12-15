@@ -96,3 +96,19 @@ export function removeRecentSession(actor: string, sessionId?: string) {
     sessionId ? readRecentSessions(actor).filter((row) => row.sessionId !== sessionId) : [],
   );
 }
+
+/** 改名只更新已有记录，不改变打开时间、排序或恢复已清除的记录。 */
+export function renameRecentSession(
+  actor: string,
+  sessionId: string,
+  workspaceId: string,
+  name: string,
+) {
+  const rows = readRecentSessions(actor);
+  const row = rows.find((item) => item.sessionId === sessionId && item.workspaceId === workspaceId);
+  if (!row || row.name === name) return;
+  save(
+    actor,
+    rows.map((item) => (item === row ? { ...item, name: name.slice(0, 200) } : item)),
+  );
+}

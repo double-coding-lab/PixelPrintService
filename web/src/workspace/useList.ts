@@ -24,11 +24,6 @@ export function useList<T>(path: string) {
     ...state,
     number,
     setNumber,
-    updateRow: (matches: (row: T) => boolean, patch: Partial<T>) =>
-      setState((current) => ({
-        ...current,
-        rows: current.rows.map((row) => (matches(row) ? { ...row, ...patch } : row)),
-      })),
     reload: () => setRefresh((value) => value + 1),
     first: () => {
       setNumber(1);

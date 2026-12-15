@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Radio, Skeleton } from 'antd';
 import { data, errorMessage, id } from './api';
-import { useList } from './useList';
+import { useSessionList } from './useSessionTitle';
 import { useConfirm } from '../components/useConfirm';
 import SessionPanel from './SessionPanel';
 import type { Credential, Session, Target, Workspace } from './types';
@@ -44,7 +44,7 @@ export default function WorkspacePanel({
   const { message } = App.useApp();
   const confirm = useConfirm();
   const path = `/workspaces/${id(workspaceId)}`;
-  const list = useList<Session>(`${path}/sessions`);
+  const list = useSessionList(`${path}/sessions`);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -519,7 +519,7 @@ export default function WorkspacePanel({
               if (destinationId === workspaceId) list.first();
               onOpenSession(destinationId, forkId);
             }}
-            onNameChange={(id, name) => list.updateRow((row) => row.sessionId === id, { name })}
+            onNameChange={list.updateTitle}
           />
         ) : (
           <div className="workspace-empty" aria-busy={list.loading || !workspace}>

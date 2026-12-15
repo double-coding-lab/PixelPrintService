@@ -1,3 +1,4 @@
+import { useSessionTitle, type SessionTitle } from './useSessionTitle';
 import SessionPeople from './SessionPeople';
 import DesignToolIcon from '../components/DesignToolIcon';
 import ActionMenu from '../components/ActionMenu';
@@ -134,13 +135,14 @@ export default function SessionPanel({
   onBusy: (busy: boolean) => void;
   blocked?: boolean;
   onOpenSession?: (workspaceId: string, sessionId: string) => void;
-  onNameChange?: (sessionId: string, name: string) => void;
+  onNameChange?: (title: SessionTitle) => void;
 }) {
   const migrationNavigation = useContext(SessionMigrationNavigation);
   const followMigration = useRef(migrationNavigation?.follow);
   followMigration.current = migrationNavigation?.follow;
   const migrationPending = useRef(false);
   const [session, setSession] = useState<Session | null>(null);
+  useSessionTitle(session, sessionId, workspaceId, onNameChange);
   const [loadedSessionId, setLoadedSessionId] = useState('');
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
   const [hasEarlier, setHasEarlier] = useState(false);
@@ -176,8 +178,7 @@ export default function SessionPanel({
         method: 'PATCH',
         body: JSON.stringify({ name: nameDraft.trim() }),
       });
-      setSession((current) => (current ? { ...current, name: result.name } : current));
-      onNameChange?.(sessionId, result.name);
+      setSession((current) => mergeSessionSnapshot(current, result, sessionId));
       setEditingName(false);
     } catch (reason) {
       setNameError(errorMessage(reason));
@@ -513,7 +514,6 @@ export default function SessionPanel({
               return;
             }
             setSession((current) => applySessionEvent(current, entry));
-            if (typeof entry.data.name === 'string') onNameChange?.(sessionId, entry.data.name);
             return;
           }
           if (entry.kind === 'stage' && entry.data.action === 'message_queue')

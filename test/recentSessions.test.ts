@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   readRecentSessions,
   rememberSession,
+  renameRecentSession,
   removeRecentSession,
 } from '../web/src/workspace/recentSessionHistory';
 
@@ -51,7 +52,17 @@ test('recent history deduplicates, orders, limits, isolates accounts and project
   assert.doesNotMatch([...values.values()].join(''), /DO_NOT_PERSIST|secret/);
   assert.deepEqual(readRecentSessions('bob'), []);
   rememberSession('bob', initial[0], 31);
+  const before = readRecentSessions('alice');
+  renameRecentSession('alice', initial[0].sessionId, initial[0].workspaceId, '新标题');
+  assert.deepEqual(
+    readRecentSessions('alice'),
+    before.map((row) =>
+      row.sessionId === initial[0].sessionId ? { ...row, name: '新标题' } : row,
+    ),
+  );
+  assert.equal(readRecentSessions('bob')[0].name, initial[0].name);
   removeRecentSession('alice');
+  renameRecentSession('alice', initial[0].sessionId, initial[0].workspaceId, '清空后的标题');
   assert.deepEqual(readRecentSessions('alice'), []);
   assert.equal(readRecentSessions('bob').length, 1);
   removeRecentSession('bob', initial[0].sessionId);

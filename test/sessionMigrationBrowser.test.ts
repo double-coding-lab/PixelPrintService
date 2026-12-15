@@ -329,6 +329,7 @@ test(
     // 上一场景已验证草稿保留；此场景清除其缓存，单独验证迟到定位不覆盖后续导航。
     await page.evaluate(() => localStorage.clear());
     await page.goto(`${base}/workbench/source/sessions/keep-id`);
+    await page.getByRole('button', { name: '打开工作台菜单' }).click();
     await page.getByRole('button', { name: '作品库', exact: true }).click();
     await page.waitForURL('**/works');
     await page.waitForTimeout(500);
