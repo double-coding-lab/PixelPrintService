@@ -1,3 +1,4 @@
+import Icon from './components/Icon';
 import SessionSearch from './workspace/SessionSearch';
 import './components/actionMenu.css';
 import './workspace/sessionResources.css';
@@ -212,175 +213,174 @@ function App() {
     await navigation.current?.navigate({ view, versionId, resourceId });
   }
 
-  if (!works.active && !selection.workspaceId)
-    return (
-      <Workbench
-        busy={busy}
-        onBusy={changeBusy}
-        onHome={openHome}
-        onSelect={select}
-        onCreate={(workspaceId) => {
-          setCreateIn(workspaceId);
-          void select(workspaceId);
-        }}
-        onWorks={() => void openWorks()}
-        onPlaza={() => void openWorks('', 'plaza')}
-      />
-    );
-
   return (
-    <main className={works.active ? 'app-shell' : 'app-shell wb-detail'}>
-      <header className="app-header">
-        <div className="header-leading">
-          <a
-            href="/"
-            className="brand"
-            aria-disabled={busy || undefined}
-            onClick={(event) => void openHome(event)}
-            aria-label="返回首页"
-          >
-            <img
-              className="brand-logo"
-              src="/assets/pixelprint-logo.png"
-              width="140"
-              height="35"
-              alt=""
-            />
-          </a>
-          <nav className="primary-navigation" aria-label="主导航">
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={!works.active ? 'page' : undefined}
-              onClick={() => void select('')}
-            >
-              工作台
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={works.active && works.view === 'works' ? 'page' : undefined}
-              onClick={() => void openWorks()}
-            >
-              作品库
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={
-                works.active && (works.view === 'plaza' || works.view === 'my-works')
-                  ? 'page'
-                  : undefined
-              }
-              onClick={() => void openWorks('', 'plaza')}
-            >
-              广场
-            </button>
-          </nav>
-          {!works.active && (
-            <WorkspaceSwitcher
-              selected={selection.workspaceId}
-              onSelect={(workspaceId) => select(workspaceId)}
-              blocked={busy}
-              onBusy={changeBusy}
-              onDeleted={(workspaceId) => {
-                if (selection.workspaceId === workspaceId) navigate('');
-              }}
-            />
-          )}
-        </div>
-        <div className="header-actions">
-          <SessionSearch
-            blocked={busy}
-            currentSessionId={!works.active ? selection.sessionId : ''}
-            onSelect={select}
-          />
-          <RecentSessions
-            blocked={busy}
-            currentSessionId={!works.active ? selection.sessionId : ''}
-            onSelect={select}
-          />
-          <ActiveSessions
-            blocked={busy}
-            currentSessionId={!works.active ? selection.sessionId : ''}
-            onSelect={select}
-          />
-          <CredentialSettings />
-          <ModelCredentialSettings />
-          <TeamSettings />
-          <AccountMenu />
-        </div>
-      </header>
-      <div className="app-layout">
-        {works.active ? (
-          works.view === 'plaza' || works.view === 'my-works' ? (
-            <div className="plaza-layout">
-              <CommunityPanel
-                key={works.view}
-                kind={works.view}
-                plazaScope={plazaScope}
-                onScopeChange={setPlazaScope}
-                onKindChange={(kind) => void openWorks('', kind)}
-                navigationDisabled={busy}
-                resourceId={works.resourceId}
-                onDirty={setDirty}
-                onBusy={changeBusy}
-                onSelect={(value) => void openWorks('', works.view, value)}
-                onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
-                onDeleted={
-                  works.view === 'my-works'
-                    ? () => void navigation.current?.navigate({ view: 'my-works' }, true, true)
-                    : undefined
-                }
-              />
+    <Workbench
+      page={
+        works.active
+          ? works.view === 'works'
+            ? 'works'
+            : 'plaza'
+          : selection.workspaceId
+            ? 'detail'
+            : 'home'
+      }
+      busy={busy}
+      onBusy={changeBusy}
+      onHome={openHome}
+      onSelect={select}
+      onCreate={(workspaceId) => {
+        setCreateIn(workspaceId);
+        void select(workspaceId);
+      }}
+      onWorks={() => void openWorks()}
+      onPlaza={() => void openWorks('', 'plaza')}
+    >
+      {(backLabel) => (
+        <div className={works.active ? 'app-shell wb-library' : 'app-shell wb-detail'}>
+          <header className="app-header">
+            <div className="header-leading">
+              {!works.active && (
+                <button
+                  type="button"
+                  className="brand wb-back-to-sessions"
+                  title={backLabel}
+                  aria-label={backLabel}
+                  disabled={busy}
+                  onClick={() => void select('')}
+                >
+                  <Icon name="arrow" />
+                  <img
+                    className="brand-logo"
+                    src="/assets/pixelprint-logo.png"
+                    alt="PixelPrint"
+                    width="120"
+                    height="30"
+                  />
+                </button>
+              )}
+              {!works.active && (
+                <button
+                  type="button"
+                  className="icon-button wb-menu-toggle"
+                  aria-label="打开工作台菜单"
+                  title="工作台菜单"
+                  popoverTarget="workbench-navigation"
+                >
+                  <Icon name="panels" />
+                </button>
+              )}
+              {!works.active && (
+                <WorkspaceSwitcher
+                  selected={selection.workspaceId}
+                  onSelect={(workspaceId) => select(workspaceId)}
+                  blocked={busy}
+                  onBusy={changeBusy}
+                  onDeleted={(workspaceId) => {
+                    if (selection.workspaceId === workspaceId) navigate('');
+                  }}
+                />
+              )}
             </div>
-          ) : (
-            <div className="library-layout">
-              <WorksPanel
-                versionId={works.versionId}
-                onSelect={(value) => void openWorks(value)}
-                onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
+            <div className="header-actions">
+              <SessionSearch
+                blocked={busy}
+                currentSessionId={!works.active ? selection.sessionId : ''}
+                onSelect={select}
               />
+              <RecentSessions
+                blocked={busy}
+                currentSessionId={!works.active ? selection.sessionId : ''}
+                onSelect={select}
+              />
+              <ActiveSessions
+                blocked={busy}
+                currentSessionId={!works.active ? selection.sessionId : ''}
+                onSelect={select}
+              />
+              {!works.active && (
+                <>
+                  <CredentialSettings />
+                  <ModelCredentialSettings />
+                  <TeamSettings />
+                </>
+              )}
+              <AccountMenu />
             </div>
-          )
-        ) : (
-          <SessionMigrationNavigation.Provider
-            value={{
-              prepare: prepareSessionMigration,
-              follow: (session) =>
-                setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId }),
-              complete: (session) => {
-                void navigation.current?.navigate(
-                  {
-                    view: 'workbench',
-                    workspaceId: session.workspaceId,
-                    sessionId: session.sessionId,
+          </header>
+          <div className="app-layout">
+            {works.active ? (
+              works.view === 'plaza' || works.view === 'my-works' ? (
+                <div className="plaza-layout">
+                  <CommunityPanel
+                    key={works.view}
+                    kind={works.view}
+                    plazaScope={plazaScope}
+                    onScopeChange={setPlazaScope}
+                    onKindChange={(kind) => void openWorks('', kind)}
+                    navigationDisabled={busy}
+                    resourceId={works.resourceId}
+                    onDirty={setDirty}
+                    onBusy={changeBusy}
+                    onSelect={(value) => void openWorks('', works.view, value)}
+                    onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
+                    onDeleted={
+                      works.view === 'my-works'
+                        ? () => void navigation.current?.navigate({ view: 'my-works' }, true, true)
+                        : undefined
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="library-layout">
+                  <WorksPanel
+                    versionId={works.versionId}
+                    onSelect={(value) => void openWorks(value)}
+                    onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
+                  />
+                </div>
+              )
+            ) : (
+              <SessionMigrationNavigation.Provider
+                value={{
+                  prepare: prepareSessionMigration,
+                  follow: (session) =>
+                    setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId }),
+                  complete: (session) => {
+                    void navigation.current?.navigate(
+                      {
+                        view: 'workbench',
+                        workspaceId: session.workspaceId,
+                        sessionId: session.sessionId,
+                      },
+                      true,
+                      true,
+                    );
                   },
-                  true,
-                  true,
-                );
-              },
-            }}
-          >
-            <WorkspacePanel
-              key={selection.workspaceId}
-              initialCreate={createIn === selection.workspaceId}
-              workspaceId={selection.workspaceId}
-              sessionId={selection.sessionId}
-              onSelect={(sessionId, replace) => select(selection.workspaceId, sessionId, replace)}
-              onOpenSession={select}
-              onBack={() => void select('')}
-              onDirty={setDirty}
-              onBusy={changeBusy}
-              blocked={busy}
-              onDeleted={(sessionId) => {
-                if (selection.sessionId === sessionId) navigate(selection.workspaceId);
-              }}
-            />
-          </SessionMigrationNavigation.Provider>
-        )}
-      </div>
-    </main>
+                }}
+              >
+                <WorkspacePanel
+                  key={selection.workspaceId}
+                  initialCreate={createIn === selection.workspaceId}
+                  workspaceId={selection.workspaceId}
+                  sessionId={selection.sessionId}
+                  onSelect={(sessionId, replace) =>
+                    select(selection.workspaceId, sessionId, replace)
+                  }
+                  onOpenSession={select}
+                  onBack={() => void select('')}
+                  onDirty={setDirty}
+                  onBusy={changeBusy}
+                  blocked={busy}
+                  onDeleted={(sessionId) => {
+                    if (selection.sessionId === sessionId) navigate(selection.workspaceId);
+                  }}
+                />
+              </SessionMigrationNavigation.Provider>
+            )}
+          </div>
+        </div>
+      )}
+    </Workbench>
   );
 }
 

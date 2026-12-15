@@ -33,6 +33,8 @@ type Row = Omit<ActiveSessionSummary, 'status' | 'runId'> & {
   collaboratorUserIds?: string[];
 };
 type Props = {
+  page: 'home' | 'detail' | 'works' | 'plaza';
+  children: (backLabel: string) => React.ReactNode;
   busy: boolean;
   onBusy: (busy: boolean) => void;
   onHome: React.MouseEventHandler<HTMLAnchorElement>;
@@ -249,6 +251,8 @@ function SessionTable({
 }
 
 export default function Workbench({
+  page,
+  children,
   busy,
   onBusy,
   onHome,
@@ -284,7 +288,7 @@ export default function Workbench({
       observer.disconnect();
       el.removeEventListener('scroll', measure);
     };
-  }, [recent, folders, keyword]);
+  }, [recent, folders, keyword, page]);
   function slide(direction: number) {
     const el = strip.current;
     if (el)
@@ -297,6 +301,7 @@ export default function Workbench({
   const entry = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (page !== 'home') return;
     const controller = new AbortController();
     void recentSessionActor(controller.signal)
       .then((user) => {
@@ -320,7 +325,7 @@ export default function Workbench({
       entry.current?.abort();
       window.removeEventListener('keydown', shortcut);
     };
-  }, []);
+  }, [page]);
   useEffect(() => {
     if (!actor) return;
     const update = () => setRecent(readRecentSessions(actor).slice(0, 10));
@@ -353,12 +358,15 @@ export default function Workbench({
       if (!controller.signal.aborted) setOpening(false);
     }
   }
-  function show(scope?: WorkspaceScope) {
+  async function show(scope?: WorkspaceScope) {
+    if (page !== 'home' && !(await onSelect(''))) return;
     setQuery('');
     setError('');
     setFolders(scope !== undefined);
     directory.setWorkspaceScope(scope ?? 'all');
   }
+  const detail = page === 'detail';
+
   const spaces: [WorkspaceScope, string][] = [
     ['personal', '个人空间'],
     ...directory.teams.map((t): [WorkspaceScope, string] => [
@@ -369,8 +377,13 @@ export default function Workbench({
   const blocked = busy || opening;
   const shortcuts = { blocked, currentSessionId: '', onSelect };
   return (
-    <main className="wb">
-      <aside className="wb-side">
+    <main className={detail ? 'wb wb-collapsed' : 'wb'}>
+      <aside
+        key={detail ? 'overlay' : 'fixed'}
+        className="wb-side"
+        id="workbench-navigation"
+        popover={detail ? 'auto' : undefined}
+      >
         <a href="/" onClick={onHome} aria-label="返回首页">
           <img
             className="wb-logo"
@@ -383,17 +396,25 @@ export default function Workbench({
         <nav aria-label="主导航">
           <button
             disabled={blocked}
-            aria-current={!folders ? 'page' : undefined}
+            aria-current={detail || (page === 'home' && !folders) ? 'page' : undefined}
             onClick={() => show()}
           >
             <Icon name="home" />
             工作台
           </button>
-          <button disabled={blocked} onClick={onWorks}>
+          <button
+            aria-current={page === 'works' ? 'page' : undefined}
+            disabled={blocked}
+            onClick={onWorks}
+          >
             <Icon name="layers" />
             作品库
           </button>
-          <button disabled={blocked} onClick={onPlaza}>
+          <button
+            aria-current={page === 'plaza' ? 'page' : undefined}
+            disabled={blocked}
+            onClick={onPlaza}
+          >
             <Icon name="compass" />
             广场
           </button>
@@ -402,7 +423,9 @@ export default function Workbench({
           <button
             disabled={blocked}
             onClick={() => show('all')}
-            aria-current={folders && directory.workspaceScope === 'all' ? 'page' : undefined}
+            aria-current={
+              page === 'home' && folders && directory.workspaceScope === 'all' ? 'page' : undefined
+            }
           >
             我的工作区 <Icon name="chevron" />
           </button>
@@ -411,7 +434,11 @@ export default function Workbench({
               key={scope}
               title={label}
               disabled={blocked}
-              aria-current={folders && directory.workspaceScope === scope ? 'page' : undefined}
+              aria-current={
+                page === 'home' && folders && directory.workspaceScope === scope
+                  ? 'page'
+                  : undefined
+              }
               onClick={() => show(scope)}
             >
               <Icon name="folder" />
@@ -419,85 +446,91 @@ export default function Workbench({
             </button>
           ))}
         </div>
-        <footer>
-          <TeamSettings sidebar />
-          <CredentialSettings />
-          <ModelCredentialSettings />
-        </footer>
+        {!detail && (
+          <footer>
+            <TeamSettings sidebar />
+            <CredentialSettings />
+            <ModelCredentialSettings />
+          </footer>
+        )}
       </aside>
-      <div className="wb-content">
-        <header className="wb-tools">
-          <label>
-            <Icon name="search" />
-            <input
-              ref={search}
-              type="search"
-              aria-label="搜索会话"
-              placeholder="搜索会话"
-              value={query}
-              maxLength={100}
-              onChange={(e) => {
-                setFolders(false);
-                setQuery(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setQuery('');
-              }}
-            />
-            <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
-          </label>
+      {page !== 'home' ? (
+        children(folders ? '返回工作区列表' : '返回会话列表')
+      ) : (
+        <div className="wb-content">
+          <header className="wb-tools">
+            <label>
+              <Icon name="search" />
+              <input
+                ref={search}
+                type="search"
+                aria-label="搜索会话"
+                placeholder="搜索会话"
+                value={query}
+                maxLength={100}
+                onChange={(e) => {
+                  setFolders(false);
+                  setQuery(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setQuery('');
+                }}
+              />
+              <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+            </label>
 
-          <ActiveSessions {...shortcuts} />
-          <AccountMenu />
-        </header>
-        {error && <Alert type="error" title={error} closable onClose={() => setError('')} />}
-        <div className="wb-heading">
-          <h1>{folders ? '我的工作区' : keyword ? '查找会话' : '最近打开'}</h1>
-          {!folders && !keyword && <RecentSessions {...shortcuts} />}
-          {!folders && !keyword && recent.length > 3 && (
-            <div className="wb-slide">
-              <button aria-label="上一组会话" disabled={edges.start} onClick={() => slide(-1)}>
-                <Icon name="arrow" />
-              </button>
-              <button aria-label="下一组会话" disabled={edges.end} onClick={() => slide(1)}>
-                <Icon name="arrow" />
-              </button>
-            </div>
-          )}
-          <WorkspaceSwitcher
-            selected=""
-            startSession
-            blocked={blocked}
-            onSelect={onCreate}
-            onBusy={onBusy}
-            onDeleted={() => {}}
-          />
-        </div>
-        {folders ? (
-          <WorkspaceHome
-            disabled={blocked}
-            onBusy={onBusy}
-            onSelect={(w) => void onSelect(w)}
-            onCreate={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
-          />
-        ) : (
-          <>
-            {!keyword && (
-              <div className="wb-recent" ref={strip}>
-                {recent.map((row) => (
-                  <button key={row.sessionId} disabled={blocked} onClick={() => void enter(row)}>
-                    <Cover row={row} />
-                    <strong>{row.name}</strong>
-                    <time>{time(row.openedAt)}</time>
-                  </button>
-                ))}
-                {!recent.length && <p>打开过的会话会在这里显示。</p>}
+            <ActiveSessions {...shortcuts} />
+            <AccountMenu />
+          </header>
+          {error && <Alert type="error" title={error} closable onClose={() => setError('')} />}
+          <div className="wb-heading">
+            <h1>{folders ? '我的工作区' : keyword ? '查找会话' : '最近打开'}</h1>
+            {!folders && !keyword && <RecentSessions {...shortcuts} />}
+            {!folders && !keyword && recent.length > 3 && (
+              <div className="wb-slide">
+                <button aria-label="上一组会话" disabled={edges.start} onClick={() => slide(-1)}>
+                  <Icon name="arrow" />
+                </button>
+                <button aria-label="下一组会话" disabled={edges.end} onClick={() => slide(1)}>
+                  <Icon name="arrow" />
+                </button>
               </div>
             )}
-            <SessionTable key={keyword} query={keyword} busy={blocked} enter={enter} />
-          </>
-        )}
-      </div>
+            <WorkspaceSwitcher
+              selected=""
+              startSession
+              blocked={blocked}
+              onSelect={onCreate}
+              onBusy={onBusy}
+              onDeleted={() => {}}
+            />
+          </div>
+          {folders ? (
+            <WorkspaceHome
+              disabled={blocked}
+              onBusy={onBusy}
+              onSelect={(w) => void onSelect(w)}
+              onCreate={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
+            />
+          ) : (
+            <>
+              {!keyword && (
+                <div className="wb-recent" ref={strip}>
+                  {recent.map((row) => (
+                    <button key={row.sessionId} disabled={blocked} onClick={() => void enter(row)}>
+                      <Cover row={row} />
+                      <strong>{row.name}</strong>
+                      <time>{time(row.openedAt)}</time>
+                    </button>
+                  ))}
+                  {!recent.length && <p>打开过的会话会在这里显示。</p>}
+                </div>
+              )}
+              <SessionTable key={keyword} query={keyword} busy={blocked} enter={enter} />
+            </>
+          )}
+        </div>
+      )}
     </main>
   );
 }

@@ -196,7 +196,7 @@ body .create-button:active:not(:disabled) {
   color: var(--accent);
   background: #ebf1ff;
 }
-.app-shell :is(.community-category-nav, .plaza-navigation) button[aria-current='page'] {
+.app-shell .plaza-navigation button[aria-current='page'] {
   background: #e4edff;
   color: var(--accent-strong);
   border-color: transparent;

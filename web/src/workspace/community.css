@@ -244,40 +244,39 @@
   align-items: center;
   gap: 16px;
   margin-bottom: 20px;
-  border-bottom: 1px solid #e3e7ee;
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 .community-category-nav {
   display: flex;
-  flex: 1;
   align-items: center;
-  min-width: 0;
-  gap: 16px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.community-category-nav::-webkit-scrollbar {
-  display: none;
+  padding: 3px;
+  gap: 3px;
+  max-width: 100%;
+  background: #edf0f6;
+  border-radius: 11px;
 }
 .community-category-nav > button {
-  flex-shrink: 0;
-  padding: 12px 0;
+  padding: 6px clamp(8px, 1vw, 16px);
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
+  border-radius: 8px;
   background: transparent;
-  color: #78818e;
+  color: #58657c;
   font-size: 13px;
   line-height: 20px;
   white-space: nowrap;
-  box-shadow: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
 }
 .community-category-nav > button:not(:disabled):hover {
-  color: #426ec9;
-  background: transparent;
+  color: var(--accent-strong);
+  background: #ffffff90;
 }
 .community-category-nav > button[aria-current='page'] {
-  border-bottom-color: #426ec9;
-  color: #365b9d;
+  background: white;
+  box-shadow: 0 1px 4px #18295816;
+  color: var(--accent-strong);
   font-weight: 600;
 }
 .community-category-nav > button:disabled {
@@ -292,9 +291,18 @@
   white-space: nowrap;
 }
 @media (max-width: 480px) {
-  .community-collection-toolbar,
+  .community-collection-toolbar {
+    gap: 8px;
+  }
   .community-category-nav {
-    gap: 12px;
+    width: 100%;
+  }
+  .community-category-nav > button {
+    flex: 1;
+    padding-inline: 3px;
+  }
+  .community-collection-meta {
+    margin-left: auto;
   }
   .community-category-nav > button {
     font-size: 12px;

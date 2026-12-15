@@ -9,7 +9,7 @@
   color: var(--ink);
   font-size: 14px;
 }
-.wb .icon {
+.wb-content .icon {
   width: 20px;
   height: 20px;
   flex: none;
@@ -63,6 +63,7 @@
   font-weight: 600;
 }
 .wb-side .icon {
+  flex: none;
   width: 18px;
   height: 18px;
 }
@@ -464,7 +465,7 @@ button.wb-row:focus-visible {
   .wb {
     display: block;
   }
-  .wb-side {
+  .wb-side:not([popover]) {
     display: grid;
     position: static;
     height: auto;
@@ -472,9 +473,9 @@ button.wb-row:focus-visible {
     gap: 8px;
     padding: 10px 14px;
   }
-  .wb-side nav,
-  .wb-side footer,
-  .wb-spaces {
+  .wb-side:not([popover]) nav,
+  .wb-side:not([popover]) footer,
+  .wb-side:not([popover]) .wb-spaces {
     display: flex;
     align-items: center;
     overflow: auto;
@@ -483,14 +484,14 @@ button.wb-row:focus-visible {
     padding: 0;
     border: 0;
   }
-  .wb-side nav {
+  .wb-side:not([popover]) nav {
     justify-content: flex-end;
   }
   .wb-logo {
     width: 100px;
     margin: 0;
   }
-  .wb-side :is(nav, footer, .wb-spaces) button {
+  .wb-side:not([popover]) :is(nav, footer, .wb-spaces) button {
     flex: none;
     width: auto;
     padding: 0 9px;
@@ -498,17 +499,17 @@ button.wb-row:focus-visible {
     gap: 5px;
     font-size: 13px;
   }
-  .wb-side nav .icon,
-  .wb-side footer .icon,
+  .wb-side:not([popover]) nav .icon,
+  .wb-side:not([popover]) footer .icon,
   .wb-spaces button:first-child .icon,
   .wb-tools kbd {
     display: none;
   }
-  .wb-side footer,
-  .wb-spaces {
+  .wb-side:not([popover]) footer,
+  .wb-side:not([popover]) .wb-spaces {
     grid-column: 1/-1;
   }
-  .wb-side footer {
+  .wb-side:not([popover]) footer {
     position: fixed;
     bottom: 0;
     left: 0;
@@ -571,5 +572,74 @@ button.wb-row:focus-visible {
   }
   .wb-type .icon {
     display: none;
+  }
+}
+
+.wb > .app-shell {
+  min-width: 0;
+}
+.wb-library > .app-header {
+  justify-content: flex-end;
+}
+.wb-library .header-leading {
+  display: none;
+}
+
+.wb.wb-collapsed {
+  display: block;
+}
+.wb-menu-toggle {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.wb-menu-toggle:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wb-menu-toggle .icon {
+  width: 18px;
+  height: 18px;
+  transform: scaleX(-1);
+}
+.wb-side[popover] {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(240px, 85vw);
+  margin: 0;
+  border: 0;
+  color: var(--ink);
+  box-shadow: 8px 0 30px #14234c1c;
+}
+.wb-side[popover]:not(:popover-open) {
+  display: none;
+}
+.wb-side[popover]::backdrop {
+  background: rgb(20 32 60 / 14%);
+}
+
+.wb-detail .wb-back-to-sessions {
+  flex: none;
+  gap: 6px;
+  border-radius: 6px;
+  color: var(--soft);
+}
+.wb-detail .wb-back-to-sessions .icon {
+  width: 16px;
+  height: 16px;
+  transform: rotate(180deg);
+}
+.wb-detail .wb-back-to-sessions:hover:not(:disabled) {
+  color: var(--blue);
+}
+.wb-detail .wb-back-to-sessions .brand-logo {
+  width: 120px;
+}
+@media (max-width: 540px) {
+  .app-shell.wb-detail .app-header .workspace-switcher-trigger {
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
 }

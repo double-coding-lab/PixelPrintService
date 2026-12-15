@@ -73,6 +73,10 @@ test(
         if (url.pathname === '/auth/me')
           return route.fulfill({ json: { userId: 'tester', name: '小明', provider: 'local' } });
         const path = url.pathname.replace(/^\/api\/d2c/, '');
+        if (path === '/versions' || path === '/plaza/sessions') {
+          const data = { rows: [], items: [], total: 0, page: 1, pageSize: 12 };
+          return route.fulfill({ json: { success: true, data, rows: [], total: 0 } });
+        }
         if (path === '/workbench' || path === '/workbench/w/sessions/s0')
           return route.fulfill({
             contentType: 'text/html',
@@ -166,7 +170,8 @@ test(
     const visibleRows = await page
       .locator('button.wb-row')
       .evaluateAll(
-        (rows) => rows.filter((row) => row.getBoundingClientRect().bottom <= innerHeight).length,
+        (rows: Element[]) =>
+          rows.filter((row) => row.getBoundingClientRect().bottom <= innerHeight).length,
       );
     assert.ok(visibleRows >= 5, '首屏完整显示至少五条会话，实际 ' + visibleRows);
     await page.setViewportSize({ width: 1440, height: 950 });
@@ -196,8 +201,21 @@ test(
     await page.locator('button.wb-row').filter({ hasText: '酒店' }).waitFor();
     assert.equal(await page.locator('button.wb-row').count(), 1);
     await search.fill('');
+    const side = page.locator('.wb-side');
+    for (const label of ['作品库', '广场']) {
+      await side.getByRole('button', { name: label, exact: true }).click();
+      await page.locator(label === '作品库' ? '.library-layout' : '.plaza-layout').waitFor();
+      assert.equal(await side.locator('nav [aria-current="page"]').innerText(), label);
+      assert.equal(await page.locator('.primary-navigation').count(), 0);
+    }
     await page.getByRole('button', { name: '个人空间', exact: true }).click();
-    await page.locator('.workspace-home-row').first().waitFor();
+    const workspaceRow = page.locator('.workspace-home-row').first();
+    await workspaceRow.click();
+    await page.waitForURL('**/workbench/w/sessions/s0');
+    await page.getByRole('button', { name: '返回工作区列表', exact: true }).click();
+    await workspaceRow.waitFor();
+    assert.equal(await side.locator('.wb-spaces [aria-current="page"]').innerText(), '个人空间');
+    assert.equal(await page.locator('.wb-recent').count(), 0);
     await page.getByRole('button', { name: '工作台', exact: true }).click();
     await page.getByRole('button', { name: '新建会话', exact: true }).click();
     await page.locator('.workspace-switcher-panel .list-item').first().click();
@@ -237,6 +255,10 @@ test(
       ),
     );
     await page.locator('.session-heading .session-design-link').waitFor();
+    await page.getByRole('button', { name: '打开工作台菜单' }).click();
+    await side.waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await side.waitFor({ state: 'hidden' });
     await page.screenshot({ path: '.runtime/workbench-detail.png', animations: 'disabled' });
     for (const name of ['刷新', '审查元素', '调试面板', '预览设置', '全屏预览']) {
       await page
@@ -266,6 +288,12 @@ test(
     assert.ok(await page.locator('.session-search-panel .active-session-row:focus').count());
     await page.keyboard.press('Escape');
     await keyword.waitFor({ state: 'hidden' });
+    const back = page.getByRole('button', { name: '返回会话列表', exact: true });
+    assert.ok(await back.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth > 0));
+    await back.click();
+    await page.locator('button.wb-row').first().waitFor();
+    assert.equal(new URL(page.url()).pathname, '/workbench');
+    assert.ok(await side.isVisible());
     assert.deepEqual(errors, []);
   },
 );
