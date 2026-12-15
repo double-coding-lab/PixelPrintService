@@ -1,0 +1,81 @@
+src/functions/d2c/session/active.ts
+  s_cf05011a651109::t_38b9a9fa44d235 127-136,146-150,172-176,189-215
+src/functions/d2c/session/service.ts
+  s_cf05011a651109::t_0a2bb6bb2d73d9 3,584-588
+test/activeSessions.test.ts
+  s_cf05011a651109::t_29f1737bf49588 210,258-260,267-273,336-349
+test/defaultSessionBrowser.test.ts
+  s_cf05011a651109::t_4b867adf156c6d 215,221
+test/designReferenceBrowser.test.ts
+  s_cf05011a651109::t_e06fbbef154053 106
+test/designReferenceRegenerateBrowser.test.ts
+  s_cf05011a651109::t_2840e436984607 89-100
+test/headerInteractionUi.test.ts
+  s_cf05011a651109::t_8baa49970132ee 212
+test/managementBrowser.test.ts
+  s_cf05011a651109::t_4cfa7cceaad146 203,205,207-208,211,214-215
+test/sessionMigrationBrowser.test.ts
+  s_cf05011a651109::t_e0bf1a486ab406 239-242,245,265,269,287,298
+test/sessionUiCompactBrowser.test.ts
+  s_cf05011a651109::t_9d53db4a7742ee 55
+test/sharingFrontendBrowser.test.ts
+  s_cf05011a651109::t_17017150269ab3 65,295-296,310-311,353,375
+test/teamWorkspaceUi.test.ts
+  s_cf05011a651109::t_a30ea9a90c6958 133-135,275,342-346,557-558,564,567,569,579,583,593-594,598-600,602-605,612-619,641-642,657-658,665-666,668-669,680,692,762-763,765
+test/workbenchBrowser.test.ts
+  s_cf05011a651109::t_be0612148fdc65 1-271
+web/index.html
+  s_cf05011a651109::t_beba692b872151 6
+web/public/assets/landing.css
+  s_cf05011a651109::t_ab1c0933ce3f39 1122,1473
+web/public/landing.html
+  s_cf05011a651109::t_038dc66760e9b9 16,25,456
+web/src/components/ActionMenu.tsx
+  s_cf05011a651109::t_5bd16be1a65f6e 6-14,21-27,40-51,67-75,79-86
+web/src/components/DesignToolIcon.tsx
+  s_cf05011a651109::t_b8d272b24902fc 1-20
+web/src/components/Icon.tsx
+  s_cf05011a651109::t_93e8e6870a1228 4-15,17-18
+web/src/main.tsx
+  s_cf05011a651109::t_393501c8b0c6fa 21,24,29,48-49,69,150,215-230,232,242-248,255,346,367,394-406,414-428
+web/src/styles.css
+  s_cf05011a651109::t_114e215ab5c8d0 2-4,7-10,12-17,19-20,40,73-74
+web/src/theme.css
+  s_cf05011a651109::t_ceff71e5c7a682 1-836
+web/src/workspace/AccountMenu.tsx
+  s_cf05011a651109::t_336b2bf79633ac 1,86-100
+web/src/workspace/ActiveSessions.tsx
+  s_cf05011a651109::t_407535872c2b03 197
+web/src/workspace/ConversationRound.tsx
+  s_cf05011a651109::t_d86ca2b4428af5 1,12-22,96-113
+web/src/workspace/CredentialSettings.tsx
+  s_cf05011a651109::t_3199f171071253 1,93-94,98
+web/src/workspace/DesignReferencePanel.tsx
+  s_cf05011a651109::t_0e3744af7f3a4c 2-3,18,32,37-43,47-57,91,126-152,155,174-176
+web/src/workspace/EditWorkspace.tsx
+  s_cf05011a651109::t_f5eba4dcbdcdd6 52,55,74-82
+web/src/workspace/FilesPanel.tsx
+  s_cf05011a651109::t_cfbeb71eaca027 98-125
+web/src/workspace/ForkSession.tsx
+  s_cf05011a651109::t_bf24f28d698373 246
+web/src/workspace/ModelCredentialSettings.tsx
+  s_cf05011a651109::t_37bff027c02750 154-155
+web/src/workspace/PhonePreview.tsx
+  s_cf05011a651109::t_4a79410934a00d 126-127,156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "760586ac56d021676e80416ea1a75d7d20d1e4ad",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
