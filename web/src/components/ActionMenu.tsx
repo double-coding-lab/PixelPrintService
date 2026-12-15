@@ -3,13 +3,28 @@ import { Button, Popover } from 'antd';
 import Icon from './Icon';
 
 /** 收纳低频操作；保留子组件挂载，让已打开的对话框与异步反馈正常完成。 */
-export default function ActionMenu({ label, children }: { label: string; children: ReactNode }) {
+export default function ActionMenu({
+  label,
+  children,
+  compact,
+}: {
+  label: string;
+  compact?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <Popover
       open={open}
+      afterOpenChange={(visible) => {
+        if (visible && trigger.current === document.activeElement)
+          document
+            .getElementById(panelId)
+            ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+            ?.focus();
+      }}
       onOpenChange={setOpen}
       trigger="click"
       placement="bottomRight"
@@ -22,6 +37,18 @@ export default function ActionMenu({ label, children }: { label: string; childre
           className="action-menu-actions"
           aria-label={label}
           onKeyDown={(event) => {
+            if (!event.currentTarget.contains(event.target as Node)) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              const buttons = Array.from(
+                event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+              );
+              const index = buttons.findIndex((el) => el === event.target);
+              if (index < 0) return;
+              event.preventDefault();
+              buttons[
+                (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+              ].focus();
+            }
             if (event.key === 'Escape') {
               event.stopPropagation();
               setOpen(false);
@@ -37,11 +64,26 @@ export default function ActionMenu({ label, children }: { label: string; childre
         ref={trigger}
         size="small"
         className="action-menu-trigger"
+        aria-label={label}
+        title={label}
+        type={compact ? 'text' : 'default'}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
       >
-        {label}
-        <Icon name="chevron" />
+        {compact ? (
+          <Icon name="more" />
+        ) : (
+          <>
+            {label}
+            <Icon name="chevron" />
+          </>
+        )}
       </Button>
     </Popover>
   );

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Alert, Button, Empty, Image, Select, Skeleton, Spin } from 'antd';
+import { Alert, Button, Empty, Image, Select, Skeleton, Spin, Tooltip } from 'antd';
+import Icon from '../components/Icon';
 import type { FileInfo } from './types';
 
 /** 只选正式保存的完整目标根基准，不将切图或运行截图冒充设计原图。 */
@@ -14,7 +15,7 @@ export function designReferenceFiles(files: FileInfo[] = []) {
 }
 
 /** 图片地址只来自现有文件摘要，拒绝脚本、data 和协议相对地址。 */
-function imageUrl(value?: string | null) {
+export function imageUrl(value?: string | null) {
   if (!value || value.startsWith('//')) return undefined;
   if (value.startsWith('/') && !value.includes('\\')) return value;
   try {
@@ -28,29 +29,32 @@ function imageUrl(value?: string | null) {
 }
 
 /** 一份固定修订的原图；切换图片后重新显示加载状态和尺寸。 */
-function ReferenceImage({ file }: { file: FileInfo }) {
+function ReferenceImage({ file, children }: { file: FileInfo; children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [dimensions, setDimensions] = useState('');
   const url = imageUrl(file.url);
-  const node = file.path.match(/root-(\d+)_(\d+)\.png$/);
+  const node = file.path
+    .match(/root-(\d+)_(\d+)\.png$/)
+    ?.slice(1)
+    .join(':');
+  const details = [node && '节点 ' + node, '图片修订 r' + file.revision]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <>
       <div className="design-reference-meta">
-        <div className="design-reference-info">
-          <div className="design-reference-heading">
-            <strong>Figma 原设计稿</strong>
-            {dimensions && <span className="design-reference-dimensions">{dimensions}</span>}
-          </div>
-          <div className="design-reference-details">
-            {node && (
-              <span>
-                节点 {node[1]}:{node[2]}
-              </span>
-            )}
-            <span>图片修订 r{file.revision}</span>
-          </div>
-        </div>
+        <strong>原设计稿</strong>
+        {dimensions && <span className="design-reference-dimensions">{dimensions}</span>}
+        <Tooltip title={details} trigger={['hover', 'focus', 'click']}>
+          <Button
+            type="text"
+            size="small"
+            aria-label={'截图详情，' + details}
+            icon={<Icon name="info" />}
+          />
+        </Tooltip>
+        {children}
       </div>
       {!url || failed ? (
         <Alert
@@ -84,7 +88,7 @@ function ReferenceImage({ file }: { file: FileInfo }) {
             <Image
               src={url}
               referrerPolicy="no-referrer"
-              alt={`原设计稿截图${node ? `，节点 ${node[1]}:${node[2]}` : ''}`}
+              alt={`原设计稿截图${node ? `，节点 ${node}` : ''}`}
               preview={{ mask: '放大查看原图' }}
               onLoad={(event) => {
                 const image = event.target;
@@ -119,32 +123,36 @@ export default function DesignReferencePanel({
   const [error, setError] = useState('');
   const images = designReferenceFiles(files);
   const file = images.find((image) => image.fileId === selected) ?? images[0];
+  const actions = onRegenerate && (
+    <div className="design-reference-actions">
+      <Button
+        type="text"
+        size="small"
+        icon={<Icon name="refresh" />}
+        loading={submitting || busy}
+        disabled={loading || busy || submitting}
+        onClick={async () => {
+          if (submitting || busy) return;
+          setSubmitting(true);
+          setError('');
+          setNotice('');
+          try {
+            await onRegenerate();
+            setNotice('已开始生成，进度可在对话中查看。');
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : '提交失败，请重试');
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      >
+        重新生成
+      </Button>
+    </div>
+  );
   return (
     <section className="design-reference-panel" aria-label="原设计稿截图">
-      {onRegenerate && (
-        <div className="design-reference-actions">
-          <Button
-            loading={submitting || busy}
-            disabled={loading || busy || submitting}
-            onClick={async () => {
-              if (submitting || busy) return;
-              setSubmitting(true);
-              setError('');
-              setNotice('');
-              try {
-                await onRegenerate();
-                setNotice('已开始生成，进度可在对话中查看。');
-              } catch (reason) {
-                setError(reason instanceof Error ? reason.message : '提交失败，请重试');
-              } finally {
-                setSubmitting(false);
-              }
-            }}
-          >
-            重新生成
-          </Button>
-        </div>
-      )}
+      {!file && actions}
       {error && <Alert type="error" showIcon title={error} />}
       {notice && <Alert type="info" showIcon title={notice} />}
       {loading && !file ? (
@@ -163,7 +171,9 @@ export default function DesignReferencePanel({
               options={images.map((image) => ({ value: image.fileId, label: image.path }))}
             />
           )}
-          <ReferenceImage key={`${file.fileId}:${file.revision}:${file.url}`} file={file} />
+          <ReferenceImage key={`${file.fileId}:${file.revision}:${file.url}`} file={file}>
+            {actions}
+          </ReferenceImage>
         </>
       )}
     </section>

@@ -52,7 +52,7 @@ test(
               (args) => ({ path: args.path, namespace: 'fixture' }),
             );
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-              contents: 'export default function Stub(){return null}',
+              contents: 'export default function Stub({tabs}){return tabs??null}',
               loader: 'js',
             }));
           },

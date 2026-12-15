@@ -276,7 +276,7 @@ export function openTeamCreation(onCreated?: TeamCreationReturn) {
 }
 
 /** 团队管理保留当前工作台，通过账号添加成员，不展示或修改其他人的凭据。 */
-export default function TeamSettings() {
+export default function TeamSettings({ sidebar = false }: { sidebar?: boolean }) {
   const closeHeaderPanels = useCloseHeaderPanels();
   const creationReturn = useRef<TeamCreationReturn | null>(null);
   const directory = useTeams();
@@ -480,6 +480,8 @@ export default function TeamSettings() {
   return (
     <>
       <Button
+        className="team-settings-trigger"
+        title="团队管理"
         type="text"
         onClick={() => {
           closeHeaderPanels();
@@ -490,6 +492,13 @@ export default function TeamSettings() {
           directory.reload();
         }}
       >
+        {sidebar ? (
+          <Icon name="team" />
+        ) : (
+          <span className="compact-help-icon">
+            <Icon name="team" />
+          </span>
+        )}
         团队管理
       </Button>
       <Modal

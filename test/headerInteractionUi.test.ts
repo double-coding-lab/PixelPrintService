@@ -108,7 +108,6 @@ test(
         isOwner: true,
         memberCount: 1,
         createdUserId: 'owner',
-        createdEid: 'owner',
       },
     ];
     const workspaces: Record<string, unknown>[] = [];
@@ -133,7 +132,6 @@ test(
           isOwner: true,
           memberCount: 1,
           createdUserId: 'owner',
-          createdEid: 'owner',
         };
         teams.push(data as (typeof teams)[number]);
       } else if (path === '/teams')
@@ -211,6 +209,7 @@ test(
       assert.equal(await page.getByLabel('模型 Token', { exact: true }).inputValue(), '');
     }
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '我的工作区', exact: true }).click();
     await page.getByRole('button', { name: '新建工作区', exact: true }).first().click();
     await page.getByLabel('工作区名称', { exact: true }).fill('联动页面');
     await page.getByRole('dialog').getByRole('button', { name: '新建团队', exact: true }).click();

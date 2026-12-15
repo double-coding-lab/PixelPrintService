@@ -236,8 +236,13 @@ test(
       }
       return send({ configured: false });
     });
+    const actions = page.getByRole('button', { name: '会话操作', exact: true });
+    async function showActions() {
+      if ((await actions.getAttribute('aria-expanded')) !== 'true') await actions.click();
+    }
     const open = async () => {
       await page.goto(`${base}/workbench/source/sessions/keep-id`);
+      await showActions();
       await page.getByRole('button', { name: '迁移到工作区', exact: true }).waitFor();
     };
     const dialog = page.getByRole('dialog', { name: '迁移会话到工作区' });
@@ -257,9 +262,11 @@ test(
     owner = false;
     await page.goto(`${base}/workbench/source/sessions/keep-id`);
     await page.locator('.session-heading').waitFor();
+    await showActions();
     assert.equal(await migrate.count(), 0);
     owner = true;
     await open();
+    await showActions();
     await migrate.click();
     await dialog.getByLabel('目标工作区').selectOption('team-target');
     assert.deepEqual(await dialog.locator('option').allTextContents(), [
@@ -277,6 +284,7 @@ test(
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     assert.equal(writes.length, 0);
     listFailure = true;
+    await showActions();
     await migrate.click();
     await dialog.getByText('目录读取失败').waitFor();
     assert.equal(await dialog.getByRole('button', { name: '确认迁移' }).isDisabled(), true);
@@ -287,6 +295,7 @@ test(
 
     const draft = page.getByRole('textbox', { name: '给 Agent 的消息', exact: true });
     await draft.fill('保留我的未提交内容');
+    await showActions();
     await migrate.click();
     await dialog.getByLabel('目标工作区').selectOption('team-target');
     await dialog.getByRole('button', { name: '确认迁移' }).click();

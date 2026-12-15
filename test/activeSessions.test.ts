@@ -204,11 +204,10 @@ test('全部会话沿已有个人和团队权限，撤销成员、删除工作�
   f.add('own', 'workspace-a', 'succeeded', 1);
   f.add('team', 'workspace-team', 'failed', 2);
   f.add('private', 'workspace-b', 'interrupted', 3);
-  const ownerField = 'createdEid' in f.tables.D2cWorkspace[0] ? 'createdEid' : 'createdUserId';
   f.tables.D2cWorkspace.push({
     workspaceId: 'foreign-team',
     teamId: 'team-foreign',
-    [ownerField]: 'employee-c',
+    createdUserId: 'employee-c',
   });
   f.add('foreign', 'foreign-team', 'running', 4);
   assert.deepEqual(
@@ -256,14 +255,22 @@ test('全部会话同时间稳定分页及准确越界计数，空页不读run�
         'sessionId',
         'target',
         'activeRunId',
+        'createdUserId',
+        'creatorName',
+        'requestedUserId',
         'updatedAt',
         'runId',
         'status',
       ];
       assert.ok(options.attributes.every((field: string) => allowed.includes(field)));
       if (modelName === 'D2cRun') {
-        runReads++;
-        assert.equal(options.limit, 1);
+        if (options.group) {
+          assert.deepEqual(options.group, ['sessionId', 'requestedUserId']);
+          assert.deepEqual(options.attributes, options.group);
+        } else {
+          runReads++;
+          assert.equal(options.limit, 1);
+        }
       }
       return original(options);
     };
@@ -325,4 +332,18 @@ test('global name search is case-insensitive, literal, permission-scoped and pag
     () => listAllSessions(f.mysql, 'employee-a', 1, 20, 'x'.repeat(101)),
     /搜索内容/,
   );
+});
+
+test('作者与实际参与者按会话隔离，忽略重复账号和空记录', async () => {
+  const f = fixture();
+  f.add('own', 'workspace-a', 'running', 1);
+  f.add('other', 'workspace-b', 'running', 2);
+  Object.assign(f.tables.D2cSession[0], { createdUserId: 'A', creatorName: '小王' });
+  for (const requestedUserId of ['a', 'B', 'b', null])
+    f.tables.D2cRun.push({ ...f.tables.D2cRun[0], requestedUserId });
+  Object.assign(f.tables.D2cRun[1], { requestedUserId: 'private' });
+  const { items } = await listAllSessions(f.mysql, 'employee-a');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].creatorName, '小王');
+  assert.deepEqual(items[0].collaboratorUserIds, ['b']);
 });

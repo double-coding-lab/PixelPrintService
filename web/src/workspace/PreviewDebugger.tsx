@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from 'antd';
 
@@ -92,12 +93,15 @@ export default function PreviewDebugger({
   return (
     <Button
       size="small"
+      icon={<Icon name="code" />}
       disabled={!frame}
       aria-pressed={status === 'open' || status === 'loading'}
       title={
         status === 'failed'
           ? '调试面板加载失败，请重试；票据过期时先刷新预览'
-          : '检查 DOM、样式、日志和请求；临时调试修改不会写回源码'
+          : status === 'open'
+            ? '关闭调试面板'
+            : '调试面板 · 检查 DOM、样式、日志和请求'
       }
       onClick={() => command.current(status !== 'open' && status !== 'loading')}
     >

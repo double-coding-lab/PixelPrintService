@@ -124,7 +124,16 @@ export async function listAllSessions(
               .filter((id): id is string => Boolean(id)),
           },
         },
-        attributes: ['sessionId', 'workspaceId', 'name', 'target', 'activeRunId', 'updatedAt'],
+        attributes: [
+          'sessionId',
+          'workspaceId',
+          'name',
+          'target',
+          'activeRunId',
+          'updatedAt',
+          'createdUserId',
+          'creatorName',
+        ],
         order: [
           ['updatedAt', 'DESC'],
           ['id', 'DESC'],
@@ -134,6 +143,11 @@ export async function listAllSessions(
         transaction,
       });
       const workspaceById = new Map(workspaces.map((row) => [row.workspaceId, row]));
+      const participants = await sessionParticipants(
+        mysql,
+        result.rows.map((row) => row.sessionId!),
+        transaction,
+      );
       const items = [];
       for (const session of result.rows) {
         // 不扫描全部历史；activeRunId 必须同时匹配 sessionId，避免跨会话串读。
@@ -155,6 +169,11 @@ export async function listAllSessions(
           sessionId: session.sessionId!,
           workspaceId: session.workspaceId!,
           name: session.name!,
+          createdUserId: session.createdUserId ?? null,
+          creatorName: session.creatorName ?? null,
+          collaboratorUserIds: [...(participants.get(session.sessionId!) ?? [])]
+            .filter((userId) => userId !== session.createdUserId?.trim().toLowerCase())
+            .sort(),
           workspaceName: workspace.name || '未命名工作区',
           teamId: workspace.teamId || null,
           target: session.target!,
@@ -166,4 +185,31 @@ export async function listAllSessions(
       return { items, total: result.count };
     },
   );
+}
+
+/** 在调用方完成会话权限检查后，按实际发起轮次的账号聚合。 */
+export async function sessionParticipants(
+  mysql: Sequelize,
+  sessionIds: string[],
+  transaction: Transaction,
+) {
+  // 仅查询已授权当页的参与者，避免按会话逐条读取完整轮次。
+  const participants = new Map<string, Set<string>>();
+  if (sessionIds.length) {
+    const pairs = await (mysql.models.D2cRun as typeof D2cRun).findAll({
+      where: { sessionId: { [Op.in]: sessionIds } },
+      attributes: ['sessionId', 'requestedUserId'],
+      group: ['sessionId', 'requestedUserId'],
+      raw: true,
+      transaction,
+    });
+    for (const pair of pairs) {
+      const key = pair.requestedUserId?.trim().toLowerCase();
+      if (!pair.sessionId || !key) continue;
+      const group = participants.get(pair.sessionId) ?? new Set<string>();
+      group.add(key);
+      participants.set(pair.sessionId, group);
+    }
+  }
+  return participants;
 }

@@ -45,6 +45,26 @@ export default function SessionSearch({
   const error = entryError || (current ? state.error : '');
 
   useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'k' ||
+        event.altKey ||
+        event.isComposing ||
+        document.querySelector('[role="dialog"],.monaco-editor:focus-within')
+      )
+        return;
+      if (!trigger.current || trigger.current.disabled) return;
+      event.preventDefault();
+      if (open) {
+        input.current?.focus();
+        input.current?.select();
+      } else setOpen(true);
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [open, setOpen]);
+  useEffect(() => {
     if (!open) return;
     input.current?.focus();
     const controller = new AbortController();
@@ -110,6 +130,32 @@ export default function SessionSearch({
           className="active-sessions-panel session-search-panel"
           aria-label="搜索会话"
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              const options = Array.from(
+                event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  '.active-session-row:not(:disabled)',
+                ),
+              );
+              if (!options.length) return;
+              const index = options.findIndex((el) => el === event.target);
+              if (index < 0 && event.target !== input.current) return;
+              event.preventDefault();
+              const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+              if (next < 0 || next >= options.length) input.current?.focus();
+              else options[next].focus();
+            }
+            if (
+              event.key === 'Enter' &&
+              event.target === input.current &&
+              rows.length &&
+              !blocked &&
+              !loading &&
+              !entering
+            ) {
+              event.preventDefault();
+              void enter(rows[0]);
+            }
             if (event.key === 'Escape') {
               setOpen(false);
               trigger.current?.focus();
@@ -126,6 +172,7 @@ export default function SessionSearch({
               type="search"
               aria-label="会话名称关键词"
               placeholder="输入会话名称"
+              aria-keyshortcuts="ArrowDown Enter"
               maxLength={100}
               value={search}
               onChange={(event) => {
@@ -207,6 +254,8 @@ export default function SessionSearch({
         ref={trigger}
         type="button"
         className="active-sessions-trigger"
+        title="搜索会话 (⌘ / Ctrl + K)"
+        aria-keyshortcuts="Control+k Meta+k"
         data-header-panel-trigger="session-search"
         disabled={blocked}
         aria-expanded={open}

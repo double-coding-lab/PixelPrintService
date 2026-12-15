@@ -1,3 +1,4 @@
+import { Portrait } from './SessionPeople';
 import { useEffect, useState } from 'react';
 import { App, Button, Dropdown, Tooltip } from 'antd';
 import { redirectToLogin } from '../auth';
@@ -82,13 +83,21 @@ export default function AccountMenu() {
       }}
     >
       <Tooltip title={account.provider === 'guest' ? '本浏览器的临时访客身份' : '当前登录账号'}>
-        <Button data-header-panel-trigger="account" aria-expanded={open}>
-          {account.provider === 'guest'
-            ? '访客 · '
-            : account.provider === 'github'
-              ? 'GitHub · '
-              : ''}
-          {account.name} ▾
+        <Button
+          className="account-trigger"
+          data-header-panel-trigger="account"
+          aria-label={account.name + ' 账号菜单'}
+          aria-expanded={open}
+        >
+          <Portrait name={account.name} identity={account.userId} title={account.name} />
+          <span className="account-label">
+            {account.provider === 'guest'
+              ? '访客 · '
+              : account.provider === 'github'
+                ? 'GitHub · '
+                : ''}
+            {account.name} ▾
+          </span>
         </Button>
       </Tooltip>
     </Dropdown>

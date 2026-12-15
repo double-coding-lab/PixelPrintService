@@ -123,6 +123,8 @@ export function PhonePreviewSettingsButton({ preview }: { preview: PhonePreviewS
   return (
     <Button
       size="small"
+      title="预览设置"
+      icon={<Icon name="sliders" />}
       ref={preview.settingsButton}
       className="phone-preview-settings-button"
       aria-expanded={preview.settingsOpen}
@@ -151,6 +153,7 @@ export function PhonePreviewButton({ preview }: { preview: PhonePreviewState }) 
   return (
     <Button
       size="small"
+      title="全屏预览"
       icon={<Icon name="maximize" />}
       disabled={!preview.available}
       onClick={preview.open}

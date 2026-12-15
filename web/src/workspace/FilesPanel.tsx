@@ -94,31 +94,35 @@ export default function FilesPanel({
   return (
     <section className="files-panel">
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
-      <div className="session-files-tabs">
-        <Segmented
-          size="small"
-          aria-label="会话产物视图"
-          value={view}
-          onChange={setView}
-          options={[
-            { label: '运行预览', value: 'preview' },
-            { label: '源码与资源', value: 'source' },
-            { label: '设计稿截图', value: 'design' },
-          ]}
-        />
-        <EditWorkspace
-          key={sessionId}
-          sessionId={sessionId}
-          disabled={
-            loading ||
-            listSessionId !== sessionId ||
-            !list?.files.some((file) => file.kind === 'source')
-          }
-          sourceSearch={sourceSearch}
-          onApplied={() => setReload((value) => value + 1)}
-        />
-      </div>
       <SessionPreviewPanel
+        tabs={
+          <>
+            {' '}
+            <Segmented
+              size="small"
+              aria-label="会话产物视图"
+              value={view}
+              onChange={setView}
+              options={[
+                { label: '运行预览', value: 'preview' },
+                { label: '源码与资源', value: 'source' },
+                { label: '设计稿截图', value: 'design' },
+              ]}
+            />
+            <EditWorkspace
+              compact
+              key={sessionId}
+              sessionId={sessionId}
+              disabled={
+                loading ||
+                listSessionId !== sessionId ||
+                !list?.files.some((file) => file.kind === 'source')
+              }
+              sourceSearch={sourceSearch}
+              onApplied={() => setReload((value) => value + 1)}
+            />
+          </>
+        }
         key={sessionId}
         sessionId={sessionId}
         files={listSessionId === sessionId ? list?.files : undefined}

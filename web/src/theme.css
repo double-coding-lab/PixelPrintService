@@ -1,0 +1,836 @@
+/* 共享弹层使用 body portal，与工作台共用页面色板。 */
+body .ant-modal:not(.edit-workspace-modal) .ant-modal-container {
+  padding: 18px 20px;
+  border: 1px solid #e3e9f6;
+  box-shadow: 0 18px 72px #0b25572b;
+}
+body .ant-modal:not(.edit-workspace-modal) .ant-modal-header {
+  margin-bottom: 14px;
+}
+body .ant-modal .ant-modal-close,
+body .ant-drawer .ant-drawer-close {
+  color: #52627e;
+  border-radius: 9px;
+}
+body .ant-drawer .ant-drawer-header {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+body .ant-drawer .ant-drawer-title,
+body .ant-modal .ant-modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #101a33;
+  letter-spacing: -0.02em;
+}
+body .ant-drawer .ant-drawer-footer {
+  border-color: var(--line);
+  background: white;
+}
+body .ant-popover .ant-popover-container,
+body .ant-dropdown .ant-dropdown-menu {
+  border: 1px solid var(--line);
+  box-shadow:
+    0 10px 38px #0e235719,
+    0 2px 6px #0e235708;
+}
+body .ant-modal .compact-form {
+  font-size: 13px;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+body .compact-form > :is(label[for], #session-target-label) {
+  font-weight: 550;
+  color: #283752;
+  margin-top: 6px;
+}
+body .compact-form > input:not(.ant-input) {
+  height: 34px;
+}
+body
+  :is(.compact-form, .credential-platform, .team-create)
+  input:not([type='checkbox'], [type='radio'], .ant-input):focus {
+  outline: none;
+  box-shadow: 0 0 0 3px #124fff16;
+  border-color: #5785ff;
+}
+body .compact-form .checkbox {
+  margin: 4px 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.dialog-actions button {
+  min-width: 78px;
+  height: 32px;
+  font-size: 13px;
+}
+.new-session-form .platform-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.new-session-form .platform-options .ant-radio-wrapper {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid #d6ddec;
+  padding: 8px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.new-session-form .platform-options .ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover {
+  border-color: #86a8ff;
+}
+.new-session-form .platform-options .ant-radio-wrapper-checked {
+  background: #eff4ff;
+  color: var(--accent-strong);
+  border-color: #668fff;
+}
+.new-session-form .platform-options .ant-radio-wrapper:focus-within {
+  box-shadow: 0 0 0 3px #124fff1a;
+}
+body .ant-modal .ant-alert {
+  margin-top: 12px;
+}
+body .ant-modal .ant-modal-body:has(> .compact-form) {
+  max-height: calc(100dvh - 160px);
+  overflow: auto;
+  padding: 3px;
+  margin: -3px;
+  overscroll-behavior: contain;
+}
+body .ant-modal .compact-form .dialog-actions {
+  position: sticky;
+  bottom: -3px;
+  background: #fff;
+  z-index: 2;
+  padding-bottom: 3px;
+}
+body
+  :is(.action-menu-actions, .active-sessions-panel, .workspace-switcher-panel)
+  button:not(:disabled):is(:hover, :focus-visible) {
+  background: #edf3ff;
+  color: var(--accent-strong);
+}
+body .active-sessions-panel .active-session-row[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+body .active-sessions-panel .active-session-row,
+body .action-menu-actions .ant-btn {
+  border-radius: 9px;
+  min-height: 35px;
+}
+body .ant-modal .credential-platform,
+body .ant-modal .team-info,
+body .ant-drawer :is(.ant-collapse, .ant-alert),
+body .ant-modal .ant-alert {
+  border-radius: 11px;
+}
+body .ant-tabs .ant-tabs-tab-active,
+body .ant-segmented-item-selected {
+  font-weight: 600;
+}
+body .ant-btn:not(.ant-btn-circle, .ant-btn-round):not(.ant-btn-icon-only) {
+  border-radius: 8px;
+}
+body .ant-btn-sm:not(.ant-btn-icon-only) {
+  padding-inline: 9px;
+}
+body .ant-btn[aria-pressed='true']:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #bfd1ff;
+}
+body .ant-btn:disabled {
+  opacity: 1;
+}
+body .ant-btn:active:not(:disabled),
+body .create-button:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+/* 主导航、空间、作品库、广场 */
+.app-shell :is(.library-layout, .plaza-layout, .works-panel) {
+  background: #f6f8fc;
+}
+.app-shell .works-panel h1 {
+  font-size: 22px;
+  letter-spacing: -0.03em;
+  color: #101a30;
+}
+.app-shell .works-grid {
+  gap: 14px;
+}
+.app-shell .work-card,
+.wb .workspace-home-card {
+  border-radius: 12px;
+  border-color: var(--line);
+  transition:
+    box-shadow 0.18s,
+    border-color 0.18s;
+}
+.app-shell .work-card:is(:hover, :focus-within),
+.wb .workspace-home-card:is(:hover, :focus-within) {
+  border-color: #c6d7ff;
+  box-shadow: 0 6px 24px #1634650d;
+}
+.app-shell .community-cover,
+.wb .workspace-home-row {
+  border-radius: 12px;
+}
+.wb .workspace-home-folder {
+  color: var(--accent);
+  background: #ebf1ff;
+}
+.app-shell :is(.community-category-nav, .plaza-navigation) button[aria-current='page'] {
+  background: #e4edff;
+  color: var(--accent-strong);
+  border-color: transparent;
+}
+.app-shell .work-target {
+  background: #e9f0ff;
+  color: var(--accent-strong);
+}
+/* 会话、对话内容与预览共用相同的工具栏节奏。 */
+.wb-detail .session-resource-bar {
+  background: #fff;
+  border-color: var(--line);
+  border-radius: 12px;
+}
+.wb-detail .session-files-tabs,
+.wb-detail .session-preview-toolbar {
+  padding: 8px 12px;
+  gap: 7px;
+  background: white;
+  border-color: var(--line);
+}
+.wb-detail .session-files-tabs .ant-segmented {
+  background: transparent;
+  padding: 0;
+}
+.wb-detail .session-files-tabs .ant-segmented-item-selected {
+  box-shadow: inset 0 -2px var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wb-detail .session-files-tabs .ant-segmented-item-label {
+  padding-inline: 11px;
+  line-height: 30px;
+}
+.wb-detail .session-preview-toolbar .ant-btn:not(.ant-btn-icon-only) {
+  min-height: 29px;
+  gap: 5px;
+}
+.wb-detail .session-preview-toolbar .icon {
+  width: 15px;
+  height: 15px;
+}
+.wb-detail .session-preview-body {
+  background: #f0f4fd;
+}
+/* 聊天记录和输入框以实际栏宽适配，拖动分栏也会生效。 */
+.wb-detail .conversation-column {
+  container-type: inline-size;
+}
+.wb-detail .conversation-viewbar {
+  padding-inline: 16px;
+  min-height: 40px;
+}
+.wb-detail .viewbar-caption {
+  font-size: 14px;
+  color: #17243e;
+  font-weight: 650;
+}
+.wb-detail .viewbar-actions .icon-button {
+  color: #687993;
+}
+.wb-detail .timeline {
+  padding: 0 14px;
+}
+.wb-detail .timeline > .connection {
+  margin: 8px 4px 0;
+  color: #65728a;
+  font-size: 11px;
+}
+.wb-detail .timeline .event-message {
+  position: relative;
+  max-width: 100%;
+  width: auto;
+  margin: 10px 0 !important;
+  padding: 0 0 0 42px;
+  border: 0;
+  line-height: 1.65;
+}
+.wb-detail .timeline .event-message .event-meta {
+  justify-content: flex-start;
+  min-height: 22px;
+  gap: 10px;
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: calc(13px * var(--conversation-scale, 1));
+}
+.wb-detail .event-message .event-meta > span {
+  color: #17243e;
+  font-weight: 600;
+}
+.wb-detail .event-message .event-meta time {
+  color: #70809a;
+  font-size: 12px;
+  flex: none;
+}
+.wb-detail .event-meta :is(.wb-portrait, .agent-face) {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 31px;
+  height: 31px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+.wb-detail .agent-face {
+  padding: 4px;
+  background: #e6edff;
+}
+.wb-detail .timeline .from-user .event-content,
+.wb-detail .timeline .from-agent > .markdown-message {
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  color: #1c2840;
+  border-radius: 4px 11px 11px;
+  padding: 7px 10px;
+  background: #f2f5fb;
+  border: 1px solid #e8edf6;
+}
+.wb-detail .timeline .from-agent > .markdown-message {
+  background: #f8f9fc;
+  border-color: #eef0f5;
+}
+.wb-detail .timeline .from-user .message-images {
+  justify-content: flex-start;
+}
+.wb-detail .timeline .user-message-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+@container (min-width:470px) {
+  .wb-detail .timeline .from-user {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .wb-detail .timeline .from-user > * {
+    grid-column: 1/-1;
+  }
+  .wb-detail .timeline .from-user > .event-meta {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .wb-detail .timeline .from-user > .user-message-actions {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    padding: 0;
+  }
+}
+.wb-detail .timeline .conversation-process > summary {
+  padding: 5px 9px;
+  color: #576986;
+  border-radius: 8px;
+}
+.wb-detail .timeline .conversation-process > summary:hover {
+  background: #eef3ff;
+  color: #1449d0;
+}
+.wb-detail .composer {
+  background: white;
+  padding: 7px 10px;
+  border: 1px solid #cdd9ee;
+  box-shadow: 0 2px 8px #213e8206;
+}
+.wb-detail .composer textarea.ant-input {
+  font-size: calc(14px * var(--conversation-scale, 1));
+  line-height: 1.55;
+}
+.wb-detail .composer textarea.ant-input::placeholder {
+  color: #8190a9;
+}
+.wb-detail .composer-toolbar {
+  gap: 10px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+.wb-detail .composer-toolbar .muted {
+  font-size: 11px;
+  color: #697893;
+  flex: 1;
+}
+.wb-detail .composer-toolbar .composer-shortcut {
+  visibility: hidden;
+}
+.wb-detail .composer:focus-within .composer-shortcut {
+  visibility: visible;
+}
+.wb-detail .composer-actions {
+  margin-inline-start: auto;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.wb-detail .composer-toolbar .ant-btn-text {
+  font-size: 13px;
+  color: #40516b;
+  gap: 6px;
+}
+.wb-detail .composer-toolbar .composer-attach {
+  margin-inline-start: -6px;
+}
+.wb-detail .composer-toolbar .composer-attach .icon {
+  width: 16px;
+  height: 16px;
+}
+.wb-detail .composer-toolbar .composer-action.ant-btn {
+  background: var(--accent);
+  color: white;
+  border: 0;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+}
+.wb-detail .composer-toolbar .composer-action.ant-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.wb-detail .composer-toolbar .composer-action.ant-btn:disabled {
+  background: #7396ef;
+  color: white;
+}
+@container (max-width:460px) {
+  .wb-detail .composer-toolbar .composer-shortcut {
+    display: none;
+  }
+  .wb-detail .timeline .event-message {
+    padding-left: 34px;
+  }
+  .wb-detail .timeline {
+    padding: 0 9px;
+  }
+  .wb-detail .timeline .event-meta :is(.wb-portrait, .agent-face) {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+@media (max-width: 600px) {
+  .new-session-form .platform-options {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .new-session-form .platform-options .ant-radio-wrapper {
+    padding: 8px 12px;
+  }
+  body .ant-modal:not(.edit-workspace-modal) .ant-modal-container {
+    padding: 18px 16px;
+  }
+  body .ant-modal .compact-form {
+    gap: 7px;
+  }
+  body .ant-drawer .ant-drawer-content-wrapper {
+    max-width: 100vw;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .work-card,
+  .wb .workspace-home-card,
+  .wb-screen,
+  .new-session-form .platform-options .ant-radio-wrapper {
+    transition: none;
+  }
+}
+.compact-help-icon {
+  display: none;
+}
+.community-conversation .event-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.community-conversation .agent-face {
+  border-radius: 50%;
+  padding: 3px;
+  background: var(--accent-soft);
+}
+@media (max-width: 1100px) {
+  .app-shell .app-header .header-actions {
+    gap: 3px;
+  }
+  .app-shell
+    .header-actions
+    :is(.settings-trigger, .usage-guide-trigger, .team-settings-trigger, .active-sessions-trigger) {
+    font-size: 0;
+    gap: 0;
+    padding: 6px;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+  .app-shell .header-actions .compact-help-icon {
+    display: inline-flex;
+  }
+  .app-shell .header-actions .settings-chevron {
+    display: none;
+  }
+  .app-shell .header-actions button .icon {
+    width: 17px;
+    height: 17px;
+  }
+  .app-shell .primary-navigation > button {
+    padding-inline: 9px;
+  }
+  .app-shell .app-header .brand-logo {
+    width: 92px;
+  }
+}
+@media (max-width: 900px) {
+  .app-shell .app-header {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+    gap: 4px;
+    padding: 4px 12px 8px;
+  }
+  .app-shell .app-header .header-leading {
+    display: contents;
+  }
+  .app-shell .app-header .primary-navigation {
+    margin-left: auto;
+    height: 44px;
+  }
+  .app-shell .app-header .workspace-switcher-trigger {
+    order: 1;
+    max-width: 36vw;
+    min-width: 0;
+  }
+  .app-shell .app-header .header-actions {
+    order: 2;
+    margin: 0 0 0 auto;
+    flex-wrap: nowrap;
+    overflow: auto;
+    scrollbar-width: none;
+  }
+  .app-shell .header-actions .environment-switcher {
+    flex: none;
+  }
+}
+@media (max-width: 540px) {
+  .app-shell .app-header .workspace-switcher-trigger {
+    max-width: none;
+    width: 100%;
+  }
+  .app-shell .app-header .header-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 1px;
+  }
+}
+/* 会话内页：常用操作与标题同排，次要操作由菜单承载。 */
+.wb-detail .app-header .header-actions {
+  gap: 6px;
+}
+.wb-detail
+  .header-actions
+  :is(
+    .settings-trigger,
+    .usage-guide-trigger,
+    .team-settings-trigger,
+    .active-sessions-trigger:not([data-header-panel-trigger='session-search'])
+  ) {
+  width: 32px;
+  height: 32px;
+  font-size: 0;
+  gap: 0;
+  padding: 6px;
+  justify-content: center;
+}
+.wb-detail .header-actions .compact-help-icon {
+  display: inline-flex;
+}
+.wb-detail .settings-chevron {
+  display: none;
+}
+.wb-detail .header-actions .wb-portrait {
+  width: 32px;
+  height: 32px;
+  margin-left: 5px;
+}
+.wb-detail .primary-navigation > button[aria-current='page'] {
+  background: transparent;
+  color: var(--accent);
+  border-radius: 0;
+  box-shadow: inset 0 -2px var(--accent);
+}
+@media (min-width: 1101px) {
+  .wb-detail .app-header [data-header-panel-trigger='session-search'] {
+    order: -1;
+    width: clamp(150px, 15vw, 300px);
+    justify-content: flex-start;
+    background: #f7f8fb;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: #6d778d;
+  }
+}
+.wb-detail .session-heading {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.wb-detail .session-heading .sr-only {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-detail .session-heading-actions {
+  max-width: 100%;
+  flex-shrink: 1;
+}
+.wb-detail .session-resource-bar {
+  display: contents;
+}
+.wb-detail .session-heading-actions .action-menu-trigger {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: #233049;
+  font-size: 13px;
+}
+.wb-detail .session-heading-actions > .action-menu-trigger .icon {
+  transform: none;
+  stroke-width: 3;
+  width: 20px;
+  height: 20px;
+}
+.wb-detail .session-heading-actions .ant-btn-primary:disabled {
+  color: #818ba0;
+}
+.wb-detail .session-heading-actions .ant-btn-primary {
+  color: white;
+  font-size: 13px;
+  height: 34px;
+  padding-inline: 14px;
+}
+.wb-detail .session-heading-actions .action-menu-trigger:hover {
+  background: var(--accent-soft);
+}
+.workspace-settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.workspace-settings-actions .ant-btn-link {
+  margin-right: auto;
+  padding-inline: 0;
+}
+.wb-detail .session-navigation[data-collapsed='false'] .nav-toggle-bar {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  padding: 0;
+}
+.wb-detail .session-navigation[data-collapsed='false'] .nav-toggle span {
+  display: none;
+}
+.wb-detail .sessions .section-heading {
+  margin: 0 26px 12px 0;
+  gap: 2px;
+  height: 30px;
+}
+.wb-detail .sessions .section-heading .icon-button {
+  border: 0;
+  background: transparent;
+}
+.wb-detail .sessions .section-heading h2 {
+  margin-right: auto;
+}
+.wb-detail .sessions .list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px;
+}
+.wb-detail .sessions .list-item strong {
+  flex: 1;
+}
+.wb-detail .sessions .list-item > span {
+  margin: 0;
+  padding: 0;
+  font-size: 10px;
+  max-width: 48%;
+}
+.wb-detail .sessions .list-item .creator-caption {
+  display: none;
+}
+.wb-detail .session-state:not(.is-running)::before {
+  background: #17bc83;
+}
+.wb-detail .agent-face {
+  padding: 0;
+  background: white;
+}
+.wb-detail .session-files-tabs {
+  padding: 7px 9px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.wb-detail .session-files-tabs .ant-segmented-item-selected {
+  background: transparent;
+}
+.wb-detail .session-files-tabs .ant-segmented-item-label {
+  padding-inline: 7px;
+  font-size: 12px;
+}
+.wb-detail .session-files-tabs > .ant-btn {
+  margin-left: auto;
+}
+.wb-detail .session-files-tabs .session-preview-toolbar {
+  gap: 2px;
+  padding: 0 0 0 5px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  max-width: 100%;
+}
+.wb-detail .session-preview-toolbar:has(.session-entry-select) {
+  flex: 1 0 100%;
+  border: 0;
+  padding: 0;
+}
+.wb-detail .session-preview-toolbar > .ant-btn:not(.ant-btn-icon-only),
+.wb-detail .session-files-tabs > .ant-btn {
+  font-size: 0;
+  width: 29px;
+  height: 30px;
+  padding: 0;
+  gap: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wb-detail .session-files-tabs .ant-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+.wb-detail
+  .session-files-tabs
+  .ant-btn:is(:hover:not(:disabled), [aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (min-width: 1200px) {
+  .wb-detail .session-layout {
+    min-height: calc(100dvh - 56px);
+  }
+  .wb-detail .session-navigation {
+    height: calc(100dvh - 56px);
+  }
+  .wb-detail .session-main {
+    padding: 12px 14px;
+  }
+  .wb-detail .session-content :is(.conversation-column:not(:fullscreen), .files-panel) {
+    height: max(480px, calc(100dvh - 126px));
+  }
+}
+@media (max-width: 760px) {
+  .wb-detail .session-heading-actions {
+    margin-left: 0;
+    gap: 1px;
+  }
+  .wb-detail .session-heading-actions .ant-btn {
+    padding-inline: 5px;
+  }
+  .wb-detail .session-resource-figma {
+    padding-right: 4px;
+  }
+
+  .wb-detail .session-files-tabs .session-preview-toolbar {
+    margin-left: auto;
+    border: 0;
+  }
+}
+@media (max-width: 950px) {
+  .wb-detail .session-navigation {
+    position: relative;
+  }
+}
+
+.design-address-label svg {
+  vertical-align: middle;
+  margin-right: 2px;
+}
+
+:is(.wb-tools, .app-header) .account-trigger.ant-btn {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  flex: none;
+}
+:is(.wb-tools, .app-header) .account-trigger .wb-portrait {
+  width: 32px;
+  height: 32px;
+  margin: 0;
+}
+.account-label {
+  max-width: 108px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.app-header .credential-trigger {
+  border-color: transparent;
+  border-radius: 8px;
+}
+@media (max-width: 1280px) {
+  .app-shell .app-header .credential-trigger {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    font-size: 0;
+    gap: 0;
+    padding: 5px;
+    justify-content: center;
+    position: relative;
+  }
+  .app-shell .app-header .credential-dot {
+    position: absolute;
+    right: 0;
+    top: 3px;
+  }
+  .app-shell .app-header .credential-trigger svg {
+    width: 20px;
+    height: 20px;
+  }
+  .account-label {
+    display: none;
+  }
+}

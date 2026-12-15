@@ -243,6 +243,7 @@ function ForkDialog({
       cancelText="取消"
       confirmLoading={pending}
       okButtonProps={{
+        'aria-label': '创建分支',
         disabled:
           disabled ||
           loading ||

@@ -18,14 +18,15 @@ import { recentSessionActor } from './workspace/recentSessionActor';
 import { rememberSession } from './workspace/recentSessionHistory';
 import WorkspacePanel from './workspace/WorkspacePanel';
 import { SessionMigrationNavigation } from './workspace/SessionMigration';
+
 import { data, id } from './workspace/api';
 import type { Session } from './workspace/types';
-import WorkspaceHome from './workspace/WorkspaceHome';
+import Workbench from './workspace/Workbench';
 import CredentialSettings from './workspace/CredentialSettings';
 import ModelCredentialSettings from './workspace/ModelCredentialSettings';
 import AccountMenu from './workspace/AccountMenu';
 import TeamSettings, { TeamProvider } from './workspace/TeamSettings';
-import Icon from './components/Icon';
+
 import { HeaderPanelsProvider } from './components/HeaderPanels';
 import { nonBlockingMessages } from './components/uiFeedback';
 import WorksPanel from './workspace/WorksPanel';
@@ -44,6 +45,8 @@ import './workspace/previewInspector.css';
 import './workspace/subagents.css';
 import './workspace/team.css';
 import './workspace/appNavigation.css';
+import './workspace/detail.css';
+import './theme.css';
 
 /** 工作台统一组织导航、会话和凭据入口；业务操作继续使用同源接口。 */
 function App() {
@@ -63,6 +66,7 @@ function App() {
     };
   }
   const [works, setWorks] = useState(() => workSelection(initialRoute));
+  const [createIn, setCreateIn] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [relocatedSession, setRelocatedSession] = useState<{
@@ -143,6 +147,7 @@ function App() {
       onRoute: (route) => {
         if (route.view === 'workbench')
           setSelection({ workspaceId: route.workspaceId ?? '', sessionId: route.sessionId ?? '' });
+        if (route.view !== 'workbench' || !route.workspaceId || route.sessionId) setCreateIn('');
         setWorks(workSelection(route));
         setDirty(false);
       },
@@ -207,8 +212,24 @@ function App() {
     await navigation.current?.navigate({ view, versionId, resourceId });
   }
 
+  if (!works.active && !selection.workspaceId)
+    return (
+      <Workbench
+        busy={busy}
+        onBusy={changeBusy}
+        onHome={openHome}
+        onSelect={select}
+        onCreate={(workspaceId) => {
+          setCreateIn(workspaceId);
+          void select(workspaceId);
+        }}
+        onWorks={() => void openWorks()}
+        onPlaza={() => void openWorks('', 'plaza')}
+      />
+    );
+
   return (
-    <main className="app-shell">
+    <main className={works.active ? 'app-shell' : 'app-shell wb-detail'}>
       <header className="app-header">
         <div className="header-leading">
           <a
@@ -218,19 +239,20 @@ function App() {
             onClick={(event) => void openHome(event)}
             aria-label="返回首页"
           >
-            <span className="brand-mark">
-              <Icon name="code" />
-            </span>
-            <div>
-              <strong>PixelPrint</strong>
-            </div>
+            <img
+              className="brand-logo"
+              src="/assets/pixelprint-logo.png"
+              width="140"
+              height="35"
+              alt=""
+            />
           </a>
           <nav className="primary-navigation" aria-label="主导航">
             <button
               type="button"
               disabled={busy}
               aria-current={!works.active ? 'page' : undefined}
-              onClick={() => void select(selection.workspaceId, selection.sessionId)}
+              onClick={() => void select('')}
             >
               工作台
             </button>
@@ -321,7 +343,7 @@ function App() {
               />
             </div>
           )
-        ) : selection.workspaceId ? (
+        ) : (
           <SessionMigrationNavigation.Provider
             value={{
               prepare: prepareSessionMigration,
@@ -342,6 +364,7 @@ function App() {
           >
             <WorkspacePanel
               key={selection.workspaceId}
+              initialCreate={createIn === selection.workspaceId}
               workspaceId={selection.workspaceId}
               sessionId={selection.sessionId}
               onSelect={(sessionId, replace) => select(selection.workspaceId, sessionId, replace)}
@@ -355,13 +378,6 @@ function App() {
               }}
             />
           </SessionMigrationNavigation.Provider>
-        ) : (
-          <WorkspaceHome
-            disabled={busy}
-            onBusy={changeBusy}
-            onSelect={(workspaceId) => void select(workspaceId)}
-            onCreate={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
-          />
         )}
       </div>
     </main>
@@ -375,6 +391,19 @@ createRoot(document.getElementById('root')!).render(
       button={{ autoInsertSpace: false }}
       theme={{
         components: {
+          Button: {
+            primaryShadow: 'none',
+            defaultShadow: 'none',
+            dangerShadow: 'none',
+            fontWeight: 500,
+          },
+          Modal: { titleFontSize: 18, headerBg: '#fff' },
+          Segmented: { trackBg: '#f1f4fa', itemSelectedColor: '#124fff', itemSelectedBg: '#fff' },
+          Select: { optionSelectedBg: '#e9f0ff', optionActiveBg: '#f4f7ff' },
+          Menu: { itemSelectedBg: '#e7efff', itemHoverBg: '#f3f6fd' },
+          Tabs: { horizontalItemGutter: 24, titleFontSize: 14 },
+          Tooltip: { borderRadius: 8 },
+          Table: { headerBg: '#f6f8fc', rowHoverBg: '#f2f6ff' },
           Tree: {
             directoryNodeSelectedBg: '#edf2fc',
             directoryNodeSelectedColor: '#365b9d',
@@ -382,12 +411,21 @@ createRoot(document.getElementById('root')!).render(
           },
         },
         token: {
-          colorPrimary: '#426ec9',
-          colorText: '#25272b',
-          borderRadius: 6,
-          colorBorder: '#dedfe2',
-          colorBgLayout: '#f7f7f8',
-          controlHeight: 34,
+          colorPrimary: '#124fff',
+          colorInfo: '#124fff',
+          colorLink: '#164ee8',
+          colorTextSecondary: '#56647c',
+          colorTextTertiary: '#67738b',
+          colorBorderSecondary: '#e6eaf2',
+          colorBgMask: 'rgba(16, 28, 56, .34)',
+          borderRadiusLG: 12,
+          borderRadiusSM: 7,
+          boxShadowSecondary: '0 12px 44px #162b581a, 0 2px 8px #162b580a',
+          colorText: '#141d31',
+          borderRadius: 8,
+          colorBorder: '#d6ddec',
+          colorBgLayout: '#f6f8fc',
+          controlHeight: 32,
           fontSize: 13,
           fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         },

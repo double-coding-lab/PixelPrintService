@@ -130,7 +130,9 @@ test('真实消息组件区分本人和队友用户账号，旧消息继续显�
         renderMessage: () => createElement('span', null, '正文'),
       }),
     );
-    assert.ok(html.includes(`<div class="event-meta"><span>${expected}</span>`));
+    const meta = html.split('<div class="event-meta"><span>')[1]?.split('</span>')[0];
+    assert.ok(meta !== undefined && html.includes(`${expected}</span>`));
+    assert.ok(html.includes(role === 'assistant' ? 'pixelprint-avatar.png' : 'wb-portrait'));
   }
 });
 
@@ -270,6 +272,7 @@ test(
       },
     ];
     let failCreate = false;
+    let failMove = false;
     let failTeams = false;
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, 'http://localhost');
@@ -336,6 +339,11 @@ test(
         );
         res.end(JSON.stringify({ success: true, rows, total: rows.length }));
       } else if (path.endsWith('/team')) {
+        if (failMove) {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ success: false, resultMessage: '转移暂不可用' }));
+          return;
+        }
         const current = workspaces.find(
           (workspace) => workspace.workspaceId === path.split('/')[2],
         )!;
@@ -546,28 +554,19 @@ test(
     await wait(
       `document.querySelector('.workspace-switcher-trigger')?.textContent==='团队页面（设计组）'`,
     );
-    assert.equal(
-      await evaluate(`document.querySelector('.workspace-name-button').textContent`),
-      '团队页面（设计组）',
-    );
-    assert.equal(
-      await evaluate(
-        `document.querySelectorAll('.workspace-context .workspace-attribution').length`,
-      ),
-      1,
-    );
-    await evaluate(`document.querySelector('[aria-label="修改工作区名称"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="工作区设置"]').click()`);
+    await wait(`!!document.querySelector('[aria-label="工作区归属"]')`);
     await wait(`!!document.querySelector('[aria-label="工作区名称"]')`);
     assert.equal(
       await evaluate(`document.querySelector('[aria-label="工作区名称"]').value`),
       '团队页面',
     );
-    await input('[aria-label="工作区名称"]', '团队页面改名');
+    await input('[aria-label="工作区名称"]', '团队页面初稿');
     await click('保存');
     await wait(
-      `document.querySelector('.workspace-switcher-trigger')?.textContent==='团队页面改名（设计组）'`,
+      `document.querySelector('.workspace-switcher-trigger')?.textContent==='团队页面初稿（设计组）'`,
     );
-    assert.deepEqual(calls.find((call) => call.method === 'PATCH')?.body, { name: '团队页面改名' });
+    assert.deepEqual(calls.find((call) => call.method === 'PATCH')?.body, { name: '团队页面初稿' });
     // 当前列表不含所选工作区时，顶部继续使用详情中的名称与归属。
     await evaluate(`document.querySelector('[aria-label="切换工作区"]').click()`);
     await wait(`!!document.querySelector('.workspace-switcher-panel')`);
@@ -577,11 +576,11 @@ test(
     );
     assert.equal(
       await evaluate(`document.querySelector('.workspace-switcher-trigger').textContent`),
-      '团队页面改名（设计组）',
+      '团队页面初稿（设计组）',
     );
     await select('工作区范围', '全部工作区');
     await wait(
-      `document.querySelector('.workspace-switcher-panel .nav-item-name')?.textContent==='团队页面改名（设计组）'`,
+      `document.querySelector('.workspace-switcher-panel .nav-item-name')?.textContent==='团队页面初稿（设计组）'`,
     );
     assert.equal(
       await evaluate(
@@ -591,19 +590,33 @@ test(
     );
     await evaluate(`document.querySelector('[aria-label="切换工作区"]').click()`);
 
-    await click('修改归属');
+    await evaluate(`document.querySelector('[aria-label="工作区设置"]').click()`);
+
     await wait(
       `document.querySelector('.ant-modal:not([style*="display: none"])') && !document.querySelector('.ant-select-disabled')`,
     );
+    assert.equal(calls.filter((call) => call.method === 'PUT').length, 0);
+    await input('[aria-label="工作区名称"]', '团队页面改名');
+    failMove = true;
     await select('工作区归属', '研发组');
-    await click('保存归属');
+    await click('保存');
+    await wait(`document.body.innerText.includes('名称已保存，归属修改失败')`);
+    failMove = false;
+    await click('保存');
     await wait(`!document.querySelector('.ant-modal-wrap:not([style*="display: none"])')`);
     assert.equal(
       await evaluate(`document.querySelector('[aria-label="测试会话草稿"]').value`),
       '保留的草稿',
     );
     assert.equal(await evaluate('location.pathname'), '/workbench/w1/sessions/s1');
-    assert.deepEqual(calls.find((call) => call.method === 'PUT')?.body, { teamId: 't2' });
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'PATCH').map((call) => call.body),
+      [{ name: '团队页面初稿' }, { name: '团队页面改名' }],
+    );
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'PUT').map((call) => call.body),
+      [{ teamId: 't2' }, { teamId: 't2' }],
+    );
     await click('团队管理');
     await wait(`!!document.querySelector('#team-member-userId')`);
     await input('#team-member-userId', 'new/userId');
@@ -625,7 +638,8 @@ test(
     await wait(`!document.querySelector('.ant-modal-confirm')`);
     await select('选择团队', '研发组');
     await wait(`document.querySelector('.team-heading')?.textContent.includes('研发组')`);
-    assert.equal(await evaluate(`!!document.querySelector('#team-member-userId')`), false);
+    assert.equal(await evaluate(`!!document.querySelector('#team-member-userId')`), true);
+    assert.equal(await evaluate(`!!document.querySelector('[aria-label^="移除成员"]')`), false);
     await click('新建团队');
     await input('#team-name', '新团队');
     await click('创建团队');
@@ -640,13 +654,19 @@ test(
       await evaluate(`document.querySelector('[aria-label="测试会话草稿"]').value`),
       '保留的草稿',
     );
+    await evaluate(`document.querySelector('[aria-label="工作区设置"]').click()`);
+    await wait(`!!document.querySelector('[aria-label="返回工作区"]')?.getClientRects().length`);
     await evaluate(`document.querySelector('[aria-label="返回工作区"]').click()`);
     await wait(`document.querySelector('.ant-modal-confirm')`);
     await click('取消');
     await wait(`!document.querySelector('.ant-modal-confirm')`);
     assert.equal(await evaluate('location.pathname'), '/workbench/w1/sessions/s1');
     await input('[aria-label="测试会话草稿"]', '');
+    await evaluate(`document.querySelector('[aria-label="工作区设置"]').click()`);
+    await wait(`!!document.querySelector('[aria-label="返回工作区"]')?.getClientRects().length`);
     await evaluate(`document.querySelector('[aria-label="返回工作区"]').click()`);
+    await wait(`!!document.querySelector('.wb-spaces')`);
+    await click('我的工作区');
     await wait(`!!document.querySelector('.workspace-home-list')`);
     await click('个人空间');
     await wait(`document.querySelectorAll('.workspace-home-row').length===1`);
@@ -657,7 +677,7 @@ test(
     assert.ok(calls.some((call) => call.path.includes('scope=personal')));
     await click('研发组');
     await wait(`document.querySelector('.workspace-home-list')?.textContent.includes('团队页面')`);
-    await evaluate(`document.querySelector('[aria-label="切换工作区"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="新建会话"]').click()`);
     await wait(`!!document.querySelector('.workspace-switcher-panel')`);
     assert.equal(
       await evaluate(`document.querySelectorAll('[aria-label="工作区范围"]').length`),
@@ -669,7 +689,7 @@ test(
       ),
       true,
     );
-    await evaluate(`document.querySelector('[aria-label="切换工作区"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="新建会话"]').click()`);
     await click('新建工作区');
     await input('#workspace-name', '新页面');
     failCreate = true;
@@ -739,14 +759,10 @@ test(
       '我的版本',
     );
     await click('工作台');
-    await wait('!!document.querySelector(".workspace-switcher-trigger")');
-    await evaluate('document.querySelector(".workspace-switcher-trigger").click()');
+    await wait(`!!document.querySelector('.wb-spaces')`);
+    await click('我的工作区');
     await wait(
-      `!!document.querySelector('[aria-label="返回工作区列表"]')?.getClientRects().length`,
-    );
-    await evaluate(`document.querySelector('[aria-label="返回工作区列表"]').click()`);
-    await wait(
-      `document.querySelector('.workspace-spaces button[aria-pressed="true"]').textContent.includes('全部工作区')`,
+      `document.querySelector('.wb-spaces button[aria-current="page"]')?.textContent.includes('我的工作区')`,
     );
     await wait(
       `[...document.querySelectorAll('.workspace-home-name')].some(e=>e.querySelector('strong')?.textContent==='团队页面改名' && e.textContent.includes('创建人：创建人（owner）'))`,

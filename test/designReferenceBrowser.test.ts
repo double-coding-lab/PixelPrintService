@@ -103,7 +103,7 @@ test(
       'yes',
     );
     await page.evaluate(() => (window as any).finishRefresh(2));
-    await page.getByText('图片修订 r2', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /截图详情.*图片修订 r2/ }).waitFor();
     await page.waitForFunction(() => {
       const image = document.querySelector<HTMLImageElement>('.design-reference-canvas img');
       return !!image?.complete && image.naturalWidth > 0;

@@ -1,6 +1,6 @@
 import { migrateSession, type SessionMigrationInput } from './migration';
 import { timelineSummaryPayload, type TimelineView } from '../sharing/overview';
-import { listActiveSessions, listAllSessions } from './active';
+import { listActiveSessions, listAllSessions, sessionParticipants } from './active';
 import { findOrderedPage, findOrderedRows, findOrderedOne } from '../utils/orderedRead';
 import { modelActivitySchema } from '../run/agent/modelActivity';
 import { defaultSessionName } from './name';
@@ -581,6 +581,11 @@ export function createSessionService(mysql: Sequelize) {
           );
           return {
             ...summary(session, workspace, userId, managedTeams),
+            collaboratorUserIds: [
+              ...((await sessionParticipants(mysql, [id], transaction)).get(id) ?? []),
+            ]
+              .filter((key) => key !== session.createdUserId?.trim().toLowerCase())
+              .sort(),
             activeRunStatus: run?.status ?? null,
             pendingQuestion:
               run?.status === 'waiting_input' ? publicQuestion(run.pendingInteraction) : null,

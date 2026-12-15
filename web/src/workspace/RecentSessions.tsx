@@ -195,6 +195,7 @@ export default function RecentSessions({
         ref={trigger}
         type="button"
         className="active-sessions-trigger"
+        title="最近打开的会话"
         data-header-panel-trigger="recent"
         disabled={blocked}
         aria-expanded={open}

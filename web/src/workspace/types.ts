@@ -38,6 +38,7 @@ export type PendingQuestion = {
 };
 
 export type Session = {
+  collaboratorUserIds?: string[];
   canRename?: boolean;
   canDelete?: boolean;
   sessionId: string;

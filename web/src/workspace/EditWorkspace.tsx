@@ -49,8 +49,10 @@ export default function EditWorkspace({
   sourceSearch,
   sourceName,
   options,
+  compact,
   label = '在线编辑',
 }: {
+  compact?: boolean;
   label?: string;
   options?: EditWorkspaceOptions;
   sourceSearch?: SourceSearchRequest;
@@ -69,8 +71,15 @@ export default function EditWorkspace({
   }, [sourceSearch?.requestId]);
   return (
     <>
-      <Button size="small" disabled={disabled} onClick={() => setOpen(true)}>
-        {label}
+      <Button
+        size="small"
+        aria-label={label}
+        title={label}
+        type={compact ? 'text' : 'default'}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        {compact ? <Icon name="edit" /> : label}
       </Button>
       {open && (
         <EditWorkspaceSurface

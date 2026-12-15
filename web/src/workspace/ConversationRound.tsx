@@ -1,3 +1,4 @@
+import { Portrait } from './SessionPeople';
 import { formatTime } from './time';
 import React, { type ReactNode } from 'react';
 import { App, Button } from 'antd';
@@ -7,6 +8,17 @@ import LazyDetails from './LazyDetails';
 import { formatRoundDuration, projectConversationRound } from './roundProjection';
 import type { TimelineEntry } from './types';
 import { currentActivity } from './currentActivity';
+
+/** 消息作者沿用工作台账号标识及头像颜色。 */
+function MessageAuthor({ userId }: { userId?: string }) {
+  const name = userId || '你';
+  return (
+    <>
+      <Portrait name={name} identity={userId} title={name} />
+      {name}
+    </>
+  );
+}
 
 /** 渲染整轮的可见结果；调用方提供正文 renderer，避免依赖 SessionPanel。 */
 export default function ConversationRound({
@@ -81,11 +93,24 @@ export default function ConversationRound({
       >
         <div className="event-meta">
           <span>
-            {isMessage
-              ? entry.data.role === 'user'
-                ? entry.data.authorUserId || '你'
-                : 'PixelPrint'
-              : `#${entry.seq}`}
+            {isMessage ? (
+              entry.data.role === 'user' ? (
+                <MessageAuthor userId={entry.data.authorUserId} />
+              ) : (
+                <>
+                  <img
+                    width={29}
+                    height={29}
+                    className="agent-face"
+                    alt=""
+                    src="/assets/pixelprint-avatar.png"
+                  />
+                  PixelPrint
+                </>
+              )
+            ) : (
+              `#${entry.seq}`
+            )}
           </span>
           <time dateTime={Number.isFinite(at) ? entry.at : undefined}>{formatTime(entry.at)}</time>
         </div>

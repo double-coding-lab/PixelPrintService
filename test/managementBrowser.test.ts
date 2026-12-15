@@ -200,15 +200,19 @@ test(
       await page.locator('.workspace-home-row').click();
       await page.getByRole('navigation', { name: '会话列表', exact: true }).waitFor();
       await page.getByText('创建人：王五', { exact: false }).first().waitFor();
+      await page.getByRole('button', { name: '工作区设置', exact: true }).click();
       await page.locator('.workspace-creator').waitFor();
+      const settings = page.getByRole('dialog', { name: '工作区设置' });
       assert.equal(
-        await page.getByRole('button', { name: '修改工作区名称', exact: true }).count(),
-        actor === 'owner' ? 1 : 0,
+        await settings.getByRole('textbox', { name: '工作区名称' }).isEnabled(),
+        actor === 'owner',
       );
       assert.equal(
-        await page.getByRole('button', { name: '修改归属', exact: true }).count(),
+        await settings.getByRole('combobox', { name: '工作区归属' }).count(),
         actor === 'owner' ? 1 : 0,
       );
+      await page.keyboard.press('Escape');
+      await settings.waitFor({ state: 'hidden' });
       assert.equal(
         await page.getByRole('button', { name: '删除会话：李四的会话', exact: true }).count(),
         actor === 'member' ? 0 : 1,

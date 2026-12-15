@@ -194,6 +194,7 @@ export default function ActiveSessions({
     >
       <button
         ref={trigger}
+        title="进行中会话"
         data-header-panel-trigger="active"
         type="button"
         className="active-sessions-trigger"

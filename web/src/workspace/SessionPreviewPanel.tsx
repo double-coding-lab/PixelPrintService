@@ -74,12 +74,14 @@ export default function SessionPreviewPanel({
   files,
   previewRevision,
   active,
+  tabs,
   onLocateSource,
 }: {
   sessionId: string;
   files?: FileInfo[];
   previewRevision: number;
   active: boolean;
+  tabs?: React.ReactNode;
   onLocateSource?: (request: InspectorSourceRequest) => void;
 }) {
   const [entryPath, setEntryPath] = useState('');
@@ -209,106 +211,115 @@ export default function SessionPreviewPanel({
   );
 
   return (
-    <section className="session-preview" aria-label="当前会话运行预览" hidden={!active}>
-      <div className="session-preview-toolbar">
-        {ready?.target === 'rn' && (
-          <Tooltip
-            title="RN Web 兼容预览，实际效果以原生端为准。"
-            trigger={['hover', 'focus', 'click']}
-          >
+    <>
+      <div className="session-files-tabs">
+        {tabs}
+        {active && (
+          <div className="session-preview-toolbar">
+            {ready?.target === 'rn' && (
+              <Tooltip
+                title="RN Web 兼容预览，实际效果以原生端为准。"
+                trigger={['hover', 'focus', 'click']}
+              >
+                <Button
+                  className="session-preview-info"
+                  type="text"
+                  size="small"
+                  shape="circle"
+                  aria-label="RN Web 预览说明"
+                  icon={<Icon name="info" />}
+                />
+              </Tooltip>
+            )}
+            {!phone.fullscreen && entrySelector}
             <Button
-              className="session-preview-info"
-              type="text"
+              title="刷新"
+              icon={<Icon name="refresh" />}
               size="small"
-              shape="circle"
-              aria-label="RN Web 预览说明"
-              icon={<Icon name="info" />}
+              onClick={() => {
+                setRetry((value) => value + 1);
+                setTicketRetry((value) => value + 1);
+              }}
+            >
+              刷新
+            </Button>
+            <PreviewInspectorButton inspector={inspector} />
+            <PhonePreviewSettingsButton preview={phone} />
+            <PhonePreviewButton preview={phone} />
+          </div>
+        )}
+      </div>
+      <section className="session-preview" aria-label="当前会话运行预览" hidden={!active}>
+        <div className="session-preview-body" aria-busy={loading}>
+          {error && <Alert type="error" showIcon title={error} />}
+          {waiting && (
+            <Alert
+              type="info"
+              showIcon
+              title="等待生成文件保存，保存后将自动更新预览"
+              description={currentState?.current?.waitingForFile}
             />
-          </Tooltip>
-        )}
-        {!phone.fullscreen && entrySelector}
-        <Button
-          size="small"
-          onClick={() => {
-            setRetry((value) => value + 1);
-            setTicketRetry((value) => value + 1);
-          }}
-        >
-          刷新
-        </Button>
-        <PreviewInspectorButton inspector={inspector} />
-        <PhonePreviewSettingsButton preview={phone} />
-        <PhonePreviewButton preview={phone} />
-      </div>
-      <div className="session-preview-body" aria-busy={loading}>
-        {error && <Alert type="error" showIcon title={error} />}
-        {waiting && (
-          <Alert
-            type="info"
-            showIcon
-            title="等待生成文件保存，保存后将自动更新预览"
-            description={currentState?.current?.waitingForFile}
-          />
-        )}
-        {currentState?.current?.status === 'failed' && (
-          <Alert
-            type="error"
-            showIcon
-            title={currentState.current.error?.message || '预览构建失败，后续文件更新将自动重试'}
-            description={<PreviewErrorDetails error={currentState.current.error} />}
-          />
-        )}
-        {!shown &&
-          !error &&
-          !waiting &&
-          currentState?.current?.status !== 'failed' &&
-          (loading ? (
-            <div className="session-preview-loading" role="status" aria-live="polite">
-              <div className="session-preview-loading-heading">
-                <Spin size="small" />
-                <span>
-                  {waiting ? '等待文件保存…' : building ? '正在构建预览…' : '正在加载预览…'}
-                </span>
-              </div>
-              {!!ready && (
-                <div className="session-preview-loading-skeleton">
-                  <Skeleton active title paragraph={{ rows: 4 }} />
+          )}
+          {currentState?.current?.status === 'failed' && (
+            <Alert
+              type="error"
+              showIcon
+              title={currentState.current.error?.message || '预览构建失败，后续文件更新将自动重试'}
+              description={<PreviewErrorDetails error={currentState.current.error} />}
+            />
+          )}
+          {!shown &&
+            !error &&
+            !waiting &&
+            currentState?.current?.status !== 'failed' &&
+            (loading ? (
+              <div className="session-preview-loading" role="status" aria-live="polite">
+                <div className="session-preview-loading-heading">
+                  <Spin size="small" />
+                  <span>
+                    {waiting ? '等待文件保存…' : building ? '正在构建预览…' : '正在加载预览…'}
+                  </span>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="session-preview-empty" role="status">
-              {state?.entries.length ? '选择页面入口' : '暂无预览'}
-            </div>
-          ))}
-        <PreviewInspector inspector={inspector} onLocateSource={onLocateSource} />
-        <PhonePreview
-          preview={phone}
-          settingsMode="popover"
-          toolbarStart={phone.fullscreen ? entrySelector : undefined}
-          loading={
-            shown && loading && !waiting
-              ? {
-                  title: building ? '正在构建预览…' : '正在切换页面…',
-                  entryPath: selectedEntry || ready?.entryPath,
-                }
-              : undefined
-          }
-        >
-          <SessionPreviewFrames
-            inspectorRef={inspector.frameRef}
-            shown={shown}
-            incoming={incoming}
-            width={width}
-            onReady={(frame) => {
-              // 旧 DOM 的已排队 load 回调只能交接当前候选批次。
-              if (frame !== latestFrame.current.incoming) return;
-              setShown(latestFrame.current.incoming);
-              setIncoming(null);
-            }}
-          />
-        </PhonePreview>
-      </div>
-    </section>
+                {!!ready && (
+                  <div className="session-preview-loading-skeleton">
+                    <Skeleton active title paragraph={{ rows: 4 }} />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="session-preview-empty" role="status">
+                {state?.entries.length ? '选择页面入口' : '暂无预览'}
+              </div>
+            ))}
+          <PreviewInspector inspector={inspector} onLocateSource={onLocateSource} />
+          <PhonePreview
+            preview={phone}
+            settingsMode="popover"
+            toolbarStart={phone.fullscreen ? entrySelector : undefined}
+            loading={
+              shown && loading && !waiting
+                ? {
+                    title: building ? '正在构建预览…' : '正在切换页面…',
+                    entryPath: selectedEntry || ready?.entryPath,
+                  }
+                : undefined
+            }
+          >
+            <SessionPreviewFrames
+              inspectorRef={inspector.frameRef}
+              shown={shown}
+              incoming={incoming}
+              width={width}
+              onReady={(frame) => {
+                // 旧 DOM 的已排队 load 回调只能交接当前候选批次。
+                if (frame !== latestFrame.current.incoming) return;
+                setShown(latestFrame.current.incoming);
+                setIncoming(null);
+              }}
+            />
+          </PhonePreview>
+        </div>
+      </section>
+    </>
   );
 }

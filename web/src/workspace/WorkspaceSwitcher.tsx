@@ -19,12 +19,14 @@ import { useHeaderPanel, useCloseHeaderPanels } from '../components/HeaderPanels
 
 /** 顶部工作区切换器保留分页、创建和删除入口，页面仅常驻会话导航。 */
 export default function WorkspaceSwitcher({
+  startSession = false,
   selected,
   onSelect,
   blocked,
   onBusy,
   onDeleted,
 }: {
+  startSession?: boolean;
   selected: string;
   onSelect: (workspaceId: string) => void;
   blocked: boolean;
@@ -153,25 +155,28 @@ export default function WorkspaceSwitcher({
         open={open}
         onOpenChange={setOpen}
         trigger="click"
-        placement="bottomLeft"
+        placement={startSession ? 'bottomRight' : 'bottomLeft'}
         arrow={false}
         styles={{ container: { padding: 0 } }}
         content={
           <div className="workspace-switcher-panel">
-            <button
-              type="button"
-              className="quiet workspace-list-link"
-              aria-label="返回工作区列表"
-              onClick={() => {
-                setOpen(false);
-                onSelect('');
-              }}
-            >
-              全部工作区 <Icon name="arrow" />
-            </button>
+            {!startSession && (
+              <button
+                type="button"
+                className="quiet workspace-list-link"
+                aria-label="返回工作区列表"
+                onClick={() => {
+                  setOpen(false);
+                  onSelect('');
+                }}
+              >
+                全部工作区 <Icon name="arrow" />
+              </button>
+            )}
             <div className="section-heading">
               <h2>
-                工作区 <span className="count">{list.total}</span>
+                {startSession ? '选择会话所属工作区' : '工作区'}{' '}
+                <span className="count">{list.total}</span>
               </h2>
               <button
                 className="icon-button"
@@ -239,7 +244,9 @@ export default function WorkspaceSwitcher({
                         selected === workspace.workspaceId ? 'list-item selected' : 'list-item'
                       }
                       aria-current={selected === workspace.workspaceId ? 'page' : undefined}
-                      disabled={blocked || pending}
+                      disabled={
+                        blocked || pending || (startSession && workspace.status !== 'ready')
+                      }
                       onClick={() => {
                         setOpen(false);
                         onSelect(workspace.workspaceId);
@@ -259,7 +266,7 @@ export default function WorkspaceSwitcher({
                         创建人：{formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
                       </span>
                     </button>
-                    {mayDeleteWorkspace(workspace) && (
+                    {!startSession && mayDeleteWorkspace(workspace) && (
                       <button
                         className="row-delete icon-button"
                         title="删除工作区"
@@ -298,17 +305,27 @@ export default function WorkspaceSwitcher({
       >
         <button
           type="button"
-          className="workspace-switcher-trigger"
+          className={startSession ? 'wb-new' : 'workspace-switcher-trigger'}
           data-header-panel-trigger="workspace"
-          aria-label="切换工作区"
+          aria-label={startSession ? '新建会话' : '切换工作区'}
+          disabled={blocked}
           aria-expanded={open}
         >
-          <Icon name="folder" />
-          <span>
-            {currentWorkspace?.name ?? (selected ? '当前工作区' : '选择工作区')}
-            {currentWorkspace && <WorkspaceAttribution workspace={currentWorkspace} />}
-          </span>
-          <Icon name="chevron" />
+          {startSession ? (
+            <>
+              <Icon name="plus" />
+              新建会话
+            </>
+          ) : (
+            <>
+              <Icon name="folder" />
+              <span>
+                {currentWorkspace?.name ?? (selected ? '当前工作区' : '选择工作区')}
+                {currentWorkspace && <WorkspaceAttribution workspace={currentWorkspace} />}
+              </span>
+              <Icon name="chevron" />
+            </>
+          )}
         </button>
       </Popover>
       <Modal
@@ -316,7 +333,11 @@ export default function WorkspaceSwitcher({
         open={creating}
         onCancel={() => !pending && setCreating(false)}
         footer={null}
-        width={440}
+        width={460}
+        centered
+        afterOpenChange={(visible) => {
+          if (visible) document.getElementById('workspace-name')?.focus();
+        }}
         destroyOnHidden={false}
       >
         <form className="compact-form" onSubmit={create}>
@@ -352,17 +373,28 @@ export default function WorkspaceSwitcher({
               新建团队
             </button>
           </div>
-          <button
-            disabled={
-              pending ||
-              blocked ||
-              directory.loading ||
-              !!(teamId && directory.error) ||
-              !name.trim()
-            }
-          >
-            {pending ? '创建中…' : '创建'}
-          </button>
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="quiet"
+              disabled={pending}
+              onClick={() => setCreating(false)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={
+                pending ||
+                blocked ||
+                directory.loading ||
+                !!(teamId && directory.error) ||
+                !name.trim()
+              }
+            >
+              {pending ? '创建中…' : '创建'}
+            </button>
+          </div>
           {directory.error && (
             <button type="button" className="quiet" onClick={directory.reload}>
               刷新团队

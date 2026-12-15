@@ -1,6 +1,7 @@
+import SessionPeople from './SessionPeople';
+import DesignToolIcon from '../components/DesignToolIcon';
 import ActionMenu from '../components/ActionMenu';
 import FailureNotice from './FailureNotice';
-import { formatCreatorLabel } from './creatorLabel';
 import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
 import { SessionBranchContext } from './SessionBranchContext';
@@ -575,9 +576,7 @@ export default function SessionPanel({
         throw new Error('历史分页游标无效');
       const loaded = new Set(entries.map((entry) => entry.seq));
       const added = page.entries.filter((entry) => !loaded.has(entry.seq));
-      setHistoryNotice(
-        added.length ? `已加载 ${added.length} 条更早记录，详情点击展开` : '暂无更早记录',
-      );
+      setHistoryNotice(added.length ? '' : '暂无更早记录');
       const list = timeline.current;
       if (list) {
         followLatest.current = false;
@@ -701,7 +700,17 @@ export default function SessionPanel({
             </h2>
           )}
           <span className="creator-caption">
-            创建人：{formatCreatorLabel(session?.createdUserId, session?.creatorName)}
+            <span className="sr-only">作者</span>
+            <SessionPeople
+              createdUserId={session?.createdUserId}
+              creatorName={session?.creatorName}
+              collaboratorUserIds={
+                session?.collaboratorUserIds ??
+                entries.flatMap((entry) =>
+                  entry.data?.authorUserId ? [entry.data.authorUserId] : [],
+                )
+              }
+            />
           </span>
           <span className="pill">{session?.target.toUpperCase() ?? '—'}</span>
           <span className={`session-state${session?.activeRunId ? ' is-running' : ''}`}>
@@ -715,7 +724,18 @@ export default function SessionPanel({
           </span>
         </div>
         <div className="session-heading-actions">
-          <ActionMenu label="会话操作">
+          {session?.figmaUrl && (
+            <a
+              className="session-design-link"
+              href={session.figmaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={session.figmaUrl}
+            >
+              <DesignToolIcon kind="figma" /> Figma 设计稿
+            </a>
+          )}
+          <ActionMenu compact label="会话操作">
             {session && (
               <SessionMigration
                 key={sessionId}
@@ -741,39 +761,29 @@ export default function SessionPanel({
               </span>
             )}
             <SessionSharing key={sessionId} sessionId={sessionId} />
+
+            <Button
+              type="text"
+              size="small"
+              className="diagnostics-trigger"
+              icon={<Icon name="activity" />}
+              onClick={() => setDiagnosticsOpen(true)}
+              title="查看执行状态、耗时与模型用量"
+            >
+              执行诊断
+            </Button>
+            <Button
+              type="text"
+              size="small"
+              className="session-reconnect"
+              icon={<Icon name="refresh" />}
+              onClick={() => setRetry((value) => value + 1)}
+            >
+              重新连接
+            </Button>
           </ActionMenu>
-          <Button
-            type="text"
-            size="small"
-            className="diagnostics-trigger"
-            icon={<Icon name="activity" />}
-            onClick={() => setDiagnosticsOpen(true)}
-            title="查看执行状态、耗时与模型用量"
-          >
-            执行诊断
-          </Button>
-          <Button
-            type="text"
-            size="small"
-            className="session-reconnect"
-            icon={<Icon name="refresh" />}
-            onClick={() => setRetry((value) => value + 1)}
-          >
-            重新连接
-          </Button>
         </div>
       </div>
-      {session?.figmaUrl && (
-        <a
-          className="session-design-link"
-          href={session.figmaUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={session.figmaUrl}
-        >
-          <Icon name="external" /> Figma 设计稿 <span>{session.figmaUrl}</span>
-        </a>
-      )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <div
         className={`session-content${session ? ' resizable-content' : ''}${focused ? ' conversation-focused' : ''}`}
@@ -936,7 +946,7 @@ export default function SessionPanel({
                     void send();
                 }}
                 disabled={sending}
-                autoSize={{ minRows: 2, maxRows: 8 }}
+                autoSize={{ minRows: 1, maxRows: 8 }}
                 maxLength={65536}
                 placeholder="描述页面或调整需求…"
               />
@@ -995,7 +1005,21 @@ export default function SessionPanel({
                 <Alert type="error" showIcon title={sendError} className="feedback-alert" />
               )}
               <div className="composer-toolbar">
-                <span className="muted">
+                <Button
+                  className="composer-attach"
+                  icon={<Icon name="image" />}
+                  type="text"
+                  size="small"
+                  disabled={sending || images.length >= 4}
+                  onClick={() => imagePicker.current?.click()}
+                >
+                  添加截图
+                </Button>
+                <span
+                  className={
+                    canResume || session?.activeRunId ? 'muted' : 'muted composer-shortcut'
+                  }
+                >
                   {canResume
                     ? '已暂停 · 发送新需求，或继续原任务'
                     : session?.activeRunId
@@ -1003,14 +1027,6 @@ export default function SessionPanel({
                       : 'Enter 发送 · Shift+Enter 换行'}
                 </span>
                 <div className="composer-actions">
-                  <Button
-                    type="text"
-                    size="small"
-                    disabled={sending || images.length >= 4}
-                    onClick={() => imagePicker.current?.click()}
-                  >
-                    添加截图
-                  </Button>
                   {canStop && hasMessage && (
                     <>
                       <Button
@@ -1064,18 +1080,7 @@ export default function SessionPanel({
                     icon={
                       <Icon
                         name={
-                          canQueueMessage
-                            ? 'arrow'
-                            : canStop
-                              ? 'pause'
-                              : canResume
-                                ? 'play'
-                                : 'arrow'
-                        }
-                        style={
-                          !canQueueMessage && (canStop || canResume)
-                            ? undefined
-                            : { transform: 'rotate(-90deg)' }
+                          canQueueMessage ? 'send' : canStop ? 'pause' : canResume ? 'play' : 'send'
                         }
                       />
                     }

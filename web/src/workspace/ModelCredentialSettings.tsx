@@ -151,6 +151,8 @@ export default function ModelCredentialSettings() {
       <button
         type="button"
         className="credential-trigger"
+        title="模型凭据"
+        aria-label="模型凭据"
         aria-expanded={open}
         data-header-panel-trigger="model"
       >

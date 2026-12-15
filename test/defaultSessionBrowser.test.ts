@@ -108,7 +108,6 @@ test(
       configRevision: 1,
       teamId: null,
       isOwner: true,
-      createdEid: 'owner',
       createdUserId: 'owner',
     });
     const branches = new Map<string, { sessionId: string; name: string; target: string }>();
@@ -213,11 +212,13 @@ test(
     });
     const base = 'http://127.0.0.1:' + String((server.address() as { port: number }).port);
     await page.goto(base + '/workbench');
+    await page.getByRole('button', { name: '我的工作区', exact: true }).click();
     await page.locator('.workspace-home-row').filter({ hasText: 'one' }).click();
     await page.waitForURL('**/workbench/one/sessions/one-new');
     assert.equal(writes, 0);
     await page.goBack();
     await page.waitForURL(base + '/workbench');
+    await page.getByRole('button', { name: '我的工作区', exact: true }).click();
     await page.locator('.workspace-home-row').first().waitFor();
     // Explicit session links preserve the requested session instead of selecting the first row.
     await page.goto(base + '/workbench/one/sessions/one-old');

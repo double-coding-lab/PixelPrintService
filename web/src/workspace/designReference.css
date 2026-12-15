@@ -2,11 +2,12 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
   min-height: 320px;
   overflow: auto;
-  padding: 16px;
+  padding: 8px 16px 16px;
+  container-type: inline-size;
   background: #f7f8fa;
 }
 .design-reference-panel > .ant-empty {
@@ -16,57 +17,48 @@
 .design-reference-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 2px 0 4px;
-  color: #72819a;
+  gap: 4px;
+  min-height: 30px;
+  flex-shrink: 0;
+  color: #68768c;
   font-size: 12px;
 }
-.design-reference-info {
-  min-width: 0;
-}
-.design-reference-heading,
-.design-reference-details,
-.design-reference-actions {
-  display: flex;
-  align-items: center;
-}
-.design-reference-heading {
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-.design-reference-heading strong {
+.design-reference-meta strong {
   color: #39465b;
   font-size: 13px;
   font-weight: 600;
+  margin-right: 4px;
 }
 .design-reference-dimensions {
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: #edf0f5;
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-.design-reference-details {
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 5px;
-  color: #8791a2;
-  font-size: 11px;
+  white-space: nowrap;
 }
 .design-reference-actions {
-  flex: 0 0 auto;
-  gap: 8px;
+  margin-left: auto;
 }
+.design-reference-meta .ant-btn,
 .design-reference-actions .ant-btn {
-  height: 30px;
-  padding-inline: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
   font-size: 12px;
+  color: inherit;
 }
+.design-reference-actions .ant-btn:not(:disabled) {
+  color: var(--accent, #124fff);
+}
+.design-reference-meta .icon,
 .design-reference-actions .icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
+}
+@container (max-width:300px) {
+  .design-reference-meta:has(.design-reference-dimensions) strong {
+    display: none;
+  }
 }
 .design-reference-canvas {
   position: relative;

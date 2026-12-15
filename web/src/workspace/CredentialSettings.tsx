@@ -1,9 +1,9 @@
+import DesignToolIcon from '../components/DesignToolIcon';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert, App, Popover } from 'antd';
 import { useHeaderPanel } from '../components/HeaderPanels';
 import { data, errorMessage } from './api';
 import type { Credential } from './types';
-import Icon from '../components/Icon';
 
 /** Token 仅在密码输入框短暂保留，成功后清空；浏览器不持久化和回显凭据。 */
 export default function CredentialSettings() {
@@ -90,10 +90,12 @@ export default function CredentialSettings() {
       <button
         type="button"
         className="credential-trigger"
+        title="Figma 凭据"
+        aria-label="Figma 凭据"
         aria-expanded={open}
         data-header-panel-trigger="figma"
       >
-        <Icon name="key" /> Figma 凭据
+        <DesignToolIcon kind="figma" /> Figma 凭据
         <span className={status?.configured ? 'credential-dot ready' : 'credential-dot'} />
       </button>
     </Popover>

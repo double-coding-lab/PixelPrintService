@@ -62,7 +62,7 @@ test(
       name: '公开页面',
       target: 'h5',
       creatorName: '作者',
-      createdEid: 'author',
+      createdUserId: 'author',
       fileRevision: 3,
       timelineSeq: 8,
       createdAt: '2026-11-18',
@@ -292,6 +292,8 @@ test(
     await page.getByRole('textbox', { name: '测试副本源码' }).fill('my independent edit');
     assert.equal(await page.getByRole('button', { name: '应用到当前工作区' }).count(), 0);
     await page.getByRole('button', { name: '保存为作品', exact: true }).click();
+    await page.getByLabel('作品名称', { exact: true }).fill('我的副本');
+    await page.getByRole('button', { name: '保存作品', exact: true }).click();
     await page.getByRole('link', { name: '查看作品', exact: true }).waitFor();
     assert.equal(work.revision, 1);
     assert.ok(
@@ -305,6 +307,8 @@ test(
     assert.equal(await page.getByRole('button', { name: '再次编辑', exact: true }).count(), 0);
     await page.getByRole('textbox', { name: '测试副本源码' }).fill('reedit my work');
     await page.getByRole('button', { name: '保存为作品', exact: true }).click();
+    await page.getByLabel('作品名称', { exact: true }).fill('我的副本');
+    await page.getByRole('button', { name: '保存作品', exact: true }).click();
     await page.getByRole('link', { name: '查看作品', exact: true }).waitFor();
     assert.equal(work.revision, 2);
     assert.ok(
@@ -346,6 +350,7 @@ test(
     assert.equal(work, null);
     // 发布开关只在服务端判定创建者时出现。
     await page.goto(`${origin}/?workspace=ws&session=original`);
+    await page.getByRole('button', { name: '会话操作', exact: true }).click();
     try {
       await page
         .getByRole('button', { name: /发布到广场/ })
@@ -367,6 +372,7 @@ test(
     assert.equal(published, false);
     canManage = false;
     await page.reload();
+    await page.getByRole('button', { name: '会话操作', exact: true }).click();
     await page.getByRole('button', { name: '执行诊断', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: /发布到广场/ }).count(), 0);
   },

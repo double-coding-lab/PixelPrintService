@@ -1,0 +1,183 @@
+.app-shell {
+  background: var(--workbench-canvas);
+  color: #131c31;
+}
+.app-shell .app-header :is(.header-actions, .header-leading) {
+  gap: 10px;
+}
+.app-shell .primary-navigation {
+  align-items: center;
+}
+.app-shell .primary-navigation > button {
+  height: 32px;
+  border-radius: 8px;
+  padding: 0 10px;
+}
+.app-shell .primary-navigation > button[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.app-shell .primary-navigation > button[aria-current='page']::after {
+  display: none;
+}
+.app-shell .app-header .active-sessions-trigger {
+  border-color: transparent;
+  background: transparent;
+  color: #45516b;
+  border-radius: 8px;
+}
+.app-shell .app-header .active-sessions-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.wb-detail .workspace-context {
+  background: white;
+}
+.wb-detail .session-navigation {
+  background: var(--workbench-sidebar);
+}
+.wb-detail .sessions .session-create {
+  background: var(--accent);
+  border-radius: 8px;
+  height: 34px;
+  font-weight: 600;
+}
+.wb-detail .sessions .session-create:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.wb-detail .sessions .nav-search {
+  background: white;
+  border-radius: 9px;
+  padding-inline: 8px;
+}
+.wb-detail .sessions .list-item {
+  border-radius: 8px;
+  color: #515e76;
+}
+.wb-detail .sessions .list-item strong {
+  font-size: 13px;
+}
+.wb-detail .sessions .list-item.selected {
+  background: #dfeaff;
+  color: #153c99;
+}
+.wb-detail .session-heading .creator-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.wb-detail .session-heading h2 {
+  font-size: 16px;
+}
+.wb-detail .conversation-column:not(:fullscreen),
+.wb-detail .files-panel {
+  border-radius: 11px;
+  border-color: var(--line);
+}
+.wb-detail .composer {
+  border-radius: 11px;
+  border-color: #dbe1ef;
+}
+.wb-detail .composer:focus-within {
+  border-color: #81a5ff;
+  box-shadow: 0 0 0 3px #124fff0c;
+}
+.wb-detail .session-heading-actions button {
+  border-radius: 8px;
+}
+@media (max-width: 1280px) {
+  .wb-detail
+    .app-header
+    .active-sessions-trigger:not([data-header-panel-trigger='session-search']) {
+    font-size: 0;
+    gap: 0;
+    padding: 7px;
+  }
+  .app-shell .app-header .active-sessions-trigger .icon {
+    width: 18px;
+    height: 18px;
+  }
+}
+.wb-portrait {
+  position: relative;
+  overflow: hidden;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #e4eaff;
+  color: #264cba;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.wb-portrait > .wb-employee-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  background: white;
+}
+.wb-portrait.tone-1 {
+  background: #d3f5ee;
+  color: #096659;
+}
+.wb-portrait.tone-2 {
+  background: #ede5ff;
+  color: #6343aa;
+}
+.wb-portrait.tone-3 {
+  background: #ffeadb;
+  color: #994623;
+}
+.wb-portrait.tone-4 {
+  background: #ffe4f0;
+  color: #9c3064;
+}
+.wb-user .wb-portrait {
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+}
+.wb-people,
+.wb-stack {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.wb-people {
+  gap: 6px;
+}
+.wb-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-stack {
+  flex: none;
+  padding-left: 7px;
+}
+.wb-stack .wb-portrait {
+  margin-left: -7px;
+  border: 2px solid white;
+}
+
+.session-heading-actions .session-design-link {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: #334259;
+  white-space: nowrap;
+  border-radius: 8px;
+}
+.session-heading-actions .session-design-link:hover {
+  background: #eaf1ff;
+  color: #124fff;
+}

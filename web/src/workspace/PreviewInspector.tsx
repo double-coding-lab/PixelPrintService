@@ -484,6 +484,8 @@ export function PreviewInspectorButton({ inspector }: { inspector: PreviewInspec
     <>
       <Button
         size="small"
+        title={inspector.enabled ? '退出审查' : '审查元素'}
+        icon={<Icon name="pointer" />}
         disabled={!inspector.available}
         aria-pressed={inspector.enabled}
         onClick={inspector.toggle}

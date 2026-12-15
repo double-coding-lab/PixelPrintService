@@ -86,6 +86,18 @@ test(
     await page.evaluate('window.release()');
     await page.getByAltText('原设计稿截图，节点 1:2', { exact: true }).waitFor();
     await page.getByText('已开始生成，进度可在对话中查看。', { exact: true }).waitFor();
+    const meta = page.locator('.design-reference-meta');
+    await meta.getByText('375 × 1000 px').waitFor();
+    for (const width of [545, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      assert.ok(
+        await meta.evaluate(
+          (el: HTMLElement) => el.offsetHeight <= 34 && el.scrollWidth <= el.clientWidth,
+        ),
+      );
+    }
+    await meta.getByRole('button', { name: /截图详情/ }).click();
+    await page.getByRole('tooltip').getByText('节点 1:2 · 图片修订 r2').waitFor();
     await page.evaluate('window.freeze()');
     await page.waitForFunction(() => !document.querySelector('.design-reference-actions'));
     assert.equal(await button.count(), 0);

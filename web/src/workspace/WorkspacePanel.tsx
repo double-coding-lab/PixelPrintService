@@ -1,3 +1,4 @@
+import DesignToolIcon from '../components/DesignToolIcon';
 import { formatCreatorLabel } from './creatorLabel';
 import {
   mayRenameWorkspace,
@@ -18,6 +19,7 @@ import { TeamSelect, useTeams, WorkspaceAttribution } from './TeamSettings';
 
 /** 工作区切换由父组件 key 隔离，过期请求不能覆盖另一个工作区的界面。 */
 export default function WorkspacePanel({
+  initialCreate = false,
   workspaceId,
   sessionId,
   onSelect,
@@ -28,6 +30,7 @@ export default function WorkspacePanel({
   blocked,
   onDeleted,
 }: {
+  initialCreate?: boolean;
   workspaceId: string;
   sessionId: string;
   onSelect: (sessionId: string, replace?: boolean) => void;
@@ -43,11 +46,12 @@ export default function WorkspacePanel({
   const path = `/workspaces/${id(workspaceId)}`;
   const list = useList<Session>(`${path}/sessions`);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [editingName, setEditingName] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
-  const [savingName, setSavingName] = useState(false);
-  const [nameError, setNameError] = useState('');
-  const nameSaving = useRef(false);
+  const [teamId, setTeamId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const savingRef = useRef(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [name, setName] = useState('');
@@ -60,19 +64,18 @@ export default function WorkspacePanel({
   const [refresh, setRefresh] = useState(0);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const directory = useTeams();
-  const [editingTeam, setEditingTeam] = useState(false);
-  const [teamId, setTeamId] = useState<string | null>(null);
-  const [teamPending, setTeamPending] = useState(false);
-  const [teamError, setTeamError] = useState('');
-  useEffect(() => {
-    if (
-      !directory.loading &&
-      !directory.error &&
-      teamId &&
-      !directory.teams.some((team) => team.teamId === teamId)
-    )
-      setTeamId(null);
-  }, [directory.loading, directory.error, directory.teams, teamId]);
+  const canRename = mayRenameWorkspace(workspace);
+  const canMove = mayChangeWorkspaceTeam(workspace);
+  const rename = canRename && nameDraft.trim() !== workspace?.name;
+  const move = canMove && teamId !== (workspace?.teamId ?? null);
+  const knownTeam = !teamId || directory.teams.some((team) => team.teamId === teamId);
+  const canSave =
+    !!workspace &&
+    !blocked &&
+    !saving &&
+    (rename || move) &&
+    (!rename || !!nameDraft.trim()) &&
+    (!move || (!directory.loading && !directory.error && knownTeam));
 
   /** 只在首次进入无会话定位的工作区时选默认项，深链、翻页和手动选择保持原定位。 */
   useEffect(() => {
@@ -82,7 +85,10 @@ export default function WorkspacePanel({
       return;
     }
     if (blocked || pending || !workspace || list.loading || list.error || list.number !== 1) return;
-    if (list.rows.length) {
+    if (initialCreate && workspace.status === 'ready') {
+      defaultResolved.current = true;
+      setCreating(true);
+    } else if (list.rows.length) {
       defaultResolved.current = true;
       onSelect(list.rows[0].sessionId, true);
     } else if (workspace.status === 'ready') {
@@ -91,6 +97,7 @@ export default function WorkspacePanel({
     }
   }, [
     sessionId,
+    initialCreate,
     blocked,
     pending,
     workspace,
@@ -101,53 +108,38 @@ export default function WorkspacePanel({
     onSelect,
   ]);
 
-  /** 保存工作区名称后通知共享列表刷新，不重建会话或清空聊天草稿。 */
-  async function renameWorkspace(event: FormEvent) {
+  /** 先改名再转移归属，避免转移后权限变化。部分成功时保留已保存的名称，重试只提交剩余改动。 */
+  async function saveSettings(event: FormEvent) {
     event.preventDefault();
-    if (nameSaving.current || !workspace || !mayRenameWorkspace(workspace)) return;
-    if (!nameDraft.trim()) {
-      setNameError('请输入工作区名称');
-      return;
-    }
-    nameSaving.current = true;
-    setSavingName(true);
-    setNameError('');
+    if (!canSave || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSettingsError('');
     onBusy(true);
+    let renamed = false;
     try {
-      const updated = await data<Workspace>(path, {
-        method: 'PATCH',
-        body: JSON.stringify({ name: nameDraft.trim() }),
-      });
-      setWorkspace((current) => (current ? { ...current, name: updated.name } : current));
-      setEditingName(false);
-      directory.workspaceChanged();
+      if (rename) {
+        const updated = await data<Workspace>(path, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: nameDraft.trim() }),
+        });
+        setWorkspace((current) => (current ? { ...current, name: updated.name } : current));
+        setNameDraft(updated.name);
+        renamed = true;
+      }
+      if (move) {
+        await data(path + '/team', { method: 'PUT', body: JSON.stringify({ teamId }) });
+        setWorkspace((current) => (current ? { ...current, teamId } : current));
+        setRefresh((value) => value + 1);
+      }
+      setSettingsOpen(false);
+      void message.success('工作区设置已保存');
     } catch (reason) {
-      setNameError(errorMessage(reason));
+      setSettingsError((renamed ? '名称已保存，归属修改失败。' : '') + errorMessage(reason));
     } finally {
-      nameSaving.current = false;
-      setSavingName(false);
-      onBusy(false);
-    }
-  }
-
-  /** 仅原创建者调整归属，更新元数据不会重建会话或清空编辑草稿。 */
-  async function changeTeam(event: FormEvent) {
-    event.preventDefault();
-    if (teamPending || blocked || !mayChangeWorkspaceTeam(workspace)) return;
-    setTeamPending(true);
-    onBusy(true);
-    setTeamError('');
-    try {
-      await data(`${path}/team`, { method: 'PUT', body: JSON.stringify({ teamId }) });
-      setWorkspace((value) => (value ? { ...value, teamId } : value));
-      setEditingTeam(false);
-      setRefresh((value) => value + 1);
-      directory.workspaceChanged();
-      void message.success('工作区归属已更新');
-    } catch (reason) {
-      setTeamError(errorMessage(reason));
-    } finally {
-      setTeamPending(false);
+      if (renamed || move) directory.workspaceChanged();
+      savingRef.current = false;
+      setSaving(false);
       onBusy(false);
     }
   }
@@ -234,122 +226,93 @@ export default function WorkspacePanel({
 
   return (
     <section className="workspace-body">
-      <div className="workspace-context">
-        <div>
-          {onBack && (
-            <Button
-              type="text"
-              size="small"
-              aria-label="返回工作区"
-              title="返回工作区"
-              disabled={blocked}
-              onClick={onBack}
-              icon={<Icon name="arrow" style={{ transform: 'rotate(180deg)' }} />}
+      <Modal
+        title="工作区设置"
+        open={settingsOpen}
+        width={440}
+        footer={null}
+        closable={!saving}
+        keyboard={!saving}
+        onCancel={() => !saving && setSettingsOpen(false)}
+      >
+        <form className="compact-form" onSubmit={saveSettings}>
+          <label htmlFor="workspace-settings-name">工作区名称</label>
+          <Input
+            id="workspace-settings-name"
+            aria-label="工作区名称"
+            value={nameDraft}
+            maxLength={200}
+            disabled={saving || !canRename}
+            onChange={(event) => setNameDraft(event.target.value)}
+            status={canRename && !nameDraft.trim() ? 'error' : undefined}
+          />
+          {canRename && !nameDraft.trim() && (
+            <span role="alert" className="session-name-error">
+              请输入工作区名称
+            </span>
+          )}
+          <label>工作区归属</label>
+          {canMove ? (
+            <TeamSelect
+              value={teamId}
+              onChange={setTeamId}
+              disabled={saving || !!directory.error}
+            />
+          ) : (
+            workspace && <WorkspaceAttribution workspace={workspace} />
+          )}
+          {canMove && directory.error && (
+            <Alert
+              type="error"
+              showIcon
+              title={directory.error}
+              action={<Button onClick={directory.reload}>刷新团队</Button>}
             />
           )}
-          <Icon name="folder" />
-          {editingName && mayRenameWorkspace(workspace) ? (
-            <form className="session-name-edit" onSubmit={renameWorkspace}>
-              <Input
-                autoFocus
-                aria-label="工作区名称"
-                maxLength={200}
-                value={nameDraft}
-                disabled={savingName}
-                onChange={(event) => setNameDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape' && !savingName) setEditingName(false);
-                }}
-              />
-              <Button size="small" type="primary" htmlType="submit" loading={savingName}>
-                保存
-              </Button>
-              <Button size="small" disabled={savingName} onClick={() => setEditingName(false)}>
-                取消
-              </Button>
-              {nameError && (
-                <span role="alert" className="session-name-error">
-                  {nameError}
-                </span>
-              )}
-            </form>
-          ) : (
-            <button
-              type="button"
-              className="session-name-button workspace-name-button"
-              aria-label={mayRenameWorkspace(workspace) ? '修改工作区名称' : '工作区名称'}
-              title={
-                mayRenameWorkspace(workspace) ? '点击修改工作区名称' : '仅创建者可修改工作区名称'
-              }
-              disabled={!mayRenameWorkspace(workspace)}
-              onClick={() => {
-                setNameDraft(workspace?.name ?? '');
-                setNameError('');
-                setEditingName(true);
-              }}
-            >
-              <strong>{workspace?.name ?? '工作区'}</strong>
-              {workspace && <WorkspaceAttribution workspace={workspace} />}
-            </button>
+          {canMove && !directory.loading && !directory.error && !knownTeam && (
+            <Alert
+              type="warning"
+              showIcon
+              title="原团队不可用，归属将保持不变。请选择其他团队后再转移。"
+            />
           )}
           {workspace && (
             <span className="creator-caption workspace-creator">
-              创建人：{formatCreatorLabel(workspace.createdUserId, workspace.creatorName)}
+              创建人：{formatCreatorLabel(workspace.createdUserId, workspace.creatorName)} · 配置 r
+              {workspace.configRevision ?? '—'}
             </span>
           )}
-          <span className="context-slash">/</span>
-          <span>会话</span>
-          {workspace && mayChangeWorkspaceTeam(workspace) && (
-            <Button
-              type="text"
-              size="small"
-              disabled={blocked || teamPending}
-              onClick={() => {
-                setTeamId(workspace.teamId ?? null);
-                setTeamError('');
-                setEditingTeam(true);
-                directory.reload();
-              }}
-            >
-              修改归属
+          {settingsError && <Alert type="error" showIcon title={settingsError} />}
+          <div className="workspace-settings-actions">
+            {onBack && (
+              <Button
+                type="link"
+                disabled={blocked || saving}
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onBack();
+                }}
+                aria-label="返回工作区"
+              >
+                返回工作区列表
+              </Button>
+            )}
+            <Button disabled={saving} onClick={() => setSettingsOpen(false)}>
+              {canRename || canMove ? '取消' : '关闭'}
             </Button>
-          )}
-        </div>
-        <span className="workspace-revision">
-          配置 r{workspace?.configRevision ?? '—'} <span>·</span> Skill{' '}
-          {workspace?.resource?.sourceVersion ?? '准备中'}
-        </span>
-      </div>
-      <Modal
-        title="修改工作区归属"
-        open={editingTeam}
-        footer={null}
-        width={440}
-        onCancel={() => !teamPending && setEditingTeam(false)}
-      >
-        <form className="compact-form" onSubmit={changeTeam}>
-          <label>工作区归属</label>
-          <TeamSelect
-            value={teamId}
-            onChange={setTeamId}
-            disabled={teamPending || !!directory.error}
-          />
-          <button
-            disabled={
-              teamPending ||
-              blocked ||
-              directory.loading ||
-              !!directory.error ||
-              teamId === (workspace?.teamId ?? null)
-            }
-          >
-            {teamPending ? '保存中…' : '保存归属'}
-          </button>
+            {(canRename || canMove) && (
+              <Button
+                htmlType="submit"
+                type="primary"
+                loading={saving}
+                disabled={!canSave}
+                autoInsertSpace={false}
+              >
+                保存
+              </Button>
+            )}
+          </div>
         </form>
-        {(teamError || directory.error) && (
-          <Alert type="error" showIcon title={teamError || directory.error} />
-        )}
-        {directory.error && <Button onClick={directory.reload}>刷新团队</Button>}
       </Modal>
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <div className={navCollapsed ? 'session-layout nav-collapsed' : 'session-layout'}>
@@ -369,6 +332,21 @@ export default function WorkspacePanel({
               <h2>
                 会话 <span className="count">{list.total}</span>
               </h2>
+              <Button
+                type="text"
+                size="small"
+                title="工作区设置"
+                aria-label="工作区设置"
+                icon={<Icon name="settings" />}
+                disabled={!workspace}
+                onClick={() => {
+                  setNameDraft(workspace?.name ?? '');
+                  setTeamId(workspace?.teamId ?? null);
+                  setSettingsError('');
+                  setSettingsOpen(true);
+                  if (canMove) directory.reload();
+                }}
+              />
               <button
                 className="quiet icon-button"
                 aria-label="刷新会话列表"
@@ -393,20 +371,25 @@ export default function WorkspacePanel({
               open={creating}
               onCancel={() => !pending && setCreating(false)}
               footer={null}
-              width={480}
+              width={540}
+              centered
+              afterOpenChange={(visible) => {
+                if (visible) document.getElementById('session-name')?.focus();
+              }}
             >
-              <form className="compact-form" onSubmit={create}>
+              <form className="compact-form new-session-form" onSubmit={create}>
                 <label htmlFor="session-name">会话名称（可选）</label>
                 <input
                   id="session-name"
-                  placeholder="留空后自动使用 Figma 根节点名称"
+                  placeholder="留空使用设计稿名称"
                   maxLength={200}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <span id="session-target-label">目标</span>
+                <span id="session-target-label">开发平台</span>
                 <Radio.Group
                   aria-labelledby="session-target-label"
+                  className="platform-options"
                   name="session-target"
                   value={target}
                   disabled={pending || blocked}
@@ -418,7 +401,9 @@ export default function WorkspacePanel({
                   <Radio value="h5">H5 / React</Radio>
                   <Radio value="rn">React Native</Radio>
                 </Radio.Group>
-                <label htmlFor="session-figma">Figma 地址（可选）</label>
+                <label htmlFor="session-figma" className="design-address-label">
+                  <DesignToolIcon kind="figma" /> Figma 地址（可选）
+                </label>
                 <input
                   id="session-figma"
                   type="url"
@@ -434,11 +419,20 @@ export default function WorkspacePanel({
                   />
                   关联我的 Figma 凭据
                 </label>
-                <button disabled={pending || blocked || workspace?.status !== 'ready'}>
-                  {pending ? '创建中…' : '创建会话'}
-                </button>
+                {error && <Alert type="error" showIcon title={error} />}
+                <div className="dialog-actions">
+                  <Button htmlType="button" disabled={pending} onClick={() => setCreating(false)}>
+                    取消
+                  </Button>
+                  <button
+                    type="submit"
+                    aria-busy={pending}
+                    disabled={pending || blocked || workspace?.status !== 'ready'}
+                  >
+                    {pending ? '创建中…' : '创建会话'}
+                  </button>
+                </div>
               </form>
-              {error && <Alert type="error" showIcon title={error} />}
             </Modal>
             <label className="nav-search">
               <Icon name="search" />
@@ -537,6 +531,9 @@ export default function WorkspacePanel({
               <Button onClick={list.reload}>重新加载会话</Button>
             ) : (
               <div className="workspace-empty-content">
+                {!list.rows.length && (
+                  <img width="118" src="/assets/pixelprint-stack.png" alt="PixelPrint" />
+                )}
                 <p className="muted">
                   {list.rows.length ? '正在打开会话…' : '创建第一个会话，开始设计与生成。'}
                 </p>
