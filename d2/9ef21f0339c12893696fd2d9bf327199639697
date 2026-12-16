@@ -1,0 +1,49 @@
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_b0d2884036f8b9 47
+.Knowledge/manifest-routing.json
+  s_a4e26e740c8ebc::t_5af865c3b13d39 139
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_a4e26e740c8ebc::t_97e13b7f72d966 6-9
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_2ed9b123da9dd3 268-271
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_4b9fdea12c2dfe 3-4,399-407
+src/functions/d2c/rules/automatic.ts
+  s_a4e26e740c8ebc::t_8b02c10490c885 1-67
+src/functions/d2c/rules/record.ts
+  s_a4e26e740c8ebc::t_cf66ba58ac127b 5,32,35-49,193,196,198-199,204-211,221-223,268
+src/functions/d2c/rules/routes.ts
+  s_a4e26e740c8ebc::t_60de5a30af8793 11,39,100-105,196-201,223-224
+src/functions/d2c/run/execute.ts
+  s_a4e26e740c8ebc::t_4fb2e1d81507e1 1,260,265,605
+src/shared/ruleCenter.ts
+  s_a4e26e740c8ebc::t_e4fb062b84bbbd 18
+test/ruleCenter.test.ts
+  s_a4e26e740c8ebc::t_87cc4729f74dee 1-2,167,189-235
+web/src/workspace/RuleCenter.tsx
+  s_a4e26e740c8ebc::t_8274663686e08f 5,27,55-75,77-98,109-124,134,138,394-399
+web/src/workspace/SessionMenuItem.tsx
+  s_a4e26e740c8ebc::t_96e3284beb88c3 59,79-89,101
+web/src/workspace/navigation.css
+  s_a4e26e740c8ebc::t_64f48435fae6ef 66-100,107-109,112-121
+web/src/workspace/ruleCenter.css
+  s_a4e26e740c8ebc::t_5787775ca65aab 89-90,103-105,109-116,123-127,129-136,194-240,310
+web/src/workspace/ruleGuide.ts
+  s_a4e26e740c8ebc::t_cba84e5d0d413e 1-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "d29ef21f0339c12893696fd2d9bf327199639697",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
