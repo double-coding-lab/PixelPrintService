@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 74
+revision: 75
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -405,3 +405,7 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 - 3 个不同执行轮次的纠错样例进入观察。仅本版本成功任务且可识别文件的证据参与自动启用。检查至少 20 次、命中至少 5 次、命中覆盖至少 2 份文件且无误报反馈后启用。相同文件不同节点只计一份。
 - 启用后 2 轮误报退回观察。观察中 2 轮误报停用。按版本重新计数，同轮内置项与候选项重复反馈只算一次。停用后须手动恢复。
 - 见 src/functions/d2c/rules/automatic.ts、record.ts、routes.ts 和 test/ruleCenter.test.ts。人工和自动操作共享行锁、版本及审核历史，复用原三张规则表。
+
+## 页面区块合并与样式合并
+
+H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样式不得依赖该目录。保存页面 index.scss 时按原顺序展开已保存的简单区块导入。复杂引用由 Agent 合并，整页检查和交付检查均拦截残留依赖。原生目标使用 component 组合模式，入口导入区块组件和页面 styles.ts。

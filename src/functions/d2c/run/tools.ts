@@ -84,7 +84,7 @@ import {
 } from './imageCoverage';
 import { inspectRnImageReferences } from './rnImageReferences';
 import { normalizeReadPath, resolveWorkspaceReadPath } from '../utils/readPath';
-import { inspectGenerationDelivery } from './delivery';
+import { flatProblem, inlineBlockStyles, inspectGenerationDelivery } from './delivery';
 import { editFileFragments } from './editFile';
 import { generationPlan } from './generationPlan';
 const executeFile = promisify(execFile);
@@ -243,6 +243,8 @@ export async function createGenerationTools(input: {
   /** 平台使用原包的自动切图策略；这只调整临时执行配置，不修改固定资源及工作区配置。 */
   const configFile = path.join(restored.workspace, 'pp-d2c.config.json');
   const executionConfig = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  const flat = input.target === 'h5';
+  executionConfig.merge = { ...executionConfig.merge, mode: flat ? 'flat' : 'component' };
   executionConfig.slice = { ...executionConfig.slice, confirmBeforeContinue: false };
   await fs.chmod(configFile, 0o600);
   try {
@@ -1120,6 +1122,14 @@ export async function createGenerationTools(input: {
         }
       }
       if (/check-report|validation-report/i.test(relative)) reject('FILE_WRITE_NOT_ALLOWED');
+      const original = content;
+      if (flat && !internal)
+        content = await inlineBlockStyles(relative, content, input.textFileBytes, async (file) =>
+          synced.has(file)
+            ? fs.readFile(await resolveWorkspacePath(restored.workspace, file), 'utf8')
+            : undefined,
+        );
+      const expanded = content !== original;
       if (!internal)
         content = injectFontFaces(relative, content, input.fontFaces ?? defaultFontFaces);
       if (hasLocalImageUrl(relative, content))
@@ -1130,7 +1140,7 @@ export async function createGenerationTools(input: {
           { path: relative },
         );
       const filename = await resolveWorkspacePath(restored.workspace, relative);
-      const flat = input.target === 'h5' && (executionConfig.merge?.mode ?? 'flat') === 'flat';
+
       const pair = flat
         ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
         : undefined;
@@ -1153,6 +1163,7 @@ export async function createGenerationTools(input: {
       // Optional hints must not veto a direct user edit, including partially assembled pages.
       const target =
         flat &&
+        !expanded &&
         !pair &&
         !relative.split('/').includes('blocks') &&
         /\.(?:[jt]sx|scss|css|less)$/.test(relative)
@@ -1187,9 +1198,20 @@ export async function createGenerationTools(input: {
         await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
         await fs.writeFile(destination, file.content, { mode: 0o600 });
         synced.set(file.path, createHash('sha256').update(file.content).digest('hex'));
-        if (/\.[cm]?[jt]sx?$/.test(file.path) && !internal) changedSources.add(file.path);
+        if (
+          !internal &&
+          (/\.[cm]?[jt]sx?$/.test(file.path) || (flat && /\.(s?css|less|sass)$/i.test(file.path)))
+        )
+          changedSources.add(file.path);
       }
       if (!document) mutation++;
+      if (expanded)
+        return JSON.stringify({
+          ok: true,
+          path: relative,
+          sha256: synced.get(relative),
+          message: '已按导入顺序合入区块样式，无需重复追加。',
+        });
       if (pair || target) {
         if (target) flatAssembly.syncedPaths.add(target);
         const message = pair
@@ -1846,18 +1868,22 @@ export async function createGenerationTools(input: {
           stage: 'tool',
           tool: 'check_rules',
         });
+      const mergeProblems: { file: string; actual: string }[] = [];
       for (const file of await list()) {
         if (
           !file.startsWith(normalized + '/') ||
           !/\.(?:[cm]?[jt]sx?|css|scss|sass|less|styl|html|vue|svelte)$/i.test(file)
         )
           continue;
-        if (
-          hasLocalImageUrl(
-            file,
-            await fs.readFile(await resolveWorkspacePath(restored.workspace, file), 'utf8'),
-          )
-        )
+        const source = await fs.readFile(
+          await resolveWorkspacePath(restored.workspace, file),
+          'utf8',
+        );
+        if (flat && mode === 'merge') {
+          const actual = flatProblem(file, source);
+          if (actual) mergeProblems.push({ file, actual });
+        }
+        if (hasLocalImageUrl(file, source))
           throw toolIssue(
             'INVALID_ASSET_URL',
             'VALIDATION_FAILED',
@@ -2233,6 +2259,26 @@ export async function createGenerationTools(input: {
         JSON.stringify(input.assetUrls?.() ?? {}) !== JSON.stringify(urls)
       )
         throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+      if (mergeProblems.length) {
+        const checked = JSON.parse(result.output);
+        const rule = 'H5-BLOCK-DEPENDENCY';
+        checked.ok = false;
+        checked.checked.push(rule);
+        checked.violations.push(
+          ...mergeProblems.map((issue) => ({
+            ...issue,
+            rule,
+            nodeId: '',
+            name: '页面合并',
+            type: 'SOURCE',
+            expected: '页面可脱离 blocks 独立使用',
+            line: 0,
+            snippet: '',
+          })),
+        );
+        checked.failed = [...new Set(checked.violations.map((v: { rule: string }) => v.rule))];
+        result = { code: 1, output: input.redact(JSON.stringify(checked)) };
+      }
       input.ruleRecord?.report(result.output);
       if (mode === 'merge') {
         await saveRuleResult(normalized, checkedMutation, result);
@@ -2515,7 +2561,7 @@ export async function createGenerationTools(input: {
           files.push({
             path: relative,
             sha256,
-            ...(/\.[cm]?[jt]sx?$/.test(relative)
+            ...(/\.[cm]?[jt]sx?$/.test(relative) || (flat && /\.(s?css|less|sass)$/i.test(relative))
               ? {
                   content: await fs.readFile(
                     await resolvePath(restored.workspace, relative),
@@ -2525,7 +2571,7 @@ export async function createGenerationTools(input: {
               : {}),
           });
         }
-        return inspectGenerationDelivery(files, required, changedSources);
+        return inspectGenerationDelivery(files, required, changedSources, flat);
       });
     },
     /** 显式复查需要保存新结论；普通讨论不覆盖历史产物状态。 */

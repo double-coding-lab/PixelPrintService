@@ -66,13 +66,16 @@ export function generationPlan(
       : `本轮页面目录：${pageDirectory === '.' ? '当前会话根目录' : pagePrefix}；区块目录统一为 ${pagePrefix}blocks/<英文别名>/，不能误写为 ${outputRoot}/blocks/。`,
     `默认切图slug为page，图片目录及CDN地址以prepare_slices回执为准，不能由代码目录推算图片URL。`,
     directories.length
-      ? '这是已有产物的持续修改：沿用现有入口、import与组件组织，不为了改成默认merge.mode重新拆分或平铺。用户明确要求改变结构时才调整。'
+      ? '这是已有产物的持续修改：沿用现有入口和页面目录，按下述目标模式交付。'
       : '首次生成须在出码前确定目录和merge.mode，并将同一约定传给每个子Agent及writePaths；flat使用区块中间产物时，目录仍位于页面目录内，最后按既定模式合并，不中途切换。',
+    config.merge?.mode === 'component'
+      ? 'RN 和 xTaro 保留组合模式，入口导入 blocks 组件和页面 styles.ts，不平铺。'
+      : 'H5 新建和修改均须最终平铺。保留独立 blocks，页面入口合入实际 JSX 和全部区块样式，禁止通过 import、require、@import、@use 或 @forward 依赖 blocks。已有混合结构也须修正。',
     ...(sourceIndex.length
       ? [
           `本轮开始时已有源码定位索引（${sourceIndex.length}/${sourceFiles.length}）：${JSON.stringify(sourceIndex)}。可直接并行读取相关文件，不必先list_files；索引不是文件正文或当前版本凭据，新增文件、缺项及实际冲突时再查询，编辑仍使用最新读写摘要。`,
         ]
       : []),
-    '此约定提供生成默认值，不覆盖用户本轮明确指定的目录或结构要求；如需调整，先更新执行清单和后续委派路径，再写对应文件。',
+    '用户可指定目录，交付模式按目标平台执行；如需调整，先更新执行清单和后续委派路径，再写对应文件。',
   ].join('\n');
 }

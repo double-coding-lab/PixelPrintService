@@ -262,7 +262,7 @@ test('输出约定遵守配置且沿用历史入口，不把blocks提到pages根
     'legacy/home/blocks/prize/index.tsx',
   ]);
   assert.match(existing, /本轮页面目录：legacy\/home\//);
-  assert.match(existing, /不为了改成默认merge.mode重新拆分或平铺/);
+  assert.match(existing, /沿用现有入口和页面目录/);
   assert.match(
     generationPlan(config, ['pages/a/index.tsx', 'pages/b/index.tsx']),
     /当前已有多个页面目录/,

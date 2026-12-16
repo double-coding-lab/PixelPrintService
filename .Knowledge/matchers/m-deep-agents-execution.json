@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "区块合并",
+    "样式合并",
     "规则中心",
     "候选规则",
     "自动流转",

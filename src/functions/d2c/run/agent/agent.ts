@@ -541,8 +541,10 @@ export async function runAgent(input: AgentRunInput): Promise<{
             ? input.saveScanSnapshot(path, serialized, complete !== false, merge === true)
             : input.tools.write(path, serialized),
         );
-        if (!readToolFeedback(result) && !input.saveScanSnapshot)
+        if (!readToolFeedback(result) && !input.saveScanSnapshot) {
           fileVersions.wrote(path, serialized);
+          if (result.startsWith('{')) fileVersions.edited(path, result);
+        }
         return result;
       },
       {

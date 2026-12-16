@@ -261,6 +261,10 @@ for (const target of ['h5', 'rn'] as const) {
     );
     assert.equal((await f.calls()).length, 2, 'invalid merge must not invoke any script');
     const merged = report(await runtime.tools.rules('page', 'merge'));
+    assert.equal(
+      merged.violations.some((hit) => hit.rule === 'H5-BLOCK-DEPENDENCY'),
+      target === 'h5',
+    );
     const mergeCalls = (await f.calls()).slice(2);
     assert.equal(mergeCalls.length, 2);
     for (const call of mergeCalls) assert.ok(!call.args.includes('--root'));
@@ -1023,3 +1027,53 @@ test('rn: frozen parser ignores main-root without changing legacy scope or prove
     }
   }
 });
+
+test('H5 保存时就地展开四段 SCSS，保留区块并拦截后续未合并的修改', async (t) => {
+  const f = await fixture(t, 'h5');
+  const runtime = await f.runtime();
+  const names = ['bundle', 'qiangquan', 'benefits', 'toolbox'];
+  for (const name of names)
+    await runtime.tools.write(
+      'page/blocks/' + name + '/index.scss',
+      '.' + name + ' { display: block; }',
+    );
+  const entry = 'page/index.scss';
+  const receipt = JSON.parse(
+    await runtime.tools.write(
+      entry,
+      '.before {}\n' +
+        names.map((name) => "@import './blocks/" + name + "/index.scss';").join('\n') +
+        '\n.after {}',
+    ),
+  );
+  const content = await fs.readFile(path.join(f.workspace, entry), 'utf8');
+  assert.equal(receipt.sha256, sha(content));
+  assert.deepEqual(content.match(/\.\w+/g), [
+    '.before',
+    ...names.map((name) => '.' + name),
+    '.after',
+  ]);
+  assert.doesNotMatch(content, /blocks|@import/);
+  assert.equal(
+    await fs.readFile(path.join(f.workspace, 'page/blocks/bundle/index.scss'), 'utf8'),
+    '.bundle { display: block; }',
+  );
+  assert.deepEqual((await runtime.delivery(false)).problems, []);
+  await runtime.tools.write(entry, "@use './blocks/bundle/index.scss';");
+  assert.match((await runtime.delivery(false)).problems.join(), /index.scss.*blocks/);
+});
+
+for (const platform of ['rn'] as const) {
+  test(platform + ' 交付保留组合模式和独立样式', async (t) => {
+    const f = await fixture(t, platform);
+    const runtime = await f.runtime();
+    assert.match(runtime.tools.outputPlan!, /merge.mode=component。/);
+    await runtime.tools.write('page/blocks/header/index.tsx', 'export default () => null;');
+    await runtime.tools.write('page/styles.ts', 'export default {};');
+    await runtime.tools.write(
+      'page/index.tsx',
+      "import Header from './blocks/header'; import styles from './styles'; export default () => <Header/>;",
+    );
+    assert.deepEqual((await runtime.delivery(true)).problems, []);
+  });
+}
