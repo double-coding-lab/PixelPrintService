@@ -1,3 +1,5 @@
+import { recentHistory } from './session/recent';
+import { createRedisCommand } from './edit/store';
 import { defaultFontFaces } from '@/config/fontFaces';
 import { imageVariantsFor } from '@/hooks/tools/imageVariants';
 import { createMessageQueueService } from './session/queue';
@@ -561,6 +563,34 @@ export default async function sessionRoutes(
       }),
     );
   });
+  async function history(userId: string) {
+    return recentHistory(
+      app.mysql,
+      createRedisCommand(app.redis),
+      process.env.NODE_ENV || 'default',
+      userId,
+    );
+  }
+  app.get('/recent-sessions', async (request) => {
+    const records = await history((await request.getUser()).userId);
+    return responseData.success({ data: await records.list() });
+  });
+  app.post('/recent-sessions/:id', async (request) => {
+    const records = await history((await request.getUser()).userId);
+    await records.remember(params.parse(request.params).id);
+    return responseData.success({ data: true });
+  });
+  app.delete('/recent-sessions/:id', async (request) => {
+    const records = await history((await request.getUser()).userId);
+    await records.remove(params.parse(request.params).id);
+    return responseData.success({ data: true });
+  });
+  app.delete('/recent-sessions', async (request) => {
+    const records = await history((await request.getUser()).userId);
+    await records.remove();
+    return responseData.success({ data: true });
+  });
+
   /** CLI 全状态会话入口，权限范围与活动会话入口一致。 */
   app.get('/sessions', async (request) => {
     const { page, pageSize, q } = z

@@ -6,7 +6,6 @@ import Icon from '../components/Icon';
 import AccountMenu from './AccountMenu';
 import CredentialSettings from './CredentialSettings';
 import ModelCredentialSettings from './ModelCredentialSettings';
-import { recentSessionActor } from './recentSessionActor';
 
 import TeamSettings, { useTeams } from './TeamSettings';
 import ActiveSessions from './ActiveSessions';
@@ -14,14 +13,13 @@ import RecentSessions from './RecentSessions';
 import WorkspaceHome from './WorkspaceHome';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import { data, page, id, errorMessage, type ApiError } from './api';
-import { designReferenceFiles, imageUrl } from './DesignReferencePanel';
+import { useSessionCover } from './useSessionCover';
 import {
-  readRecentSessions,
-  recentSessionsChanged,
-  removeRecentSession,
+  useRecentSessions,
+  refreshRecentSessions,
   type RecentSession,
 } from './recentSessionHistory';
-import type { FileList, WorkspaceScope, Session } from './types';
+import type { WorkspaceScope, Session } from './types';
 import SessionPeople from './SessionPeople';
 import { coverInset } from './coverInsets';
 import './workbench.css';
@@ -86,32 +84,9 @@ function time(value: string | number | null) {
 
 /** 仅加载进入可视区域的封面，不触发预览重建。 */
 function Cover({ row }: { row: RecentSession }) {
-  const box = useRef<HTMLSpanElement>(null);
+  const { box, src, onFailure } = useSessionCover(row.sessionId);
   const [plain, setPlain] = useState(false);
   const [inset, setInset] = useState(0);
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    const controller = new AbortController();
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((item) => item.isIntersecting)) return;
-      observer.disconnect();
-      void data<FileList>('/sessions/' + id(row.sessionId) + '/files', {
-        signal: controller.signal,
-      })
-        .then((list) => {
-          if (!controller.signal.aborted)
-            setSrc(imageUrl(designReferenceFiles(list.files)[0]?.url));
-        })
-        .catch(() => {
-          /* A session can exist without an exported reference. */
-        });
-    });
-    observer.observe(box.current!);
-    return () => {
-      observer.disconnect();
-      controller.abort();
-    };
-  }, [row.sessionId]);
   return (
     <span ref={box} className="wb-cover" aria-hidden="true">
       {src ? (
@@ -127,7 +102,7 @@ function Cover({ row }: { row: RecentSession }) {
               onLoad={(event) => {
                 if (!plain) setInset(coverInset(event.currentTarget));
               }}
-              onError={() => (plain ? setSrc(undefined) : setPlain(true))}
+              onError={() => (plain ? onFailure() : setPlain(true))}
             />
           </span>
         </>
@@ -266,12 +241,15 @@ export default function Workbench({
   const directory = useTeams();
   const [folders, setFolders] = useState(false);
   const [query, setQuery] = useState('');
-  const [actor, setActor] = useState('');
 
-  const [recent, setRecent] = useState<RecentSession[]>([]);
   const [error, setError] = useState('');
   const [opening, setOpening] = useState(false);
   const keyword = query.trim();
+  const {
+    rows: recent,
+    error: recentError,
+    loading: recentLoading,
+  } = useRecentSessions(page === 'home' && !folders && !keyword, 10);
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
   useEffect(() => {
@@ -304,12 +282,6 @@ export default function Workbench({
 
   useEffect(() => {
     if (page !== 'home') return;
-    const controller = new AbortController();
-    void recentSessionActor(controller.signal)
-      .then((user) => {
-        if (user && !controller.signal.aborted) setActor(user);
-      })
-      .catch(() => {});
     const shortcut = (e: KeyboardEvent) => {
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -323,22 +295,10 @@ export default function Workbench({
     };
     window.addEventListener('keydown', shortcut);
     return () => {
-      controller.abort();
       entry.current?.abort();
       window.removeEventListener('keydown', shortcut);
     };
   }, [page]);
-  useEffect(() => {
-    if (!actor) return;
-    const update = () => setRecent(readRecentSessions(actor).slice(0, 10));
-    update();
-    window.addEventListener('storage', update);
-    window.addEventListener(recentSessionsChanged, update);
-    return () => {
-      window.removeEventListener('storage', update);
-      window.removeEventListener(recentSessionsChanged, update);
-    };
-  }, [actor]);
   async function enter(row: RecentSession | Row) {
     if (busy || entry.current) return;
     const controller = new AbortController();
@@ -352,8 +312,7 @@ export default function Workbench({
       if (!controller.signal.aborted) await onSelect(fresh.workspaceId, fresh.sessionId);
     } catch (reason) {
       if (controller.signal.aborted) return;
-      if (actor && [403, 404].includes((reason as ApiError).status ?? 0))
-        removeRecentSession(actor, row.sessionId);
+      if ([403, 404].includes((reason as ApiError).status ?? 0)) refreshRecentSessions();
       setError(errorMessage(reason));
     } finally {
       entry.current = null;
@@ -533,7 +492,11 @@ export default function Workbench({
                       <time>{time(row.openedAt)}</time>
                     </button>
                   ))}
-                  {!recent.length && <p>打开过的会话会在这里显示。</p>}
+                  {!recent.length && (
+                    <p>
+                      {recentError || (recentLoading ? '正在读取…' : '打开过的会话会在这里显示。')}
+                    </p>
+                  )}
                 </div>
               )}
               <SessionTable key={keyword} query={keyword} busy={blocked} enter={enter} />

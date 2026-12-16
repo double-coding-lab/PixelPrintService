@@ -125,7 +125,10 @@ test(
       const body = method === 'GET' ? {} : (request.postDataJSON() ?? {});
       calls.push({ path, method, body });
       let data: unknown;
-      if (path === '/teams' && method === 'POST') {
+      if (path === '/recent-sessions')
+        data = sessions.map((item) => ({ ...item, openedAt: Date.now() }));
+      else if (path.startsWith('/recent-sessions/')) data = true;
+      else if (path === '/teams' && method === 'POST') {
         data = {
           teamId: 't-new',
           name: String(body.name),
@@ -231,10 +234,7 @@ test(
     await page.getByRole('radio', { name: 'React Native', exact: true }).check();
     await page.getByRole('dialog').getByRole('button', { name: '创建会话', exact: true }).click();
     await page.waitForURL('**/workbench/w-new/sessions/s-new');
-    await page.waitForFunction(() => {
-      const rows = JSON.parse(localStorage.getItem('pixelprint.recent-sessions.v1:owner') || '[]');
-      return rows[0]?.sessionId === 's-new' && rows[0]?.workspaceId === 'w-new';
-    });
+    await page.getByLabel('测试会话草稿').waitFor();
     await page.getByRole('button', { name: '最近打开', exact: true }).click();
     await page
       .getByRole('region', { name: '最近打开的会话', exact: true })
@@ -246,9 +246,13 @@ test(
       'rn',
     );
     await page.getByLabel('测试会话草稿').fill('尚未保存的编辑');
+    if (!(await page.getByRole('link', { name: '返回首页' }).isVisible()))
+      await page.getByRole('button', { name: '打开工作台菜单' }).click();
     await page.getByRole('link', { name: '返回首页' }).click();
     await page.getByRole('button', { name: '取消', exact: true }).click();
     assert.match(page.url(), /sessions\/s-new$/);
+    if (!(await page.getByRole('link', { name: '返回首页' }).isVisible()))
+      await page.getByRole('button', { name: '打开工作台菜单' }).click();
     await page.getByRole('link', { name: '返回首页' }).click();
     await page.getByRole('button', { name: '放弃修改并返回', exact: true }).click();
     await page.waitForURL(base + '/');

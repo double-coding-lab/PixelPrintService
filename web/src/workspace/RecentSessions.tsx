@@ -3,20 +3,27 @@ import { Alert, Popover, Spin, Tooltip } from 'antd';
 import { useHeaderPanel } from '../components/HeaderPanels';
 import Icon from '../components/Icon';
 import { data, errorMessage, id, type ApiError } from './api';
-import { recentSessionActor } from './recentSessionActor';
 import {
-  readRecentSessions,
-  recentSessionsChanged,
+  useRecentSessions,
+  refreshRecentSessions,
   removeRecentSession,
   type RecentSession,
 } from './recentSessionHistory';
+import { useSessionCover } from './useSessionCover';
 import type { Session } from './types';
 import './activeSessions.css';
 import './recentSessions.css';
 
-const targetLabel = (target: string) => (target === 'rn' ? 'React Native' : 'H5');
+function Thumbnail({ sessionId }: { sessionId: string }) {
+  const { box, src, onFailure } = useSessionCover(sessionId);
+  return (
+    <span ref={box} className="recent-thumb" aria-hidden="true">
+      {src ? <img src={src} alt="" decoding="async" onError={onFailure} /> : <Icon name="code" />}
+    </span>
+  );
+}
 
-/** 本地快捷历史；点击时核验会话当前归属，导航统一经过草稿保护。 */
+/** 服务端快捷历史；点击时核验会话当前归属，导航统一经过草稿保护。 */
 export default function RecentSessions({
   blocked,
   currentSessionId,
@@ -27,9 +34,7 @@ export default function RecentSessions({
   onSelect: (workspaceId: string, sessionId: string) => Promise<boolean>;
 }) {
   const { open, setOpen } = useHeaderPanel('recent');
-  const [actor, setActor] = useState('');
-  const [rows, setRows] = useState<RecentSession[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { rows, loading, error: loadError } = useRecentSessions(open);
   const [entering, setEntering] = useState('');
   const [error, setError] = useState('');
   const panelId = useId();
@@ -39,43 +44,29 @@ export default function RecentSessions({
     if (!open) return;
     const controller = new AbortController();
     request.current = controller;
-    setActor('');
-    setRows([]);
     setError('');
-    setLoading(true);
-    void recentSessionActor(controller.signal)
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        if (!value) throw new Error('无法确认当前账号，请刷新后重试');
-        setActor(value);
-        setRows(readRecentSessions(value));
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
     return () => {
       controller.abort();
       request.current = null;
       setEntering('');
     };
   }, [open]);
-  useEffect(() => {
-    if (!open || !actor) return;
-    const refresh = () => setRows(readRecentSessions(actor));
-    window.addEventListener(recentSessionsChanged, refresh);
-    window.addEventListener('storage', refresh);
-    return () => {
-      window.removeEventListener(recentSessionsChanged, refresh);
-      window.removeEventListener('storage', refresh);
-    };
-  }, [open, actor]);
-
+  async function remove(sessionId?: string) {
+    const current = request.current;
+    if (!current || entering) return;
+    setEntering(sessionId || 'clear');
+    setError('');
+    try {
+      await removeRecentSession(sessionId);
+    } catch (reason) {
+      if (!current.signal.aborted) setError(errorMessage(reason));
+    } finally {
+      if (!current.signal.aborted) setEntering('');
+    }
+  }
   async function enter(row: RecentSession) {
     const controller = request.current;
-    if (blocked || entering || !controller || !actor) return;
+    if (blocked || entering || !controller) return;
     setEntering(row.sessionId);
     setError('');
     try {
@@ -87,8 +78,8 @@ export default function RecentSessions({
     } catch (reason) {
       if (controller.signal.aborted) return;
       if ([403, 404].includes((reason as ApiError).status ?? 0)) {
-        removeRecentSession(actor, row.sessionId);
-        setError('该会话已删除或暂时无法访问，已移除这条记录。');
+        refreshRecentSessions();
+        setError('该会话已删除或暂时无法访问，已刷新最近记录。');
       } else setError(errorMessage(reason));
     } finally {
       if (!controller.signal.aborted) setEntering('');
@@ -106,7 +97,7 @@ export default function RecentSessions({
       content={
         <section
           id={panelId}
-          className="active-sessions-panel"
+          className="active-sessions-panel recent-panel"
           aria-label="最近打开的会话"
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
@@ -121,7 +112,7 @@ export default function RecentSessions({
                 最近打开 <span>{rows.length}</span>
               </h2>
               <Tooltip
-                title="仅保留当前账号在本浏览器最近打开的20个会话"
+                title="显示当前账号最近打开的 20 个可访问会话"
                 trigger={['hover', 'focus', 'click']}
               >
                 <button type="button" className="recent-sessions-help" aria-label="最近打开说明">
@@ -133,25 +124,25 @@ export default function RecentSessions({
               type="button"
               className="recent-sessions-clear"
               disabled={!rows.length || loading || !!entering}
-              onClick={() => removeRecentSession(actor)}
+              onClick={() => void remove()}
             >
               清空记录
             </button>
           </div>
-          {error && <Alert type="info" title={error} />}
+          {(error || loadError) && <Alert type="info" title={error || loadError} />}
           {loading && (
             <div className="active-sessions-loading" role="status">
               <Spin size="small" /> 正在读取…
             </div>
           )}
-          {!loading && !error && !rows.length && (
+          {!loading && !loadError && !error && !rows.length && (
             <div className="active-sessions-empty">
               还没有最近打开的会话，进入一个会话后会自动记录。
             </div>
           )}
           <div className="active-sessions-list">
             {rows.map((row) => (
-              <div className="recent-session-item" key={row.sessionId}>
+              <div className="recent-session-item" key={row.sessionId} data-target={row.target}>
                 <button
                   type="button"
                   className="active-session-row"
@@ -159,10 +150,11 @@ export default function RecentSessions({
                   aria-current={currentSessionId === row.sessionId ? 'page' : undefined}
                   onClick={() => void enter(row)}
                 >
+                  {open && <Thumbnail sessionId={row.sessionId} />}
                   <span className="active-session-copy">
-                    <strong>{row.name || '未命名会话'}</strong>
+                    <strong title={row.name}>{row.name || '未命名会话'}</strong>
                     <span className="active-session-workspace">
-                      {targetLabel(row.target)} ·{' '}
+                      <span className="recent-kind">{{ h5: 'H5', rn: 'RN' }[row.target]}</span>
                       <time dateTime={new Date(row.openedAt).toISOString()}>
                         {new Date(row.openedAt).toLocaleString('zh-CN', {
                           month: 'numeric',
@@ -171,17 +163,19 @@ export default function RecentSessions({
                           minute: '2-digit',
                         })}
                       </time>
-                      {currentSessionId === row.sessionId ? ' · 当前会话' : ''}
+                      {currentSessionId === row.sessionId && (
+                        <span className="recent-current">当前会话</span>
+                      )}
                     </span>
                   </span>
-                  {entering === row.sessionId ? <Spin size="small" /> : <Icon name="arrow" />}
+                  {entering === row.sessionId && <Spin size="small" />}
                 </button>
                 <button
                   type="button"
                   className="recent-session-remove"
                   aria-label={`移除记录：${row.name || '未命名会话'}`}
                   disabled={!!entering}
-                  onClick={() => removeRecentSession(actor, row.sessionId)}
+                  onClick={() => void remove(row.sessionId)}
                 >
                   <Icon name="trash" />
                 </button>

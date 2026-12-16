@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { recentSessionActor } from './recentSessionActor';
-import { rememberSession, renameRecentSession } from './recentSessionHistory';
+import { rememberSession, refreshRecentSessions } from './recentSessionHistory';
 import type { Session } from './types';
 import { useList } from './useList';
 
@@ -13,18 +12,8 @@ export function useSessionTitle(
   workspaceId: string,
   onChange?: (title: SessionTitle) => void,
 ) {
-  const [actor, setActor] = useState<string>();
   const recorded = useRef<string | undefined>(undefined);
   const published = useRef<SessionTitle | undefined>(undefined);
-  useEffect(() => {
-    const controller = new AbortController();
-    void recentSessionActor(controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted) setActor(value);
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
   useEffect(() => {
     if (!session || session.sessionId !== sessionId || session.workspaceId !== workspaceId) return;
     const { name, timelineSeq } = session;
@@ -33,14 +22,14 @@ export function useSessionTitle(
       published.current = { sessionId, name, timelineSeq };
       onChange?.(published.current);
     }
-    if (!actor) return;
+
     if (recorded.current !== sessionId) {
-      rememberSession(actor, session);
+      void rememberSession(sessionId).catch(() => {});
       recorded.current = sessionId;
     } else if (changed) {
-      renameRecentSession(actor, sessionId, workspaceId, name);
+      refreshRecentSessions();
     }
-  }, [session, sessionId, workspaceId, onChange, actor]);
+  }, [session, sessionId, workspaceId, onChange]);
 }
 
 /** 工作区内保留详情标题，避免迟到的分页响应覆盖新名称；更新的列表快照仍优先。 */

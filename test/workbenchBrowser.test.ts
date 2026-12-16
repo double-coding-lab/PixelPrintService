@@ -60,11 +60,7 @@ test(
     const workspace = { workspaceId: 'w', name: '出行产品', status: 'ready', teamId: null };
     const errors: string[] = [];
     page.on('pageerror', (error: Error) => errors.push(error.stack || error.message));
-    await page.addInitScript(
-      (rows: typeof sessions) =>
-        localStorage.setItem('pixelprint.recent-sessions.v1:tester', JSON.stringify(rows)),
-      sessions,
-    );
+    let recentName = sessions[0].name;
     let simulateRename = false;
     await page.route(
       '**/*',
@@ -80,8 +76,18 @@ test(
         if (url.pathname === '/auth/me')
           return route.fulfill({ json: { userId: 'tester', name: '小明', provider: 'local' } });
         const path = url.pathname.replace(/^\/api\/d2c/, '');
+        if (path === '/recent-sessions')
+          return route.fulfill({
+            json: {
+              success: true,
+              data: [{ ...sessions[0], name: recentName }, ...sessions.slice(1)],
+            },
+          });
+        if (path.startsWith('/recent-sessions/'))
+          return route.fulfill({ json: { success: true, data: true } });
         if (simulateRename && path === '/sessions/s0') {
           const patch = route.request().method() === 'PATCH';
+          if (patch) recentName = route.request().postDataJSON().name;
           const name = patch ? route.request().postDataJSON().name : '快照新标题';
           return route.fulfill({
             json: { success: true, data: { ...sessions[0], name, timelineSeq: patch ? 5 : 3 } },
@@ -236,7 +242,14 @@ test(
     await page.getByRole('dialog', { name: '新建会话' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/workbench/w');
     const modal = page.getByRole('dialog', { name: '新建会话' });
-    await page.waitForFunction(() => document.activeElement?.id === 'session-name');
+    await page.waitForFunction(() => document.activeElement?.id === 'session-figma');
+    assert.deepEqual(
+      await modal
+        .locator('#session-figma, #session-target-label, #session-name')
+        .evaluateAll((nodes: Element[]) => nodes.map((node) => node.id)),
+      ['session-figma', 'session-target-label', 'session-name'],
+    );
+    assert.equal(await modal.getByRole('checkbox').count(), 0);
     await modal.getByRole('radio', { name: 'React Native' }).check();
     assert.equal(await modal.getByRole('radio', { name: 'React Native' }).isChecked(), true);
     assert.ok(await modal.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth));

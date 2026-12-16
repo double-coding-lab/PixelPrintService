@@ -1,85 +1,68 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  readRecentSessions,
-  rememberSession,
-  renameRecentSession,
-  removeRecentSession,
-} from '../web/src/workspace/recentSessionHistory';
+import type { Sequelize } from 'sequelize';
+import { Op } from 'sequelize';
+import { recentHistory } from '../src/functions/d2c/session/recent';
 
-/** 隔离本机浏览器数据，只验证记录持久化、身份和损坏缓存的边界。 */
-test('recent history deduplicates, orders, limits, isolates accounts and projects metadata', (t) => {
-  const values = new Map<string, string>();
-  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  let unavailable = false;
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        if (unavailable) throw new Error('quota');
-        values.set(key, value);
+test('服务端最近记录按身份和环境隔离，过滤已删除、已失权会话，按打开时间返回最新标题与归属', async () => {
+  const entries = ['deleted', '40', 'private', '30', 'moved', '20', 'old', '10'];
+  const calls: string[][] = [];
+  const command = async (key: string, args: string[]) => {
+    calls.push([key, ...args]);
+    return args[0] === 'ZREVRANGE' && calls.length > 1
+      ? [
+          ['deleted', 40],
+          ['private', 30],
+          ['moved', 20],
+          ['old', 10],
+        ]
+      : entries;
+  };
+  const mysql = {
+    transaction: async (...args: any[]) => args.at(-1)({}),
+    models: {
+      D2cSession: {
+        findOne: async () => null,
+        findAll: async ({ where }: any) => {
+          assert.equal(where.deletedAt, null);
+          assert.deepEqual(where.sessionId[Op.in], ['deleted', 'private', 'moved', 'old']);
+          return [
+            { sessionId: 'old', workspaceId: 'w' },
+            { sessionId: 'private', workspaceId: 'lost' },
+            { sessionId: 'moved', workspaceId: 'new', name: '已改名', target: 'h5' },
+          ];
+        },
+      },
+      D2cWorkspace: {
+        findAll: async ({ where }: any) => {
+          assert.equal(where[Op.and][1].deletedAt, null);
+          assert.ok(where[Op.and][0][Op.or]);
+          return [{ workspaceId: 'w' }, { workspaceId: 'new' }];
+        },
       },
     },
-  });
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
-  t.after(() => {
-    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-    if (priorWindow) Object.defineProperty(globalThis, 'window', priorWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-  });
-  for (let i = 1; i <= 25; i++)
-    rememberSession(
-      'alice',
-      {
-        sessionId: `session-${i}`,
-        workspaceId: 'work-a',
-        name: `会话${i}`,
-        target: 'h5',
-        secret: 'DO_NOT_PERSIST',
-      } as any,
-      i,
-    );
-  const initial = readRecentSessions('alice');
-  assert.equal(initial.length, 20);
-  assert.equal(initial[0].sessionId, 'session-25');
-  assert.equal(initial.at(-1)?.sessionId, 'session-6');
-  rememberSession('alice', { ...initial.at(-1)!, name: '重新打开', workspaceId: 'moved-work' }, 30);
-  assert.equal(readRecentSessions('alice')[0].workspaceId, 'moved-work');
-  assert.equal(readRecentSessions('alice').length, 20);
-  assert.doesNotMatch([...values.values()].join(''), /DO_NOT_PERSIST|secret/);
-  assert.deepEqual(readRecentSessions('bob'), []);
-  rememberSession('bob', initial[0], 31);
-  const before = readRecentSessions('alice');
-  renameRecentSession('alice', initial[0].sessionId, initial[0].workspaceId, '新标题');
+  };
+  const history = recentHistory(mysql as unknown as Sequelize, command, 'test', 'Alice');
+  const rows = await history.list();
   assert.deepEqual(
-    readRecentSessions('alice'),
-    before.map((row) =>
-      row.sessionId === initial[0].sessionId ? { ...row, name: '新标题' } : row,
-    ),
+    rows.map((s) => s.sessionId),
+    ['moved', 'old'],
   );
-  assert.equal(readRecentSessions('bob')[0].name, initial[0].name);
-  removeRecentSession('alice');
-  renameRecentSession('alice', initial[0].sessionId, initial[0].workspaceId, '清空后的标题');
-  assert.deepEqual(readRecentSessions('alice'), []);
-  assert.equal(readRecentSessions('bob').length, 1);
-  removeRecentSession('bob', initial[0].sessionId);
-  assert.deepEqual(readRecentSessions('bob'), []);
-  values.set('pixelprint.recent-sessions.v1:broken', '{bad');
-  assert.deepEqual(readRecentSessions('broken'), []);
-  values.set(
-    'pixelprint.recent-sessions.v1:unsafe',
-    JSON.stringify([
-      { ...initial[0], openedAt: Number.MAX_SAFE_INTEGER },
-      { ...initial[0], sessionId: '../bad' },
-    ]),
-  );
-  assert.deepEqual(readRecentSessions('unsafe'), []);
-  unavailable = true;
-  rememberSession('bob', initial[0], 32);
-  assert.equal(readRecentSessions('bob').length, 1);
-  removeRecentSession('bob');
-  assert.deepEqual(readRecentSessions('bob'), []);
+  assert.deepEqual(rows[0], {
+    sessionId: 'moved',
+    workspaceId: 'new',
+    name: '已改名',
+    target: 'h5',
+    openedAt: 20,
+  });
+  await assert.rejects(history.remember('deleted'), /会话不存在/);
+  assert.equal(calls.length, 1);
+  await history.remove('old');
+  await history.remove();
+  assert.deepEqual(calls[1].slice(1), ['ZREM', calls[0][0], 'old']);
+  assert.deepEqual(calls[2].slice(1), ['DEL', calls[0][0]]);
+  await recentHistory(mysql as unknown as Sequelize, command, 'production', 'Alice').remove();
+  await recentHistory(mysql as unknown as Sequelize, command, 'test', 'Bob').remove();
+  assert.equal(new Set(calls.map((c) => c[0])).size, 3);
+  assert.deepEqual(await history.list(), rows);
 });

@@ -1,3 +1,4 @@
+import { refreshRecentSessions } from './recentSessionHistory';
 import DesignToolIcon from '../components/DesignToolIcon';
 import { formatCreatorLabel } from './creatorLabel';
 import {
@@ -11,7 +12,7 @@ import { data, errorMessage, id } from './api';
 import { useSessionList } from './useSessionTitle';
 import { useConfirm } from '../components/useConfirm';
 import SessionPanel from './SessionPanel';
-import type { Credential, Session, Target, Workspace } from './types';
+import type { Session, Target, Workspace } from './types';
 import Icon from '../components/Icon';
 import CollapsibleNav from '../components/CollapsibleNav';
 import SessionMenuItem from './SessionMenuItem';
@@ -60,7 +61,6 @@ export default function WorkspacePanel({
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<Target>('h5');
   const [figmaUrl, setFigmaUrl] = useState('');
-  const [useCredential, setUseCredential] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const directory = useTeams();
@@ -161,6 +161,7 @@ export default function WorkspacePanel({
       )
         return;
       await data(`/sessions/${id(session.sessionId)}`, { method: 'DELETE' });
+      refreshRecentSessions();
       onDeleted(session.sessionId);
       list.first();
       void message.success('会话已删除，数据保留');
@@ -188,7 +189,7 @@ export default function WorkspacePanel({
     return () => controller.abort();
   }, [path, refresh]);
 
-  /** 创建只建立独立会话；读取最新凭据状态，避免引用已过期的页面缓存。 */
+  /** 有设计稿时由服务端在入队时选择发起人的有效凭据。 */
   async function create(event: FormEvent) {
     event.preventDefault();
     if (pending || blocked) return;
@@ -197,16 +198,12 @@ export default function WorkspacePanel({
     setError('');
     let createdSessionId: string | undefined;
     try {
-      const credential = useCredential ? await data<Credential>('/credentials/figma/status') : null;
-      if (useCredential && !credential?.configured)
-        throw new Error('请先在顶部保存 Figma 凭据，或取消关联凭据');
       const session = await data<Session>(`${path}/sessions`, {
         method: 'POST',
         body: JSON.stringify({
           name: name.trim(),
           target,
           ...(figmaUrl.trim() ? { figmaUrl: figmaUrl.trim() } : {}),
-          ...(credential?.credentialId ? { credentialId: credential.credentialId } : {}),
         }),
       });
       setName('');
@@ -374,17 +371,19 @@ export default function WorkspacePanel({
               width={540}
               centered
               afterOpenChange={(visible) => {
-                if (visible) document.getElementById('session-name')?.focus();
+                if (visible) document.getElementById('session-figma')?.focus();
               }}
             >
               <form className="compact-form new-session-form" onSubmit={create}>
-                <label htmlFor="session-name">会话名称（可选）</label>
+                <label htmlFor="session-figma" className="design-address-label">
+                  <DesignToolIcon kind="figma" /> Figma 地址（可选）
+                </label>
                 <input
-                  id="session-name"
-                  placeholder="留空使用设计稿名称"
-                  maxLength={200}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  id="session-figma"
+                  type="url"
+                  value={figmaUrl}
+                  onChange={(event) => setFigmaUrl(event.target.value)}
+                  placeholder="https://www.figma.com/design/…"
                 />
                 <span id="session-target-label">开发平台</span>
                 <Radio.Group
@@ -401,24 +400,14 @@ export default function WorkspacePanel({
                   <Radio value="h5">H5 / React</Radio>
                   <Radio value="rn">React Native</Radio>
                 </Radio.Group>
-                <label htmlFor="session-figma" className="design-address-label">
-                  <DesignToolIcon kind="figma" /> Figma 地址（可选）
-                </label>
+                <label htmlFor="session-name">会话名称（可选）</label>
                 <input
-                  id="session-figma"
-                  type="url"
-                  value={figmaUrl}
-                  onChange={(event) => setFigmaUrl(event.target.value)}
-                  placeholder="https://www.figma.com/design/…"
+                  id="session-name"
+                  placeholder="留空使用设计稿名称"
+                  maxLength={200}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
                 />
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={useCredential}
-                    onChange={(event) => setUseCredential(event.target.checked)}
-                  />
-                  关联我的 Figma 凭据
-                </label>
                 {error && <Alert type="error" showIcon title={error} />}
                 <div className="dialog-actions">
                   <Button htmlType="button" disabled={pending} onClick={() => setCreating(false)}>
