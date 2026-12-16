@@ -1,0 +1,37 @@
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_a4e26e740c8ebc::t_c7c8605cb9aa81 6-7
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_b6f5c2cd6b35f9 272-275
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_4b9f0d7a5c1988 3,408-411
+src/functions/d2c/run/agent/agent.ts
+  s_a4e26e740c8ebc::t_141af3ac0c0b13 544,546-547
+src/functions/d2c/run/delivery.ts
+  s_a4e26e740c8ebc::t_a9ed9e04123ba6 1,23,28-29,39,45,49-127,133,141-157
+src/functions/d2c/run/generationPlan.ts
+  s_a4e26e740c8ebc::t_3e7f3313db4d71 69,71-73,79
+src/functions/d2c/run/tools.ts
+  s_a4e26e740c8ebc::t_990def33e94c8e 87,246-247,1125-1132,1143,1166,1201-1205,1208-1214,1871,1878-1886,2262-2281,2564,2574
+test/blockRuleScope.test.ts
+  s_a4e26e740c8ebc::t_7a35c8cd6cd9c0 264-267,1030-1079
+test/generationDelivery.test.ts
+  s_a4e26e740c8ebc::t_be2ffab7d1bec9 1-107
+test/generationEditing.test.ts
+  s_a4e26e740c8ebc::t_1d31d05a082641 265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "eb7842e1d8eb09b14b49e4abe8b85672abcba10e",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
