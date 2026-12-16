@@ -421,3 +421,29 @@ test('固定脚本可从含空格、中文、#及%转义字面的执行目录启
     assert.equal(result.data.valid, true);
   }
 });
+
+test('check_rules 仅重试损坏报告，耗尽后 Agent 仍可写入重查且旧通过证据失效', async (t) => {
+  const f = await toolFixture(
+    t,
+    '',
+    `
+ import fs from 'node:fs';
+ const n=fs.existsSync('attempt')?Number(fs.readFileSync('attempt','utf8'))+1:1;
+ fs.writeFileSync('attempt',String(n));
+ if(n===1||n===3)process.stdout.write('{"secret":"partial');
+ else if(n===4)console.log('{"ok":true}');
+ else console.log(JSON.stringify({ok:true,checked:['R1'],skipped:[],warnings:[],violations:[]}));
+ `,
+  );
+  const runtime = await createGenerationTools(f.input);
+  await runtime.tools.write('pages/index.jsx', 'export default function Page(){return null}');
+  assert.equal(JSON.parse(await runtime.tools.rules('pages', 'merge')).ok, true);
+  const failure = JSON.parse(await runtime.tools.rules('pages', 'merge'));
+  assert.equal(failure.code, 'RULES_FAILED');
+  assert.equal(failure.action, 'adjust');
+  assert.doesNotMatch(JSON.stringify(failure), /partial/);
+  assert.equal((await runtime.validation()).status, 'failed');
+  await runtime.tools.write('pages/index.jsx', 'export default function Page(){return <div/>}');
+  assert.equal(JSON.parse(await runtime.tools.rules('pages', 'merge')).ok, true);
+  assert.equal(await fs.readFile(path.join(f.workspace, 'attempt'), 'utf8'), '5');
+});

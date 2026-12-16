@@ -65,7 +65,7 @@ import {
 } from './figmaNode';
 import {
   createRulesWorkspace,
-  mergeRulesReports,
+  runRulesReport,
   createRuleImageMap,
   ruleImageMappingReport,
   RuleImageMappingError,
@@ -886,6 +886,8 @@ export async function createGenerationTools(input: {
       if (error instanceof RunExecutionError && error.code === 'STORAGE_FAILED') throw error;
       await input.assertLease();
       input.signal.throwIfAborted();
+      if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && name === 'check-rules.mjs')
+        return { code: 1, output: '' };
       if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
         throw executionError(error, 'SCRIPT_FAILED', context);
       if (failure.code === null && failure.killed === true && failure.signal === 'SIGKILL')
@@ -2157,13 +2159,34 @@ export async function createGenerationTools(input: {
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
       }
       const checkCacheKey = fileKey;
-      const runRules = () =>
+      const runRules = (target = product, cwd = restored.workspace) =>
         script(
           'check-rules.mjs',
-          [`--${mode}`, product, '--cache-key', checkCacheKey, ...scopeArgs],
+          [`--${mode}`, target, '--cache-key', checkCacheKey, ...scopeArgs],
           false,
+          cwd,
         );
-      let result = await runRules();
+      const invalidReport = async () => {
+        await input.assertLease();
+        input.signal.throwIfAborted();
+        const detail =
+          '规则报告缺失、不完整或与检查范围不一致，自动重试一次仍未取得有效结果。请缩小范围分块排查后重查，不能视为通过。';
+        if (mode === 'merge') {
+          const output = JSON.stringify({
+            ok: false,
+            checked: [],
+            skipped: [],
+            passed: [],
+            failed: ['RULES_REPORT_INVALID'],
+            warnings: [],
+            violations: [{ rule: 'RULES_REPORT_INVALID', message: detail }],
+          });
+          await saveRuleResult(normalized, checkedMutation, { code: 1, output });
+        }
+        return JSON.stringify(toolFeedback('RULES_FAILED', { detail }));
+      };
+      let result = await runRulesReport(() => runRules());
+      if (!result) return invalidReport();
       let incompleteReference = false;
       const missing =
         recoveryRoots.length && result.code === 1 ? missingReferenceIds(result.output) : [];
@@ -2215,7 +2238,8 @@ export async function createGenerationTools(input: {
             : new Set<string>();
           if (missing.every((id) => ids.has(id))) {
             for (const id of missing) scopeArgs.push('--r21-reference-text', id);
-            result = await runRules();
+            result = await runRulesReport(() => runRules());
+            if (!result) return invalidReport();
           } else incompleteReference = true;
         }
       }
@@ -2230,18 +2254,17 @@ export async function createGenerationTools(input: {
         });
         try {
           if (view.references) {
-            const mapped = await script(
-              'check-rules.mjs',
-              [`--${mode}`, view.product, '--cache-key', fileKey, ...scopeArgs],
-              false,
-              view.directory,
-            );
-            const checked = mergeRulesReports(
-              result.output,
-              mapped.output.replaceAll(view.directory, view.workspace),
-              view.references,
-            );
-            result = { code: checked.ok ? 0 : 1, output: input.redact(JSON.stringify(checked)) };
+            const mapped = await runRulesReport(() => runRules(view.product, view.directory), {
+              original: result.output,
+              directory: view.directory,
+              workspace: view.workspace,
+              references: view.references,
+            });
+            if (!mapped) {
+              await view.assertUnchanged(['pp-d2c.config.json', ...(await list())]);
+              return await invalidReport();
+            }
+            result = { code: mapped.code, output: input.redact(mapped.output) };
           }
           await view.assertUnchanged(['pp-d2c.config.json', ...(await list())]);
         } finally {

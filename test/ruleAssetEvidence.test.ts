@@ -237,3 +237,33 @@ for (const target of targets) {
       );
   });
 }
+for (const target of targets)
+  test(target + ' 大量违规时输出完整 JSON，保留失败退出码', async (t) => {
+    const f = await fixture(t, target);
+    const children = Array.from({ length: 1800 }, (_, i) => ({
+      id: '910:' + (100 + i),
+      name: 'missing' + i,
+      type: 'RECTANGLE',
+      fills: [{ type: 'IMAGE' }],
+    }));
+    await f.write(
+      '.d2c-cache/synthetic/nodes/root.json',
+      JSON.stringify({
+        node: {
+          id: '900:1',
+          name: 'page',
+          type: 'FRAME',
+          children: [{ id: '910:1', name: 'sub-card', type: 'FRAME', children }],
+        },
+      }),
+    );
+    await f.write(
+      'page/blocks/card/assets.txt',
+      children.map((node, i) => '- icon' + i + '.png nodeId=' + node.id).join('\n'),
+    );
+    const r = await f.check('merge');
+    const bytes = Buffer.byteLength(JSON.stringify(r));
+    assert.equal(r.ok, false);
+    assert.ok(r.violations.length >= children.length);
+    assert.ok(bytes > 65536);
+  });

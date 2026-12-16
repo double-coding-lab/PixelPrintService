@@ -367,7 +367,8 @@ function main() {
 
   const report = makeReport({ checked, skipped, violations, warnings });
   printReport(report);
-  process.exit(report.ok ? 0 : 1);
+  // 管道写入可能异步完成，让 Node 排空报告后再退出。
+  process.exitCode = report.ok ? 0 : 1;
 }
 
 main();

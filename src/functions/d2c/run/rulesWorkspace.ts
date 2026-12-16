@@ -173,29 +173,74 @@ export async function createRulesWorkspace(input: {
   }
 }
 
+class InvalidRulesReport extends Error {
+  constructor() {
+    super('RULES_REPORT_INVALID');
+  }
+}
+
+/** 只在报告边界处理语法错误，脚本执行、租约和存储异常仍向上传递。 */
+function parseRulesReport(output: string) {
+  let report;
+  try {
+    report = JSON.parse(output);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new InvalidRulesReport();
+    throw error;
+  }
+  if (
+    typeof report?.ok !== 'boolean' ||
+    !Array.isArray(report.violations) ||
+    !report.violations.every((value: { rule?: unknown }) => typeof value?.rule === 'string') ||
+    !Array.isArray(report.checked) ||
+    !report.checked.every((value: unknown) => typeof value === 'string') ||
+    !Array.isArray(report.skipped) ||
+    !report.skipped.every((value: unknown) => typeof value === 'string') ||
+    !Array.isArray(report.warnings) ||
+    report.ok !== (report.violations.length === 0)
+  )
+    throw new InvalidRulesReport();
+  return report;
+}
+
+/** 只重跑输出异常的脚本一次，合法违规直接交给 Agent 修复。 */
+export async function runRulesReport(
+  run: () => Promise<{ output: string; code: number }>,
+  mapping?: { original: string; directory: string; workspace: string; references: number },
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await run();
+    try {
+      const output = mapping
+        ? result.output.replaceAll(mapping.directory, mapping.workspace)
+        : result.output;
+      const parsed = parseRulesReport(output);
+      if (result.code !== (parsed.ok ? 0 : 1)) continue;
+      if (!mapping) return result;
+      const merged = combineReports(parseRulesReport(mapping.original), parsed, mapping.references);
+      return { code: merged.ok ? 0 : 1, output: JSON.stringify(merged) };
+    } catch (error) {
+      if (!(error instanceof InvalidRulesReport)) throw error;
+    }
+  }
+  return undefined;
+}
+
 /** 合并原始非图片违规和副本完整报告，未知报告格式不能转为通过。 */
 export function mergeRulesReports(original: string, mapped: string, references: number) {
-  const source = JSON.parse(original);
-  const view = JSON.parse(mapped);
-  for (const report of [source, view]) {
-    if (
-      typeof report?.ok !== 'boolean' ||
-      !Array.isArray(report.violations) ||
-      !report.violations.every((value: { rule?: unknown }) => typeof value?.rule === 'string') ||
-      !Array.isArray(report.checked) ||
-      !report.checked.every((value: unknown) => typeof value === 'string') ||
-      !Array.isArray(report.skipped) ||
-      !report.skipped.every((value: unknown) => typeof value === 'string') ||
-      !Array.isArray(report.warnings) ||
-      report.ok !== (report.violations.length === 0)
-    )
-      throw new Error('RULES_REPORT_INVALID');
-  }
+  return combineReports(parseRulesReport(original), parseRulesReport(mapped), references);
+}
+
+function combineReports(
+  source: ReturnType<typeof parseRulesReport>,
+  view: ReturnType<typeof parseRulesReport>,
+  references: number,
+) {
   if (
     JSON.stringify(source.checked) !== JSON.stringify(view.checked) ||
     JSON.stringify(source.skipped) !== JSON.stringify(view.skipped)
   )
-    throw new Error('RULES_REPORT_INVALID');
+    throw new InvalidRulesReport();
   const violations = [
     ...new Map(
       [

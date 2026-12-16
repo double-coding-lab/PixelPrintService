@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 75
+revision: 76
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -409,3 +409,9 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 ## 页面区块合并与样式合并
 
 H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样式不得依赖该目录。保存页面 index.scss 时按原顺序展开已保存的简单区块导入。复杂引用由 Agent 合并，整页检查和交付检查均拦截残留依赖。原生目标使用 component 组合模式，入口导入区块组件和页面 styles.ts。
+
+## 规则检查报告完整性
+
+- H5 和 RN 的 check-rules.mjs 写入 JSON 后设置退出码并等待输出完成，避免大报告在管道中截断。
+- check_rules 校验原始报告、补取参考文本后的报告和图片映射副本报告，检查结构、退出码及合并范围。报告截断、超出输出缓冲区或校验不一致时只重试异常检查一次。正常违规直接返回，取消、租约失效、超时和存储异常仍走各自的处理路径。
+- 重试后仍无有效报告，向 Agent 返回可恢复的 RULES_FAILED。merge 将当前修订记录为 RULES_REPORT_INVALID，不能沿用旧的通过状态。Agent 可分块排查并重新检查，最终交付仍需有效的通过报告。
