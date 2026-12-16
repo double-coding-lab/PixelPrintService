@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { QueryTypes, type Sequelize } from 'sequelize';
 import type { RuleEvidence, RuleTarget } from '../../../shared/ruleCenter';
 import type { PreviewLayoutCheck, PreviewLayoutResult } from '../preview/interaction';
+import { autoReview } from './automatic';
 import { metricKeys, semantic } from './catalog';
 import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
 
@@ -28,7 +29,23 @@ type Run = {
   target: RuleTarget;
   resource: string;
   design?: string;
+  fileDigest?: string;
 };
+
+/** 用文件标识去重，节点、标题、分享参数的变化不代表新设计稿。 */
+export function designFileDigest(address?: string | null) {
+  if (!address) return;
+  try {
+    const url = new URL(address);
+    const key = /^\/(?:design|file|proto|board)\/([\w-]+)(?:\/|$)/.exec(url.pathname)?.[1];
+    if (key)
+      return createHash('sha256')
+        .update(url.hostname.replace(/^www\./, '') + '/' + key)
+        .digest('hex');
+  } catch {
+    return;
+  }
+}
 
 /** Never persist prompts, arbitrary selectors, source fragments or raw tool responses. */
 function node(value: unknown) {
@@ -173,15 +190,25 @@ export function ruleRecorder(run: Run) {
           groups.get('layout-' + k)?.events.some((e) => e.node && e.result === 'passed'),
       );
     },
-    async save(db: Sequelize, feedback: string, account: string) {
+    async save(db: Sequelize, feedback: string, account: string, completed = true) {
       if (!groups.size) return;
       const replacements: Record<string, unknown> = { ...run, design: run.design ?? '' };
+      const observed = new Set<string>();
       const rows = [...groups].map(([id, g], i) => {
+        const learned = active.get(id);
+        if (learned?.status === 'observe' && completed && g.checks) observed.add(id);
         Object.assign(replacements, {
           ['id' + i]: id,
           ['checks' + i]: g.checks,
           ['hits' + i]: g.hits,
-          ['events' + i]: JSON.stringify(g.events),
+          // 旧事件没有文件摘要，不能用含节点和分享参数的链接摘要判定跨稿。
+          ['events' + i]: JSON.stringify(
+            learned && completed && run.fileDigest
+              ? g.events.map((event, index) =>
+                  index === 0 ? { ...event, fileDigest: run.fileDigest } : event,
+                )
+              : g.events,
+          ),
         });
         return `(:runId,:sessionId,:scope,:id${i},:target,:resource,:design,:checks${i},:hits${i},:events${i})`;
       });
@@ -191,7 +218,9 @@ export function ruleRecorder(run: Run) {
           ' ON DUPLICATE KEY UPDATE runId=VALUES(runId)',
         { replacements },
       );
-      if (!feedback || run.target !== 'h5' || run.scope === 't:' + PUBLIC_TEAM_ID) return;
+      if (!completed || run.target !== 'h5' || run.scope === 't:' + PUBLIC_TEAM_ID) return;
+      for (const id of observed) await autoReview(db, run.scope, id);
+      if (!feedback) return;
       const proposals = new Set<string>();
       for (const [rule, pattern] of Object.entries(semantic)) {
         if (pattern.test(feedback) && groups.get(rule)?.hits) proposals.add('review-' + rule);
@@ -236,6 +265,7 @@ export function ruleRecorder(run: Run) {
           "INSERT INTO d2c_rule_feedback(scopeKey,ruleId,runId,kind,userId) VALUES(:scope,:id,:runId,'sample',:account) ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)",
           { replacements: params },
         );
+        if (!active.has(id)) await autoReview(db, run.scope, id);
       }
     },
   };

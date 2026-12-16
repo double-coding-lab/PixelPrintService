@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Pagination, Select, Spin } from 'antd';
 import type { RuleDirectory, RuleEntry, RuleRun, RuleStatus } from '../../../src/shared/ruleCenter';
 import { data, id } from './api';
+import { ruleGuide } from './ruleGuide';
 import Icon from '../components/Icon';
 
 const states = { enabled: '已启用', observe: '观察中', pending: '待审核', disabled: '已停用' };
@@ -23,6 +24,7 @@ function Badge({ status }: { status: RuleStatus }) {
   return <span className={'rc-state rc-' + status}>{states[status]}</span>;
 }
 function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) {
+  const guide = ruleGuide(r.id);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -50,15 +52,50 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
   }
   return (
     <div className="rc-detail">
-      <Badge status={r.status} /> · {sources[r.source]} · {kinds[r.kind]} · {r.scopeName || '平台'}
-      <h3>检查条件</h3>
-      {Object.entries(r.descriptions).map(([t, d]) => (
-        <p key={t}>
-          <strong>{targets[t as keyof typeof targets]}</strong>　{d}
-        </p>
-      ))}
-      <h3>处理方式</h3>
+      <div className="rc-meta">
+        <code>{r.id}</code>
+        <Badge status={r.status} />
+        <span>{sources[r.source]}</span>
+        <span>{kinds[r.kind]}</span>
+        <span>{r.scopeName || '平台'}</span>
+      </div>
+      {guide && (
+        <>
+          <h3>检查什么</h3>
+          <p className="rc-summary">{guide[0]}</p>
+          <dl className="rc-guide">
+            <dt>问题示例</dt>
+            <dd>{guide[1]}</dd>
+            <dt>怎么改</dt>
+            <dd>{guide[2]}</dd>
+          </dl>
+        </>
+      )}
+      <h3>{r.source === 'learned' ? '何时生效' : '平台如何处理'}</h3>
+      {r.source === 'learned' && <p>{r.descriptions.h5}</p>}
       <p>{r.action}</p>
+      {r.source === 'builtin' && (
+        <details className="rc-conditions" open={!guide}>
+          <summary>
+            查看判定条件 ·{' '}
+            {Object.keys(r.descriptions)
+              .map((t) => targets[t as keyof typeof targets])
+              .join(' / ')}
+          </summary>
+          {Array.from(new Set(Object.values(r.descriptions))).map((description) => (
+            <p key={description}>
+              <strong>
+                {Object.entries(r.descriptions)
+                  .filter(([, d]) => d === description)
+                  .map(([t]) => targets[t as keyof typeof targets])
+                  .join(' / ')}
+              </strong>
+              <br />
+              {description}
+            </p>
+          ))}
+        </details>
+      )}
       <h3>近 30 天</h3>
       {r.stats ? (
         <p>
@@ -69,6 +106,22 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
         <p>暂无执行记录</p>
       )}
       {r.source === 'learned' && <p>已收集 {r.samples ?? 0} 个修订样例</p>}
+      {r.source === 'learned' && (
+        <>
+          <h3>自动流转</h3>
+          <p>
+            {
+              {
+                pending: '累计 3 轮纠错样例后进入观察。',
+                observe:
+                  '本轮观察期检查满 20 次，命中至少 5 次、涉及至少 2 份设计文件且无误报反馈时启用。收到 2 轮误报反馈后停用。',
+                enabled: '本版本收到 2 轮误报反馈后退回观察。',
+                disabled: '已停止自动流转，需手动恢复至观察中。',
+              }[r.status]
+            }
+          </p>
+        </>
+      )}
       <h3>版本 {r.revision}</h3>
       {r.source === 'builtin' ? (
         <p>平台内置，只读。不同工作区使用的模板版本可能不同。</p>
@@ -78,11 +131,11 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
           .reverse()
           .map((h, i) => (
             <p key={i}>
-              {date(h.at)} · {states[h.status]}　{h.reason}
+              {date(h.at)} · {h.automatic ? '自动' : '人工'} · {states[h.status]}　{h.reason}
             </p>
           ))
       ) : (
-        <p>等待首次审核</p>
+        <p>暂无状态变更</p>
       )}
       {r.canManage && (
         <>
@@ -338,7 +391,12 @@ export default function RuleCenter({
                 />
               </div>
             </div>
-            <Drawer title={active?.name} open={!!active} onClose={() => set('rule', '', true)}>
+            <Drawer
+              size="min(480px, 100vw)"
+              title={active?.name}
+              open={!!active}
+              onClose={() => set('rule', '', true)}
+            >
               {active && (
                 <Detail
                   key={keyOf(active)}

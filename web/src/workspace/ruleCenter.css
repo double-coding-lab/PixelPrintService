@@ -86,7 +86,8 @@
   padding: 0 20px;
 }
 .rc-tabs {
-  gap: 22px;
+  gap: 24px;
+  overflow-x: auto;
   border-bottom: 1px solid #eef0f4;
 }
 .rc-tabs button,
@@ -99,9 +100,19 @@
   text-align: left;
 }
 .rc-tabs button {
-  padding: 16px 0;
+  flex: none;
+  gap: 6px;
+  padding: 14px 0;
   border-bottom: 2px solid transparent;
   color: #636f82;
+}
+.rc-tabs button:hover:not(:disabled),
+.rc-scroll button:hover:not(:disabled) {
+  background: transparent;
+  color: #365eb9;
+}
+.rc-tabs button:focus-visible {
+  outline-offset: -2px;
 }
 .rc-tabs button[aria-pressed='true'] {
   border-color: #3e69c8;
@@ -109,8 +120,20 @@
   font-weight: 600;
 }
 .rc-tabs small {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #f1f3f7;
+  color: #56647a;
   font-size: 12px;
-  margin-left: 3px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.rc-tabs button[aria-pressed='true'] small {
+  background: #e7efff;
+  color: #2954b2;
 }
 .rc-controls {
   margin: 16px 0;
@@ -167,6 +190,53 @@
 .rc-run {
   overflow-wrap: anywhere;
   line-height: 1.75;
+}
+.rc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: #59657c;
+  font-size: 13px;
+}
+.rc-meta code {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #edf3ff;
+  color: #365eb9;
+}
+.rc-detail .rc-summary {
+  font-size: 15px;
+  color: #253049;
+}
+.rc-guide {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f6f8fb;
+  color: #36425b;
+}
+.rc-guide dt {
+  font-size: 13px;
+  font-weight: 600;
+  color: #93500e;
+}
+.rc-guide dd {
+  margin: 2px 0 0;
+}
+.rc-guide dd + dt {
+  margin-top: 12px;
+  color: #08775a;
+}
+.rc-conditions {
+  margin-top: 14px;
+  padding: 10px 0;
+  border-block: 1px solid #edf0f4;
+  font-size: 13px;
+}
+.rc-conditions summary {
+  cursor: pointer;
+  color: #365eb9;
 }
 .rc-detail h3 {
   font-size: 15px;
@@ -237,7 +307,7 @@
     padding: 10px 0;
   }
   .rule-center .rc-tabs button {
-    padding: 14px 0;
+    gap: 4px;
   }
   .rc-scroll table,
   .rc-scroll tbody,

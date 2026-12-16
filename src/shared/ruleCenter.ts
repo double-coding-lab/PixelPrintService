@@ -15,7 +15,7 @@ export type RuleEntry = {
   canManage?: boolean;
   updated?: string;
   samples?: number;
-  history?: { status: RuleStatus; at: string; reason: string }[];
+  history?: { status: RuleStatus; at: string; reason: string; automatic?: boolean }[];
   stats?: { checks: number; hits: number; reports: number; latest: string };
 };
 export type RuleEvidence = {

@@ -8,6 +8,7 @@ import { checkWriteRequest } from '../utils/request';
 import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
 import type { RuleEntry, RuleRun, RuleStatus } from '../../../shared/ruleCenter';
 import { metricKeys, metrics, readCatalog, semantic } from './catalog';
+import { autoReview, reportedCandidate } from './automatic';
 import { scopeKey } from './record';
 
 const id = z.string().regex(/^[\w-]{1,64}$/);
@@ -35,7 +36,7 @@ type Candidate = {
   status: RuleStatus;
   revision: number;
   datachange_lasttime: string;
-  history: { at: string; status: RuleStatus; reason: string }[] | null;
+  history: { at: string; status: RuleStatus; reason: string; automatic?: boolean }[] | null;
 };
 async function directory(db: Sequelize, userId: string, builtins: RuleEntry[]) {
   const teams = await select<{ teamId: string; name: string }>(
@@ -96,7 +97,12 @@ async function directory(db: Sequelize, userId: string, builtins: RuleEntry[]) {
       action: !k
         ? '启用后在本次规则中标记需要关注的语义命中，不阻断交付。'
         : '限 H5 编辑预览，复用现有测量，不修改平台内置规则。',
-      history: json(r.history).map(({ at, status, reason }) => ({ at, status, reason })),
+      history: json(r.history).map(({ at, status, reason, automatic }) => ({
+        at,
+        status,
+        reason,
+        automatic: !!automatic,
+      })),
     });
   }
   const lookup = new Map(rules.map((r) => [(r.scope ?? '') + '/' + r.id, r]));
@@ -187,7 +193,12 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
         ? {
             resource: rows[0].resource,
             target: rows[0].target,
-            events: rows.flatMap((r) => json(r.evidence)),
+            events: rows
+              .flatMap((r) => json(r.evidence))
+              .map((event: RuleRun['events'][number] & { fileDigest?: string }) => {
+                const { fileDigest, ...e } = event;
+                return e;
+              }),
             reported: reported.map((r) => r.ruleId),
           }
         : null,
@@ -209,6 +220,8 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
       "INSERT INTO d2c_rule_feedback(scopeKey,ruleId,runId,userId,kind) VALUES(:scope,:rule,:run,:userId,'report') ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)",
       { replacements: { ...args, userId, rule } },
     );
+    const candidate = reportedCandidate(rule, rows);
+    if (candidate) await autoReview(app.mysql, args.scope, candidate);
     return response.success({ data: true });
   });
   app.post('/rules/review', async (req, reply) => {

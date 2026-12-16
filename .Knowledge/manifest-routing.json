@@ -136,7 +136,7 @@
       "topics": [
         "deep-agents-execution"
       ],
-      "summary": "模型循环、检查点、摘要、子Agent、预算和诊断"
+      "summary": "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
     },
     {
       "task": "d2c-preview-editing",

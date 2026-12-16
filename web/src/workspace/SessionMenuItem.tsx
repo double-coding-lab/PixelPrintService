@@ -56,6 +56,7 @@ export default function SessionMenuItem({
   return (
     <Tooltip
       placement="right"
+      trigger={['hover', 'focus']}
       mouseEnterDelay={0.5}
       title={
         <div className="session-menu-summary">
@@ -75,7 +76,17 @@ export default function SessionMenuItem({
         className={selected ? 'list-item selected' : 'list-item'}
       >
         <strong>
-          <Icon name="chat" />
+          <span className="session-chat-icon">
+            <Icon name="chat" />
+            {session.activeRunId && (
+              <span
+                role="img"
+                aria-label={status}
+                className="session-run-dot"
+                data-status={session.activeRunStatus}
+              />
+            )}
+          </span>
           <span
             ref={viewport}
             className="nav-item-name session-title-viewport"
@@ -87,10 +98,7 @@ export default function SessionMenuItem({
             </span>
           </span>
         </strong>
-        <span>
-          {session.target.toUpperCase()}
-          {session.activeRunId ? ` · ${status}` : ''}
-        </span>
+        <span className="session-target-label">{session.target.toUpperCase()}</span>
         <span className="creator-caption" title={creator}>
           创建人：{creator}
         </span>

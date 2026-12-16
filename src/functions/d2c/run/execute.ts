@@ -1,4 +1,4 @@
-import { ruleRecorder, scopeKey } from '../rules/record';
+import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
 import { createPreviewInspection } from '../preview/inspection';
@@ -257,12 +257,12 @@ export async function executeGenerationRun(input: {
     scope: scopeKey(snapshot.ruleTeamId, snapshot.ruleOwner ?? snapshot.ownerUserId),
     target,
     resource: snapshot.resourceRevisionId,
+    fileDigest: designFileDigest(snapshot.figmaUrl),
     design: snapshot.figmaUrl
       ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
       : undefined,
   });
-  if (target === 'h5' && editing && input.preview)
-    void record.load(input.mysql).catch(() => undefined);
+  if (target === 'h5' && input.preview) void record.load(input.mysql).catch(() => undefined);
   let feedback = '';
   let completed = false;
   const preview = input.preview
@@ -602,7 +602,7 @@ export async function executeGenerationRun(input: {
     clearTimeout(timeout);
     await stopHeartbeat();
     void record
-      .save(input.mysql, completed && changed ? feedback : '', snapshot.ownerUserId)
+      .save(input.mysql, completed && changed ? feedback : '', snapshot.ownerUserId, completed)
       .catch(() => undefined);
     await preview?.close();
     try {

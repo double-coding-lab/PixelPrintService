@@ -63,23 +63,62 @@
 .session-navigation .list-item strong {
   min-width: 0;
 }
-.session-navigation .list-item strong > .icon {
-  flex-shrink: 0;
+.session-chat-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.session-run-dot {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #79869d;
+  box-shadow: 0 0 0 1.5px var(--workbench-sidebar);
+}
+.session-run-dot[data-status='running'] {
+  background: #10996f;
+}
+.session-run-dot[data-status='queued'] {
+  background: #4472cf;
+}
+.session-run-dot[data-status='waiting_user'],
+.session-run-dot[data-status='paused'] {
+  background: #dc8914;
+}
+.session-run-dot[data-status='interrupted'] {
+  background: #d44f48;
+}
+.wb-detail .sessions .list-item > .session-target-label {
+  flex: none;
+  white-space: nowrap;
+  color: #69758a;
+}
+.wb-detail .sessions .list-item.selected > .session-target-label {
+  color: #365eb9;
 }
 .session-navigation .nav-item-name {
   flex: 1;
 }
 .session-title-text {
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   vertical-align: top;
 }
-.session-navigation .list-item:hover .session-title-viewport[data-overflow='true'],
-.session-navigation .list-item:focus-visible .session-title-viewport[data-overflow='true'] {
-  text-overflow: clip;
-}
-.session-navigation .list-item:hover [data-overflow='true'] .session-title-text,
-.session-navigation .list-item:focus-visible [data-overflow='true'] .session-title-text {
-  animation: session-title-scroll var(--title-scroll-duration) linear 0.3s infinite alternate;
+@media (prefers-reduced-motion: no-preference) {
+  .session-navigation .list-item:hover .session-title-viewport[data-overflow='true'],
+  .session-navigation .list-item:focus-visible .session-title-viewport[data-overflow='true'] {
+    text-overflow: clip;
+  }
+  .session-navigation .list-item:hover [data-overflow='true'] .session-title-text,
+  .session-navigation .list-item:focus-visible [data-overflow='true'] .session-title-text {
+    max-width: none;
+    animation: session-title-scroll var(--title-scroll-duration) linear 0.3s infinite alternate;
+  }
 }
 .session-menu-summary {
   padding: 3px 1px;
@@ -99,14 +138,6 @@
   85%,
   100% {
     transform: translateX(var(--title-scroll-distance));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .session-navigation .list-item .session-title-text {
-    animation: none;
-  }
-  .session-navigation .list-item .session-title-viewport[data-overflow='true'] {
-    text-overflow: ellipsis;
   }
 }
 .collapsible-nav .nav-contents[hidden] {

@@ -1,3 +1,5 @@
+import { autoReview, decide, reportedCandidate } from '../src/functions/d2c/rules/automatic';
+import { designFileDigest } from '../src/functions/d2c/rules/record';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
@@ -162,6 +164,7 @@ test('feedback never activates a new rule, and only enabled metrics select check
   const rec = ruleRecorder(run);
   const proposed: string[] = [];
   const db = {
+    transaction: async (fn: () => unknown) => fn(),
     query: async (sql: string, opts: { replacements: { id: string } }) => {
       if (sql.startsWith('SELECT ruleId'))
         return [
@@ -182,4 +185,51 @@ test('feedback never activates a new rule, and only enabled metrics select check
   await rec.save(db, '宽度不对，渐变也需要修复', 'e');
   assert.deepEqual(proposed, ['review-R07']);
   assert.equal(rec.groups.get('edit-height')?.events[0].revision, '2');
+});
+
+test('automatic review requires independent samples, measurements and multiple designs', () => {
+  const enough = { samples: 3, checks: 20, hits: 5, designs: 2, reports: 0 };
+  assert.equal(decide('pending', { ...enough, samples: 2 }), undefined);
+  assert.equal(decide('pending', enough)?.status, 'observe');
+  for (const less of [{ checks: 19 }, { hits: 4 }, { designs: 1 }, { reports: 1 }])
+    assert.equal(decide('observe', { ...enough, ...less }), undefined);
+  assert.equal(decide('observe', enough)?.status, 'enabled');
+  assert.equal(decide('enabled', { ...enough, reports: 1 }), undefined);
+  assert.equal(decide('enabled', { ...enough, reports: 2 })?.status, 'observe');
+  assert.equal(decide('observe', { ...enough, reports: 2 })?.status, 'disabled');
+  assert.equal(decide('disabled', enough), undefined);
+  assert.equal(
+    designFileDigest('https://www.figma.com/design/abc/foo?node-id=1'),
+    designFileDigest('https://figma.com/file/abc/?node-id=2'),
+  );
+  assert.notEqual(
+    designFileDigest('https://www.figma.com/design/abc/'),
+    designFileDigest('https://www.figma.com/design/def/'),
+  );
+  assert.equal(designFileDigest('invalid'), undefined);
+});
+
+test('automatic transitions ignore builtins, public teams and disabled rules', async () => {
+  let queries = 0;
+  const db = {
+    transaction: async (fn: () => unknown) => fn(),
+    query: async () => {
+      queries++;
+      return [{ status: 'disabled', revision: 4 }];
+    },
+  } as unknown as Sequelize;
+  await autoReview(db, 'p:a', 'R07');
+  await autoReview(db, 't:pixelprint-public', 'edit-width');
+  assert.equal(queries, 0);
+  await autoReview(db, 'p:a', 'edit-width');
+  assert.equal(queries, 1);
+});
+
+test('a report on the original rule only affects its observed counterpart in that run', () => {
+  const rows = [{ ruleId: 'layout-width' }, { ruleId: 'edit-width' }, { ruleId: 'review-R07' }];
+  assert.equal(reportedCandidate('layout-width', rows), 'edit-width');
+  assert.equal(reportedCandidate('edit-width', rows), 'edit-width');
+  assert.equal(reportedCandidate('R07', rows), 'review-R07');
+  assert.equal(reportedCandidate('layout-height', rows), undefined);
+  assert.equal(reportedCandidate('layout-width', rows.slice(0, 1)), undefined);
 });
