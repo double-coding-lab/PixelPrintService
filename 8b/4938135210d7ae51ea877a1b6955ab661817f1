@@ -1,0 +1,57 @@
+test/workbenchBrowser.test.ts
+  s_f084de538b079d::t_92cbc564a5708c 65,80-86,245-261,380-401
+web/public/assets/panda-error.svg
+  s_f084de538b079d::t_75fafcf6800f14 1-45
+web/public/assets/panda-locked.svg
+  s_f084de538b079d::t_6809f5fab0ef6b 1-47
+web/public/assets/panda-missing.svg
+  s_f084de538b079d::t_f26695d47e79f3 1-47
+web/public/assets/panda-offline.svg
+  s_f084de538b079d::t_e1d2d5e16c16ac 1-47
+web/src/components/PandaErrorState.tsx
+  s_f084de538b079d::t_d68a994fede36c 1-87
+web/src/components/pandaError.css
+  s_f084de538b079d::t_5d8ffc5fd868b9 1-41
+web/src/main.tsx
+  s_f084de538b079d::t_12cbb2f4409bb2 1-2,403
+web/src/workspace/CommunityPanel.tsx
+  s_f084de538b079d::t_0c0b91d1c9bc28 1,12,54,88,94,102-109,361,364,370,377-384,395,486,492,508,600-606
+web/src/workspace/FailureNotice.tsx
+  s_f084de538b079d::t_97c69a18cc6451 3,24
+web/src/workspace/SessionPanel.tsx
+  s_f084de538b079d::t_35584982da50d7 1,25,132,141,163,245,405,474,515,554,612-618,808
+web/src/workspace/TeamSettings.tsx
+  s_f084de538b079d::t_b7ec83aa4ad9c1 16,127-133,137,143,147,153-155
+web/src/workspace/Workbench.tsx
+  s_f084de538b079d::t_3321676924195b 1,17,136,140,154,174-178,251,313,322,331,460-469,483-503,506
+web/src/workspace/WorksPanel.tsx
+  s_f084de538b079d::t_ef8a664c62bcbd 1,22,157,164,193,280-289
+web/src/workspace/WorkspaceHome.tsx
+  s_f084de538b079d::t_ea6832d8ad088e 1,47,142-150,152,236-237,245-251,258
+web/src/workspace/WorkspacePanel.tsx
+  s_f084de538b079d::t_4784f54865114f 1,14,52-53,187,192-195,240-264,355-362,512,577,597-603
+web/src/workspace/api.ts
+  s_f084de538b079d::t_04cb78c5a9e712 61-67
+web/src/workspace/failureNotice.css
+  s_f084de538b079d::t_37cd7d2668b8d8 18,21-22,28,33
+web/src/workspace/useList.ts
+  s_f084de538b079d::t_26300831accf28 2,5,8-13,15,17,20,24,31-32
+web/src/workspace/workbench.css
+  s_f084de538b079d::t_14fd894de16b03 206-213,215-216,228-238,446
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "8b4938135210d7ae51ea877a1b6955ab661817f1",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
