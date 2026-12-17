@@ -132,6 +132,69 @@ function safe(path: string) {
   throw fail('仓库路径不合法或含隐藏目录');
 }
 
+/** Use the same source and private-path exclusions for discovery and import. */
+function importable(path: string) {
+  return (
+    participates({ kind: 'source', path }) &&
+    !path
+      .split('/')
+      .some(
+        (part) =>
+          part.startsWith('.') ||
+          /^(env|secrets?|credentials?|private[-_]?key|tokens?|passwords?)([._-]|$)/i.test(part),
+      )
+  );
+}
+
+/** Inspect one branch without checking out files or creating remote refs. */
+export async function repositorySources(raw: Input) {
+  const input = connection.parse(raw);
+  return isolated(input, async (git) => {
+    const refs = (
+      await git(['ls-remote', '--symref', input.url, 'HEAD', 'refs/heads/*'])
+    ).toString();
+    const branches = refs.split('\n').flatMap((line) => {
+      const name = /^[a-f0-9]+\trefs\/heads\/(.+)$/.exec(line)?.[1];
+      return name && branch.safeParse(name).success ? [name] : [];
+    });
+    if (!branches.length) throw fail('没有可导入的分支，请先向仓库推送代码');
+    const defaultBranch = refs.match(/^ref: refs\/heads\/(.+)\tHEAD/m)?.[1];
+    const selected =
+      input.branch ||
+      (defaultBranch && branches.includes(defaultBranch) ? defaultBranch : branches[0]);
+    if (!branches.includes(selected)) throw fail('分支不存在，请重新加载仓库');
+    await git([
+      'fetch',
+      '--depth=1',
+      '--filter=blob:none',
+      '--no-tags',
+      '--quiet',
+      input.url,
+      'refs/heads/' + selected,
+    ]);
+    const tree = await git(['ls-tree', '-rz', 'FETCH_HEAD']);
+    const directories = new Set<string>();
+    for (const row of tree.toString().split('\0')) {
+      const path = /^100(?:644|755) blob [a-f0-9]+\t(.+\.[jt]sx)$/.exec(row)?.[1];
+      if (!path || !importable(path)) continue;
+      try {
+        safe(path);
+      } catch {
+        continue;
+      }
+      let dir = '';
+      directories.add(dir);
+      for (const segment of path.split('/').slice(0, -1)) {
+        dir = dir ? dir + '/' + segment : segment;
+        if (dir.length > 400) break;
+        directories.add(dir);
+      }
+      if (directories.size > 10000) throw fail('可选目录过多，请缩小仓库范围');
+    }
+    return { branches, defaultBranch, branch: selected, directories: [...directories].sort() };
+  });
+}
+
 /** Read a branch snapshot, or construct one commit only after a matching review. */
 export async function repository(
   raw: Input,
@@ -172,18 +235,7 @@ export async function repository(
       let total = 0;
       const selected = [...tree].filter(([key, item]) => {
         const path = key.slice(prefix.length);
-        if (
-          !key.startsWith(prefix) ||
-          !/^100(644|755)$/.test(item.mode) ||
-          !participates({ kind: 'source', path }) ||
-          path
-            .split('/')
-            .some(
-              (p) =>
-                p.startsWith('.') ||
-                /^(env|secrets?|credentials?|private[-_]?key|tokens?|passwords?)([._-]|$)/i.test(p),
-            )
-        )
+        if (!key.startsWith(prefix) || !/^100(644|755)$/.test(item.mode) || !importable(path))
           return false;
         safe(key);
         total += item.size;

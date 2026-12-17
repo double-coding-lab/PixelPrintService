@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { Modal, Button, Alert } from 'antd';
+import './repository.css';
+import { useEffect, useState, useRef, type FormEvent } from 'react';
+import { Modal, Button, Alert, Select } from 'antd';
 import { data, id, errorMessage } from './api';
 import type { Session } from './types';
 type Review = {
@@ -22,13 +23,173 @@ export function remote(form: HTMLFormElement) {
   );
 }
 
-export function RepositoryFields({
-  binding,
-  push = false,
+type Sources = {
+  branches: string[];
+  branch: string;
+  defaultBranch?: string;
+  directories: string[];
+};
+
+/** Read only the remote tree. Credentials stay in the current form until it closes. */
+export function RepositoryPicker({
+  workspace,
+  disabled,
+  onReady,
 }: {
-  binding?: Session['repository'];
-  push?: boolean;
+  workspace: string;
+  disabled: boolean;
+  onReady: (ready: boolean) => void;
 }) {
+  const active = useRef<AbortController | null>(null);
+  const address = useRef<HTMLInputElement>(null);
+  const [level, setLevel] = useState<Sources>();
+  const [root, setRoot] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(
+    () => () => {
+      active.current?.abort();
+      onReady(false);
+    },
+    [onReady],
+  );
+  function reset() {
+    active.current?.abort();
+    setBusy(false);
+    setLevel(undefined);
+    setError('');
+    setRoot('');
+    onReady(false);
+  }
+  async function load(branch = '') {
+    const form = address.current?.form;
+    if (!form || disabled || !address.current?.reportValidity()) return;
+    const { url, username, token } = remote(form);
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setError('');
+    setBusy(true);
+    onReady(false);
+    try {
+      const next = await data<Sources>(workspace + '/repository-sources', {
+        method: 'POST',
+        signal: controller.signal,
+        body: JSON.stringify({ url, username, token, branch }),
+      });
+      if (controller.signal.aborted) return;
+      setLevel(next);
+      setRoot('');
+      onReady(next.directories.includes(''));
+    } catch (e) {
+      if (!controller.signal.aborted) setError(errorMessage(e));
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  return (
+    <>
+      <label htmlFor="git-url">仓库 HTTPS 地址</label>
+      <div className="repo-address">
+        <input
+          ref={address}
+          id="git-url"
+          name="url"
+          type="url"
+          required
+          disabled={disabled}
+          placeholder="https://github.com/owner/project"
+          onChange={reset}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (!busy) void load();
+            }
+          }}
+        />
+        <Button
+          type={level ? 'default' : 'primary'}
+          loading={busy}
+          disabled={disabled}
+          onClick={() => void load()}
+        >
+          {level ? '重新加载' : '加载仓库'}
+        </Button>
+      </div>
+      <details className="repo-access">
+        <summary>私有仓库授权（公开仓库可跳过）</summary>
+        <input
+          name="username"
+          aria-label="Git 用户名"
+          autoComplete="off"
+          placeholder="Git 用户名（Gitee 私仓请填写）"
+          disabled={disabled}
+          onChange={reset}
+        />
+        <input
+          name="token"
+          aria-label="个人访问令牌"
+          type="password"
+          autoComplete="new-password"
+          placeholder="个人访问令牌，仅本次使用"
+          disabled={disabled}
+          onChange={reset}
+        />
+      </details>
+      {!level && (
+        <small>支持 GitHub、GitLab.com 和 Gitee。导入的源码和资源对工作区成员可见。</small>
+      )}
+      {error && <Alert showIcon type="error" title={error} />}
+      {level && (
+        <>
+          <label htmlFor="git-branch">已有分支</label>
+          <Select
+            id="git-branch"
+            showSearch
+            value={level.branch}
+            disabled={busy || disabled}
+            options={level.branches.map((name) => ({
+              value: name,
+              label: name + (name === level.defaultBranch ? '（默认）' : ''),
+            }))}
+            onChange={(value) => void load(value)}
+            notFoundContent="未找到分支"
+          />
+          <input type="hidden" name="branch" value={level.branch} />
+          <label htmlFor="git-root">项目目录</label>
+          <Select
+            id="git-root"
+            showSearch={{ optionFilterProp: 'label' }}
+            disabled={busy || disabled || !!error || !level.directories.length}
+            placeholder="选择包含 React 页面的目录"
+            value={level.directories.length ? root : undefined}
+            options={level.directories.map((dir) => ({
+              value: dir,
+              label: dir ? '/' + dir : '/ 仓库根目录',
+            }))}
+            onChange={setRoot}
+          />
+          <input type="hidden" name="root" value={root} />
+          {level.directories.length > 0 ? (
+            <div className="repo-import-info">
+              会话根目录对应仓库的 /{root}。使用平台模板预览，导入内容对工作区成员可见。
+            </div>
+          ) : (
+            <Alert type="warning" showIcon title="未找到 JSX 或 TSX 页面，请切换分支。" />
+          )}
+          <input
+            name="newBranch"
+            disabled={disabled || busy}
+            aria-label="新建分支"
+            placeholder="新分支名（可选，确认推送时创建）"
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function RepositoryFields({ binding }: { binding?: Session['repository'] }) {
   return (
     <>
       <label htmlFor="git-url">仓库 HTTPS 地址</label>
@@ -41,13 +202,8 @@ export function RepositoryFields({
         defaultValue={binding?.url}
         placeholder="https://github.com/owner/project"
       />
-      <small>
-        支持 GitHub、GitLab.com 和 Gitee。
-        {push
-          ? '推送需要仓库写权限。'
-          : '使用平台模板编译 React 源码。导入的源码和资源将对工作区成员可见。'}
-      </small>
-      <label htmlFor="git-branch">{push ? '已有分支 / 新分支的起点' : '分支'}</label>
+      <small>支持 GitHub、GitLab.com 和 Gitee。推送需要仓库写权限。</small>
+      <label htmlFor="git-branch">已有分支 / 新分支的起点</label>
       <input
         id="git-branch"
         name="branch"
@@ -55,15 +211,13 @@ export function RepositoryFields({
         defaultValue={binding?.branch}
         placeholder="留空使用默认分支"
       />
-      {
-        <input
-          name="newBranch"
-          defaultValue={binding?.newBranch}
-          aria-label="新建分支"
-          placeholder="新分支名（可选，确认推送时创建）"
-        />
-      }
-      <label htmlFor="git-root">{push ? '目标目录' : '项目目录'}</label>
+      <input
+        name="newBranch"
+        defaultValue={binding?.newBranch}
+        aria-label="新建分支"
+        placeholder="新分支名（可选，确认推送时创建）"
+      />
+      <label htmlFor="git-root">目标目录</label>
       <input
         id="git-root"
         name="root"
@@ -83,8 +237,8 @@ export function RepositoryFields({
         aria-label="个人访问令牌"
         type="password"
         autoComplete="new-password"
-        required={push}
-        placeholder={push ? '个人访问令牌，仅本次使用' : '公开仓库可留空，私有仓库填写令牌'}
+        required
+        placeholder="个人访问令牌，仅本次使用"
       />
     </>
   );
@@ -172,7 +326,7 @@ export function RepositoryDelivery({
               disabled={pending}
               style={{ display: 'grid', gap: 8, minWidth: 0, padding: 0, border: 0 }}
             >
-              <RepositoryFields push binding={binding} />
+              <RepositoryFields binding={binding} />
               <small>
                 仅推送会话中已保存的源码和资源，不会删除远端文件。在线编辑的修改请先应用到工作区。
               </small>
@@ -187,16 +341,19 @@ export function RepositoryDelivery({
               {review && (
                 <>
                   <strong>
-                    {review.target} · {review.changes.length} 个变更
+                    推送到 {review.target} ·{' '}
+                    {review.changes.length
+                      ? review.changes.length + ' 个变更'
+                      : '没有需要推送的变更'}
                   </strong>
                   {review.changes.length > 0 && (
                     <>
-                      <div style={{ maxHeight: 100, overflow: 'auto' }}>
+                      <div className="repo-changes">
                         {review.changes.map((path) => (
                           <div key={path}>{path}</div>
                         ))}
                       </div>
-                      <pre style={{ maxHeight: 260, overflow: 'auto' }}>{review.diff}</pre>
+                      <pre className="repo-diff">{review.diff}</pre>
                     </>
                   )}
                 </>

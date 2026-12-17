@@ -1,0 +1,72 @@
+.repo-address,
+.repo-meta > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.repo-address input,
+.repo-meta .ant-typography,
+.repo-meta strong {
+  flex: 1;
+  min-width: 0;
+}
+.repo-meta strong,
+.repo-meta .ant-tag {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.repo-meta .ant-tag {
+  max-width: 32%;
+  margin: 0;
+}
+.repo-meta {
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  color: #5a6981;
+  font-size: 12px;
+  border-bottom: 1px solid #e5ebf2;
+}
+.repo-meta strong {
+  color: #24334b;
+  font-size: 14px;
+}
+.repo-meta .ant-typography {
+  font-size: 12px;
+}
+.repo-access summary {
+  cursor: pointer;
+  color: #34568c;
+}
+.repo-access input {
+  margin-top: 8px;
+  width: 100%;
+}
+.repo-import-info,
+.repo-changes,
+.repo-diff {
+  border-radius: 8px;
+  padding: 10px 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.repo-import-info {
+  background: #edf8f3;
+  color: #176445;
+}
+.repo-changes {
+  background: #f5f8fd;
+  max-height: 130px;
+  overflow: auto;
+  font-family: monospace;
+}
+.repo-diff {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  background: #192435;
+  color: #edf3ff;
+}

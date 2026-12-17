@@ -9,7 +9,7 @@ import { contentModel, prepareTextContent, resolveTextContent } from '../content
 import { ownedWorkspace, ownedSession, SessionError } from '../session/access';
 import type { SessionService } from '../session/service';
 import { imageContentType } from '../utils/imageObjectName';
-import { connection, repository } from './git';
+import { connection, repository, repositorySources } from './git';
 const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const params = z.object({ id: z.string().min(1).max(64) });
 const reject = (msg: string) => new SessionError(422, 'REPOSITORY_INVALID', msg);
@@ -22,6 +22,17 @@ export function registerRepository(
 ) {
   const mysql = app.mysql;
   const model = () => contentModel(mysql, mysql.models.D2cFile as typeof D2cFile);
+  app.post('/workspaces/:id/repository-sources', async (request) => {
+    const { id } = params.parse(request.params);
+    await ownedWorkspace(mysql, (await request.getUser()).userId, id);
+    const input = connection
+      .pick({ url: true, branch: true, username: true, token: true })
+      .strict()
+      .parse(request.body);
+    return responseData.success({
+      data: await repositorySources({ ...input, root: '', newBranch: '' }),
+    });
+  });
   app.post('/workspaces/:id/repository-sessions', async (request) => {
     const { id } = params.parse(request.params);
     const user = await request.getUser();

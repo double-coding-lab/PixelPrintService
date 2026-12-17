@@ -142,9 +142,20 @@ test(
       const send = (data: unknown) => route.fulfill({ json: { success: true, data } });
       if (req.method() === 'POST' && /^\/recent-sessions\/[^/]+$/.test(path)) return send({});
 
+      if (req.method() === 'POST' && path === '/workspaces/one/repository-sources') {
+        const { url, branch } = req.postDataJSON();
+        assert.equal(url, 'https://github.com/example/demo');
+        return send({
+          defaultBranch: 'main',
+          branches: ['main', 'dev'],
+          branch: branch || 'main',
+          directories: branch === 'dev' ? ['', 'apps', 'apps/site'] : [],
+        });
+      }
       if (req.method() === 'POST' && path === '/workspaces/one/repository-sessions') {
         const input = req.postDataJSON();
         assert.equal((input.remote as { branch: string }).branch, 'dev');
+        assert.equal((input.remote as { root: string }).root, 'apps/site');
         assert.equal(input.figmaUrl, undefined);
         return send({ sessionId: 'one-repo' });
       }
@@ -348,7 +359,17 @@ test(
       const form = page.locator('.new-session-form');
       await form.getByText('仓库开发').click();
       await form.locator('input[type=url]').fill('https://github.com/example/demo');
-      await form.locator('input[name=branch]').fill('dev');
+      await form.getByText('加载仓库').click();
+      await form.getByText(/未找到 JSX/).waitFor();
+      assert.ok(await form.getByText('创建并运行').isDisabled());
+      await form.locator('#git-branch').click();
+      await page.locator('.ant-select-item-option-content').filter({ hasText: 'dev' }).click();
+      await form.locator('#git-root').click();
+      await page
+        .locator('.ant-select-item-option-content')
+        .filter({ hasText: '/apps/site' })
+        .click();
+      await form.getByText(/会话根目录对应仓库的 \/apps\/site/).waitFor();
       await form.getByText('创建并运行').click();
       await page.waitForURL(base + '/workbench/one/sessions/one-repo');
       await page.getByText('推送代码', { exact: true }).waitFor();

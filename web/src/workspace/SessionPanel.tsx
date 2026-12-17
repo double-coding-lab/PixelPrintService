@@ -201,6 +201,7 @@ export default function SessionPanel({
   const [images, setImages] = useState<DraftImage[]>([]);
   const [imageError, setImageError] = useState('');
   const imageDraft = useRef<ReturnType<typeof createImageDraft> | null>(null);
+  const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const imagePicker = useRef<HTMLInputElement | null>(null);
   const sendingLock = useRef(false);
   const imagesBlocked = images.some((image) => image.status !== 'ready');
@@ -937,6 +938,7 @@ export default function SessionPanel({
           ) : (
             <section className="composer" aria-label="Agent 对话">
               <Input.TextArea
+                ref={composer}
                 aria-label="给 Agent 的消息"
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
@@ -1153,6 +1155,14 @@ export default function SessionPanel({
           >
             <FilesPanel
               repository={session.repository}
+              onReference={
+                session.repository && !waiting && !sending
+                  ? (path) => {
+                      setPrompt(prompt + (prompt ? ' ' : '') + '@' + path + ' ');
+                      requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
+                    }
+                  : undefined
+              }
               key={sessionId}
               sessionId={sessionId}
               refresh={fileRefresh}

@@ -1,6 +1,6 @@
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
-import { remote, RepositoryFields } from './Repository';
+import { remote, RepositoryPicker } from './Repository';
 import { refreshRecentSessions } from './recentSessionHistory';
 import DesignToolIcon from '../components/DesignToolIcon';
 import { formatCreatorLabel } from './creatorLabel';
@@ -61,6 +61,7 @@ export default function WorkspacePanel({
   const [pending, setPending] = useState(false);
   const [name, setName] = useState('');
   const [repo, setRepo] = useState(false);
+  const [repoReady, setRepoReady] = useState(false);
   const [creating, setCreating] = useState(false);
   const defaultResolved = useRef(false);
   const [search, setSearch] = useState('');
@@ -201,7 +202,7 @@ export default function WorkspacePanel({
   /** 有设计稿时由服务端在入队时选择发起人的有效凭据。 */
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || blocked) return;
+    if (pending || blocked || (repo && !repoReady)) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -438,7 +439,11 @@ export default function WorkspacePanel({
                   ]}
                 />
                 {repo ? (
-                  <RepositoryFields />
+                  <RepositoryPicker
+                    workspace={path}
+                    disabled={pending || blocked}
+                    onReady={setRepoReady}
+                  />
                 ) : (
                   <>
                     <label htmlFor="session-figma" className="design-address-label">
@@ -484,7 +489,9 @@ export default function WorkspacePanel({
                   <button
                     type="submit"
                     aria-busy={pending}
-                    disabled={pending || blocked || workspace?.status !== 'ready'}
+                    disabled={
+                      pending || blocked || workspace?.status !== 'ready' || (repo && !repoReady)
+                    }
                   >
                     {pending ? (
                       <>

@@ -29,9 +29,16 @@ test(
     import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Button,Modal} from 'antd';
     import ActionMenu from './web/src/components/ActionMenu';import FilesPanel from './web/src/workspace/FilesPanel';
     import SessionSharing from './web/src/workspace/SessionSharing';import './web/src/styles.css';import './web/src/components/actionMenu.css';import './web/src/workspace/sessionResources.css';import './web/src/workspace/editWorkspace.css';import './web/src/workspace/sessionFeedback.css';import './web/src/workspace/versions.css';
-    function Fixture(){const[open,setOpen]=useState(false);return <>
+    import './web/src/workspace/repository.css';
+    function Fixture(){
+      const [repo,setRepo]=useState(false);
+      const [referenced,setReferenced]=useState('');
+      const[open,setOpen]=useState(false);return <>
       <ActionMenu label="会话操作"><Button onClick={()=>setOpen(true)}>打开操作对话框</Button><SessionSharing sessionId="demo"/><Modal title="操作对话框" open={open} onCancel={()=>setOpen(false)} onOk={()=>setOpen(false)}><input aria-label="对话框输入"/></Modal></ActionMenu>
-      <div style={{height:600,display:'flex'}}><FilesPanel sessionId="demo" refresh={0}/></div></>};
+      <div style={{height:600,display:'flex'}}><FilesPanel key={String(repo)} sessionId="demo" refresh={0}
+        repository={repo ? {url:'https://github.com/example/demo.git',root:'apps/site',branch:'main',sha:'1234567890'} : undefined}
+        onReference={setReferenced}/></div>
+      <button onClick={()=>setRepo(true)}>查看仓库会话</button><output>{referenced}</output></>};
     createRoot(document.getElementById('root')).render(<Fixture/>);`,
         resolveDir: root,
         loader: 'tsx',
@@ -159,6 +166,12 @@ test(
         true,
       );
     }
+    await page.getByText('查看仓库会话').click();
+    await page.locator('.repo-meta').getByText('/apps/site', { exact: true }).waitFor();
+    await page.locator('.file-tree-name').filter({ hasText: 'App.tsx' }).click();
+    await page.locator('.repo-meta').getByText('apps/site/src/App.tsx', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '引用到对话' }).click();
+    assert.equal(await page.locator('output').textContent(), 'src/App.tsx');
     assert.equal(writes, 1);
     assert.deepEqual(errors, []);
   },

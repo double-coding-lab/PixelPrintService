@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync, existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { connection, repository } from '../src/functions/d2c/repository/git';
+import { connection, repository, repositorySources } from '../src/functions/d2c/repository/git';
 
 test('only hosted HTTPS repositories and safe refs', () => {
   for (const url of [
@@ -41,6 +41,7 @@ test('import and review a local bare repository, preserve binary and unrelated f
   writeFileSync(join(dir, 'README.md'), 'keep');
   git('add', '.');
   git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base');
+  git('branch', 'feature/calendar');
   git('clone', '-q', '--bare', '.', join(dir, 'remote'));
   const url = 'https://github.com/example/project.git';
   writeFileSync(
@@ -53,6 +54,15 @@ exec "${real}" -c "url.file://${dir}/remote.insteadOf=${url}" "$@"
   );
   process.env.PATH = dir + ':' + path;
   const input = connection.parse({ url, root: 'app' });
+  const sources = await repositorySources(connection.parse({ url }));
+  assert.equal(sources.branch, 'main');
+  assert.deepEqual(sources.branches.sort(), ['feature/calendar', 'main']);
+  assert.deepEqual(sources.directories, ['', 'app']);
+  assert.equal(
+    (await repositorySources({ ...input, branch: 'feature/calendar' })).branch,
+    'feature/calendar',
+  );
+  await assert.rejects(repositorySources({ ...input, branch: 'missing' }), /分支不存在/);
   const { binding, files } = await repository(input);
   assert.equal(binding.branch, 'main');
   assert.deepEqual([...files!.keys()], ['App.tsx', 'logo.png']);

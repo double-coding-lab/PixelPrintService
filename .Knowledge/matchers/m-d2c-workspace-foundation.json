@@ -4,6 +4,8 @@
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
     "仓库开发",
+    "仓库目录映射",
+    "项目目录下拉",
     "仓库会话",
     "设计稿推送",
     "Gitee",

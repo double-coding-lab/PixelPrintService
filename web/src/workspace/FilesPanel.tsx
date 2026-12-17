@@ -3,7 +3,7 @@ import { withDisplayImages } from './displayImage';
 import EditImageResources from './EditImageResources';
 import FileTypeIcon from '../components/FileTypeIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Input, Tree, Segmented } from 'antd';
+import { Alert, Input, Tree, Segmented, Typography, Tag, Button } from 'antd';
 import SessionPreviewPanel from './SessionPreviewPanel';
 import { data, errorMessage, id } from './api';
 import FilePreview from './FilePreview';
@@ -20,6 +20,7 @@ import { regenerateDesignReferenceCommand } from '../../../src/shared/designRefe
 /** 文件列表均可选择查看；文本内容只读，元数据修订驱动预览刷新。 */
 export default function FilesPanel({
   repository,
+  onReference,
   sessionId,
   refresh,
   versionRefresh = 0,
@@ -27,6 +28,7 @@ export default function FilesPanel({
   busy = false,
   validationState,
 }: {
+  onReference?: (path: string) => void;
   repository?: import('./types').Session['repository'];
   sessionId: string;
   refresh: number;
@@ -96,14 +98,38 @@ export default function FilesPanel({
     );
     return () => controller.abort();
   }, [sessionId, refresh, reload]);
+  const originals = useMemo(() => new Set(list?.files), [list]);
+  const chosen =
+    listSessionId === sessionId && list?.files.find((file) => file.fileId === selected);
+  const mapped = (path: string) => [repository?.root, path].filter(Boolean).join('/');
+  const showFile = view === 'source' && resourceView === 'files' && chosen;
+  const location = repository && (showFile ? mapped(showFile.path) : '/' + repository.root);
   return (
     <section className="files-panel">
       {repository && (
-        <small style={{ padding: '6px 12px', overflowWrap: 'anywhere' }}>
-          {repository.url} · {repository.branch}
-          {repository.newBranch ? ' → ' + repository.newBranch + '（待创建）' : ''} /{' '}
-          {repository.root}
-        </small>
+        <div className="repo-meta">
+          <div>
+            <strong title={repository.url}>
+              {repository.url.replace(/^https?:\/\//, '').replace(/\.git$/, '')}
+            </strong>
+            <Tag title={repository.branch}>{repository.branch}</Tag>
+            {repository.newBranch && (
+              <Tag title={repository.newBranch}>→ {repository.newBranch}（待创建）</Tag>
+            )}
+            <code title={repository.sha}>{repository.sha.slice(0, 8)}</code>
+          </div>
+          <div>
+            <span>{showFile ? '仓库路径' : '项目目录'}</span>
+            <Typography.Text ellipsis={{ tooltip: location }} copyable={{ text: location }}>
+              {location}
+            </Typography.Text>
+            {showFile && onReference && (
+              <Button size="small" type="link" onClick={() => onReference(showFile.path)}>
+                引用到对话
+              </Button>
+            )}
+          </div>
+        </div>
       )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <SessionPreviewPanel
@@ -118,7 +144,7 @@ export default function FilesPanel({
               options={[
                 { label: '运行预览', value: 'preview' },
                 { label: repository ? '代码仓库' : '源码与资源', value: 'source' },
-                { label: '设计稿截图', value: 'design' },
+                ...(repository ? [] : [{ label: '设计稿截图', value: 'design' }]),
               ]}
             />
             <EditWorkspace
@@ -249,7 +275,14 @@ export default function FilesPanel({
                 if (info.node.isLeaf && keys[0]) setSelected(String(keys[0]));
               }}
               titleRender={(node) => (
-                <span className="file-tree-name" title={node.file?.path ?? node.title}>
+                <span
+                  className="file-tree-name"
+                  title={
+                    node.file && repository && originals.has(node.file)
+                      ? mapped(node.file.path)
+                      : (node.file?.path ?? node.title)
+                  }
+                >
                   {node.title}
                 </span>
               )}
