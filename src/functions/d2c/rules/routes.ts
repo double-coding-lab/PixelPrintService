@@ -1,3 +1,4 @@
+import { readDraft } from './learning';
 import type { FastifyInstance } from 'fastify';
 import { QueryTypes, type Sequelize } from 'sequelize';
 import { z } from 'zod';
@@ -38,7 +39,12 @@ type Candidate = {
   datachange_lasttime: string;
   history: { at: string; status: RuleStatus; reason: string; automatic?: boolean }[] | null;
 };
-async function directory(db: Sequelize, userId: string, builtins: RuleEntry[]) {
+async function directory(
+  db: Sequelize,
+  userId: string,
+  builtins: RuleEntry[],
+  publicReviewer: boolean,
+) {
   const teams = await select<{ teamId: string; name: string }>(
     db,
     'SELECT t.teamId,t.name FROM d2c_team t JOIN d2c_team_member m ON m.teamId=t.teamId WHERE m.userId=:userId',
@@ -75,28 +81,41 @@ async function directory(db: Sequelize, userId: string, builtins: RuleEntry[]) {
     const soft = builtins.find(
       (b) => b.kind === 'soft' && Object.hasOwn(semantic, b.id) && r.ruleId === 'review-' + b.id,
     );
-    if ((!k && !soft) || !names.has(r.scopeKey)) continue;
+    const draft = readDraft(r.ruleId, r.history);
+    const shared = r.scopeKey === 't:' + PUBLIC_TEAM_ID;
+    if (shared && !publicReviewer && r.status !== 'enabled') continue;
+    if ((!k && !soft && !draft) || !names.has(r.scopeKey)) continue;
     rules.push({
       id: r.ruleId,
       scope: r.scopeKey,
       scopeName: names.get(r.scopeKey),
-      name: k ? '编辑后复查' + metrics[k] : '重点复核 · ' + soft!.name,
+      name: draft
+        ? 'AI · ' + draft.name
+        : k
+          ? '编辑后复查' + metrics[k]
+          : '重点复核 · ' + soft!.name,
       kind: k ? 'hard' : 'soft',
       status: r.status,
       source: 'learned',
       revision: String(r.revision),
       updated: r.datachange_lasttime,
-      canManage: r.scopeKey === personal || managed.has(r.scopeKey.slice(2)),
+      canManage: shared
+        ? publicReviewer
+        : r.scopeKey === personal || managed.has(r.scopeKey.slice(2)),
       descriptions: {
-        h5: !k
-          ? '用户纠错内容与 ' + soft!.id + ' 的语义命中相关，需人工核实。' + soft!.descriptions.h5
-          : '用户反馈涉及' +
-            metrics[k] +
-            '，同一节点曾测量失败，修订后通过。启用后在已有页面编辑的整页预览中，复用设计缓存复查该项。没有明确设计约束的节点跳过。',
+        h5: draft
+          ? draft.guidance
+          : !k
+            ? '用户纠错内容与 ' + soft!.id + ' 的语义命中相关，需人工核实。' + soft!.descriptions.h5
+            : '用户反馈涉及' +
+              metrics[k] +
+              '，同一节点曾测量失败，修订后通过。启用后在已有页面编辑的整页预览中，复用设计缓存复查该项。没有明确设计约束的节点跳过。',
       },
-      action: !k
-        ? '启用后在本次规则中标记需要关注的语义命中，不阻断交付。'
-        : '限 H5 编辑预览，复用现有测量，不修改平台内置规则。',
+      action: draft
+        ? '人工启用后作为 H5 生成和修改的检查建议，按最近更新取 10 条。'
+        : !k
+          ? '启用后在本次规则中标记需要关注的语义命中，不阻断交付。'
+          : '限 H5 编辑预览，复用现有测量，不修改平台内置规则。',
       history: json(r.history).map(({ at, status, reason, automatic }) => ({
         at,
         status,
@@ -126,6 +145,14 @@ async function directory(db: Sequelize, userId: string, builtins: RuleEntry[]) {
 
 /** Keep rule data inside the authenticated D2C plugin. */
 export default async function ruleRoutes(app: FastifyInstance, options: { templateRoot: string }) {
+  function reviewer(account: string) {
+    const ids = app.runtimeConfig?.get<{ d2c?: { publicRuleReviewers?: unknown } }>()?.d2c
+      ?.publicRuleReviewers;
+    return (
+      Array.isArray(ids) &&
+      ids.some((id) => typeof id === 'string' && id.trim().toLowerCase() === account.toLowerCase())
+    );
+  }
   let catalog: Promise<RuleEntry[]> | undefined;
   app.addHook('preHandler', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -160,7 +187,10 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
     }));
     try {
       return response.success({
-        data: { rules: await directory(app.mysql, userId, base), unavailable: false },
+        data: {
+          rules: await directory(app.mysql, userId, base, reviewer(userId)),
+          unavailable: false,
+        },
       });
     } catch {
       return response.success({ data: { rules: base, unavailable: true } });
@@ -193,7 +223,9 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
         ? {
             resource: rows[0].resource,
             target: rows[0].target,
+            learning: json(rows.find((r) => r.ruleId === 'learning')?.evidence ?? null)[0],
             events: rows
+              .filter((r) => r.ruleId !== 'learning')
               .flatMap((r) => json(r.evidence))
               .map((event: RuleRun['events'][number] & { fileDigest?: string }) => {
                 const { fileDigest, ...e } = event;
@@ -239,9 +271,11 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
     const team = body.scope.slice(2);
     const ok = await app.mysql.transaction(async (transaction) => {
       if (
-        body.scope !== scopeKey(null, userId) &&
-        (!body.scope.startsWith('t:') ||
-          !(await managedTeamIds(app.mysql, userId, [team], transaction)).has(team))
+        body.scope === 't:' + PUBLIC_TEAM_ID
+          ? !reviewer(userId)
+          : body.scope !== scopeKey(null, userId) &&
+            (!body.scope.startsWith('t:') ||
+              !(await managedTeamIds(app.mysql, userId, [team], transaction)).has(team))
       )
         throw new TeamError(403, 'FORBIDDEN', '无权审核');
       const where = 'scopeKey=:scope AND ruleId=:rule AND revision=:revision';

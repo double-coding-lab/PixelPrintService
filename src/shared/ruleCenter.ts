@@ -30,6 +30,7 @@ export type RuleEvidence = {
 };
 export type RuleDirectory = { rules: RuleEntry[]; unavailable: boolean };
 export type RuleRun = {
+  learning?: { reason: string; rules: string[]; changes: string[]; checks: number; hits: number };
   target: RuleTarget;
   resource: string;
   events: RuleEvidence[];

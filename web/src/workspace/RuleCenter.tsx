@@ -1,3 +1,4 @@
+import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import React, { useState, useEffect } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Pagination, Select, Spin } from 'antd';
 import type { RuleDirectory, RuleEntry, RuleRun, RuleStatus } from '../../../src/shared/ruleCenter';
@@ -108,17 +109,17 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
       {r.source === 'learned' && <p>已收集 {r.samples ?? 0} 个修订样例</p>}
       {r.source === 'learned' && (
         <>
-          <h3>自动流转</h3>
+          <h3>审核方式</h3>
           <p>
-            {
-              {
-                pending: '累计 3 轮纠错样例后进入观察。',
-                observe:
-                  '本轮观察期检查满 20 次，命中至少 5 次、涉及至少 2 份设计文件且无误报反馈时启用。收到 2 轮误报反馈后停用。',
-                enabled: '本版本收到 2 轮误报反馈后退回观察。',
-                disabled: '已停止自动流转，需手动恢复至观察中。',
-              }[r.status]
-            }
+            {r.id.startsWith('ai-') || r.scope === 't:' + PUBLIC_TEAM_ID
+              ? '仅人工审核。进入观察后仍需确认启用。'
+              : {
+                  pending: '累计 3 轮纠错样例后进入观察。',
+                  observe:
+                    '本轮观察期检查满 20 次，命中至少 5 次、涉及至少 2 份设计文件且无误报反馈时启用。收到 2 轮误报反馈后停用。',
+                  enabled: '本版本收到 2 轮误报反馈后退回观察。',
+                  disabled: '已停止自动流转，需手动恢复至观察中。',
+                }[r.status]}
           </p>
         </>
       )}
@@ -451,6 +452,23 @@ export function RunRules({ session, run }: { session: string; run: string }) {
           <p>
             {targets[value.target]} · 资源版本 {value.resource}
           </p>
+          <h4>规则学习日志</h4>
+          {value.learning ? (
+            <>
+              <p>{value.learning.reason}</p>
+              <p>
+                检查 {value.learning.checks} 次 · 命中 {value.learning.hits} 次
+              </p>
+              {value.learning.changes.length > 0 && (
+                <p>变更特征 · {value.learning.changes.join('、')}</p>
+              )}
+              {value.learning.rules.length > 0 && (
+                <p>候选编号 · {value.learning.rules.join('、')}</p>
+              )}
+            </>
+          ) : (
+            <p>尚无学习日志，稍后重新展开查看。</p>
+          )}
           {Array.from(new Set(value.events.map((e) => e.id))).map((k) => {
             const events = value.events.filter((e) => e.id === k);
             return (

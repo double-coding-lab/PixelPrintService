@@ -1,3 +1,4 @@
+import { changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
@@ -262,7 +263,14 @@ export async function executeGenerationRun(input: {
       ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
       : undefined,
   });
-  if (target === 'h5' && input.preview) void record.load(input.mysql).catch(() => undefined);
+  const changes = changeTracker(snapshot.files);
+  const learning = target === 'h5' && editing;
+  const loaded =
+    target === 'h5'
+      ? record
+          .load(input.mysql)
+          .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '规则加载失败' }))
+      : undefined;
   let feedback = '';
   let completed = false;
   const preview = input.preview
@@ -378,6 +386,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: relative, bytes: Buffer.byteLength(content) },
           );
           changed ||= !internal;
+          if (learning && !internal) changes.track(relative, content);
           if (!internal) preview?.changed({ path: relative, kind: 'source' });
         },
         saveFlatPair: async (block, page) => {
@@ -388,6 +397,10 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: page.path, bytes: Buffer.byteLength(page.content) },
           );
           changed = true;
+          if (learning) {
+            changes.track(block.path, block.content);
+            changes.track(page.path, page.content);
+          }
           preview?.changed();
         },
         saveBinary: async (relative, content, webpScale) => {
@@ -447,6 +460,7 @@ export async function executeGenerationRun(input: {
             }
           });
           changed = true;
+          if (learning) changes.track(relative, '');
           preview?.changed({ path: relative, kind: 'source' });
         },
       }),
@@ -475,6 +489,7 @@ export async function executeGenerationRun(input: {
       return;
     }
     /** SDK 只取得工具接口；稳定历史写入由 persistence 处理，Token 留在可信工具边界。 */
+    await loaded;
     const result = await runDeepGeneration({
       inspectDelivery: (required) =>
         boundary('STORAGE_FAILED', 'storage', async () => {
@@ -535,6 +550,7 @@ export async function executeGenerationRun(input: {
       ]),
       instructions:
         createGenerationInstructions(target, snapshot.figmaUrl) +
+        record.guidance() +
         redact(missingImageGuidance([...missingImages])) +
         `\n${runtime.tools.outputPlan ?? ''}` +
         (snapshot.userDecisions ? `\n${redact(snapshot.userDecisions)}` : '') +
@@ -605,9 +621,38 @@ export async function executeGenerationRun(input: {
     controller.abort();
     clearTimeout(timeout);
     await stopHeartbeat();
+    const summary = changes.summary();
     void record
-      .save(input.mysql, completed && changed ? feedback : '', snapshot.ownerUserId, completed)
-      .catch(() => undefined);
+      .save(
+        input.mysql,
+        completed && changed ? redact(feedback) : '',
+        snapshot.ownerUserId,
+        completed,
+        {
+          changes: summary,
+          skip: !editing
+            ? '首次生成'
+            : !changed
+              ? '未修改源码'
+              : input.testModel
+                ? '测试模型跳过提炼'
+                : undefined,
+          distill: input.testModel
+            ? undefined
+            : (hits) =>
+                distill(
+                  {
+                    baseURL: snapshot.model.MODEL_BASE_URL,
+                    name: snapshot.model.MODEL_NAME,
+                    apiKey: modelApiKey,
+                  },
+                  redact(feedback),
+                  summary,
+                  hits,
+                ),
+        },
+      )
+      .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '学习任务失败' }));
     await preview?.close();
     try {
       await boundary('RESOURCE_RESTORE_FAILED', 'prepare', () => restored.dispose());
