@@ -1,0 +1,25 @@
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_1aebb9daec35d6 3,235
+test/defaultSessionBrowser.test.ts
+  s_a4e26e740c8ebc::t_4b25ac888c0493 160,363,367-368,377
+web/src/workspace/Repository.tsx
+  s_a4e26e740c8ebc::t_e02a5c0fe351e4 38,42,104-114
+web/src/workspace/WorkspacePanel.tsx
+  s_a4e26e740c8ebc::t_3c315c13b5e54f 62-64,68-75,227,236-237,429,442-443,458,499
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "0f7415fa9df82ec5563b0caa37812a5ba653ac4c",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
