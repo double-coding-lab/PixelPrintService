@@ -91,6 +91,7 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
           result: vote.approved ? 'hit' : 'skipped',
           revision: String(row.revision + Number(first)),
           fileDigest: vote.fileDigest,
+          ...(!vote.approved ? { reason: vote.reason } : {}),
         },
       ]);
       await db.query(

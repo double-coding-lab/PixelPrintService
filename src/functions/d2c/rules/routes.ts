@@ -196,6 +196,72 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
       return response.success({ data: { rules: base, unavailable: true } });
     }
   });
+  /** 按审核事件分页，候选的当前状态不改变历史否决。 */
+  app.get('/rules/rejections', async (req, reply) => {
+    const account = normalizeUserId((await req.getUser()).userId);
+    const { scope, before } = z
+      .object({
+        scope: z.string().regex(/^[pt]:[\w-]{1,64}$/),
+        before: z
+          .string()
+          .regex(/^\d{1,20}$/)
+          .optional(),
+      })
+      .strict()
+      .parse(req.query);
+    const team = scope.slice(2);
+    const allowed =
+      scope === 't:' + PUBLIC_TEAM_ID
+        ? reviewer(account)
+        : scope === scopeKey(null, account) ||
+          (scope.startsWith('t:') && (await managedTeamIds(app.mysql, account, [team])).has(team));
+    if (!allowed)
+      return reply.code(403).send(response.error({ message: '没有该空间的规则审核权限' }));
+    type Entry = {
+      id: string;
+      ruleId: string;
+      runId: string;
+      sessionId: string;
+      workspaceId: string | null;
+      createdAt: string;
+      vote: { revision?: string; reason?: string }[] | null;
+      learning: NonNullable<RuleRun['learning']>[] | null;
+    };
+    const records = await select<Entry>(
+      app.mysql,
+      `SELECT CAST(a.id AS CHAR) id,SUBSTRING(a.ruleId,7) ruleId,a.runId,a.sessionId,a.createdAt,a.evidence vote,l.evidence learning,w.workspaceId
+    FROM d2c_rule_event a
+    LEFT JOIN d2c_rule_event l ON l.runId=a.runId AND l.ruleId='learning' AND l.scopeKey=a.scopeKey AND l.sessionId=a.sessionId
+    LEFT JOIN d2c_session s ON s.sessionId=a.sessionId AND s.deletedAt IS NULL
+    LEFT JOIN d2c_workspace w ON w.workspaceId=s.workspaceId AND w.deletedAt IS NULL AND
+      (CASE WHEN w.teamId IS NULL THEN CONCAT('p:',LOWER(w.createdUserId)) ELSE CONCAT('t:',w.teamId) END)=a.scopeKey
+    WHERE a.scopeKey=:scope AND a.ruleId LIKE 'audit-%' AND a.hits=0 ${before ? 'AND a.id<:before' : ''}
+    ORDER BY a.id DESC LIMIT 16`,
+      { scope, before: before ?? null },
+    );
+    const items = records.slice(0, 15).map((r) => {
+      const vote = json(r.vote)[0];
+      const log = json(r.learning)[0];
+      const prefix = r.ruleId + ' · ';
+      const old = log?.audits?.find(
+        (line) =>
+          line.startsWith(prefix) && line.includes('AI 审核') && line.includes('待人工复核'),
+      );
+      return {
+        ruleId: r.ruleId,
+        runId: r.runId,
+        createdAt: r.createdAt,
+        revision: vote?.revision,
+        reason:
+          vote?.reason ||
+          old?.slice(prefix.length).replace(/ · 保留原状态，待人工复核$/, '') ||
+          '历史审核未记录具体原因',
+        changes: log?.changes ?? [],
+        ...(r.workspaceId ? { workspaceId: r.workspaceId, sessionId: r.sessionId } : {}),
+      };
+    });
+    return response.success({ data: { items, next: records.length > 15 ? records[14].id : null } });
+  });
   async function readRun(userId: string, params: unknown) {
     const { session, run } = pair.parse(params);
     const { workspace } = await ownedSession(app.mysql, userId, session, undefined, 'read');

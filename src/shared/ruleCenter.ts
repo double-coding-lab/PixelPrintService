@@ -51,3 +51,17 @@ export type RuleRun = {
   events: RuleEvidence[];
   reported: string[];
 };
+
+export type RuleRejections = {
+  items: {
+    ruleId: string;
+    runId: string;
+    createdAt: string;
+    revision?: string;
+    reason: string;
+    changes: string[];
+    workspaceId?: string;
+    sessionId?: string;
+  }[];
+  next: string | null;
+};

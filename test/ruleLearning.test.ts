@@ -94,7 +94,33 @@ test('public scope allows samples but only configured reviewers can inspect pend
   };
   const db = {
     transaction: async (fn: () => unknown) => fn(),
-    query: async (sql: string) => (sql.includes('FROM d2c_rule_candidate') ? [candidate] : []),
+    query: async (sql: string) => {
+      if (sql.includes('FROM d2c_rule_event a')) {
+        assert.match(sql, /a.hits=0/);
+        assert.ok(sql.includes("a.ruleId LIKE 'audit-%'"));
+        return Array.from({ length: 16 }, (_, n) => ({
+          id: String(50 - n),
+          ruleId: id,
+          runId: 'r' + n,
+          sessionId: 'private',
+          workspaceId: null,
+          vote: [
+            {
+              revision: '1',
+              fileDigest: 'hidden',
+              reason: n === 0 ? 'AI 审核 80 分 · 规则冲突' : undefined,
+            },
+          ],
+          learning: [
+            {
+              audits: [id + ' · AI 审核 75% · 业务特例 · 保留原状态，待人工复核', 'other · hidden'],
+              changes: ['position'],
+            },
+          ],
+        }));
+      }
+      return sql.includes('FROM d2c_rule_candidate') ? [candidate] : [];
+    },
   } as unknown as Sequelize;
   app.decorate('mysql', db);
   app.register(ruleRoutes, { templateRoot: 'pixelprint' });
@@ -107,7 +133,18 @@ test('public scope allows samples but only configured reviewers can inspect pend
     });
   assert.equal((await review()).statusCode, 403);
   assert.ok(!(await app.inject('/rules')).body.includes(draft.guidance));
+  const path = '/rules/rejections?scope=' + encodeURIComponent(run.scope);
+  assert.equal((await app.inject(path)).statusCode, 403);
+  assert.equal((await app.inject('/rules/rejections?scope=p:other')).statusCode, 403);
   reviewers = ['account'];
+  const result = await app.inject(path);
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().data.items.length, 15);
+  assert.equal(result.json().data.next, '36');
+  assert.match(result.body, /规则冲突/);
+  assert.match(result.body, /业务特例/);
+  assert.doesNotMatch(result.body, /hidden|private/);
+  assert.equal((await app.inject(path + '&before=abc')).statusCode, 422);
   assert.ok((await app.inject('/rules')).body.includes(draft.guidance));
   assert.equal((await review()).statusCode, 200);
 });

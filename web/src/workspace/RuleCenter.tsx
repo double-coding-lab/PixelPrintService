@@ -1,7 +1,13 @@
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import React, { useState, useEffect } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Pagination, Select, Spin } from 'antd';
-import type { RuleDirectory, RuleEntry, RuleRun, RuleStatus } from '../../../src/shared/ruleCenter';
+import type {
+  RuleRejections,
+  RuleDirectory,
+  RuleEntry,
+  RuleRun,
+  RuleStatus,
+} from '../../../src/shared/ruleCenter';
 import { data, id } from './api';
 import { ruleGuide } from './ruleGuide';
 import Icon from '../components/Icon';
@@ -114,7 +120,7 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
           <p>
             {r.id.startsWith('ai-') || r.scope === 't:' + PUBLIC_TEAM_ID
               ? {
-                  pending: 'AI 审核六项通过且综合分达到 90 分 后进入观察。可人工复核。',
+                  pending: 'AI 审核六项通过且综合分达到 90 分后进入观察。可人工复核。',
                   observe:
                     '至少 3 轮通过审核的纠错、覆盖 2 份设计稿且无争议或误报后可自动启用。' +
                     (r.id.startsWith('ai-')
@@ -181,6 +187,119 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
   );
 }
 
+/** 不通过是单次审核结论，独立于规则当前状态。 */
+function RejectionList({
+  rules,
+  openRule,
+}: {
+  rules: RuleEntry[];
+  openRule: (r: RuleEntry) => void;
+}) {
+  const scopes = new Map(rules.map((r) => [r.scope!, r.scopeName!]));
+  const [scope, setScope] = useState(
+    scopes.has('t:' + PUBLIC_TEAM_ID) ? 't:' + PUBLIC_TEAM_ID : rules[0].scope!,
+  );
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [page, setPage] = useState<RuleRejections>();
+  const [error, setError] = useState('');
+  const [refresh, reload] = useState(0);
+  const before = cursors.at(-1);
+  useEffect(() => {
+    const ctl = new AbortController();
+    setPage(undefined);
+    setError('');
+    const query = new URLSearchParams({ scope });
+    if (before) query.set('before', before);
+    data<RuleRejections>('/rules/rejections?' + query, { signal: ctl.signal })
+      .then((res) => {
+        if (!ctl.signal.aborted) setPage(res);
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) setError(e.message);
+      });
+    return () => ctl.abort();
+  }, [scope, before, refresh]);
+  return (
+    <div className="rc-detail">
+      <div className="rc-heading">
+        <Select
+          aria-label="审核空间"
+          style={{ minWidth: 160, maxWidth: '72%' }}
+          options={[...scopes].map(([value, label]) => ({ value, label }))}
+          value={scope}
+          onChange={(v) => {
+            setScope(v);
+            setCursors([]);
+          }}
+        />
+        <Button onClick={() => reload((n) => n + 1)}>刷新</Button>
+      </div>
+      <p className="rc-meta">只记录 AI 明确否决的轮次。规则当前状态以详情为准。</p>
+      {error ? (
+        <Alert type="error" title={error} />
+      ) : !page ? (
+        <Spin />
+      ) : !page.items.length ? (
+        <Empty description="暂无审核不通过记录" />
+      ) : (
+        page.items.map((item) => {
+          const rule = rules.find((r) => r.scope === scope && r.id === item.ruleId);
+          return (
+            <article className="rc-guide" key={item.runId + '/' + item.ruleId}>
+              <div className="rc-heading">
+                <strong>{rule?.name ?? item.ruleId}</strong>
+                {rule && (
+                  <Button size="small" type="link" onClick={() => openRule(rule)}>
+                    规则详情
+                  </Button>
+                )}
+              </div>
+              <div className="rc-meta">
+                {new Date(item.createdAt).toLocaleString()}
+                {item.revision && ' · 审核版本 v' + item.revision}
+              </div>
+              <p style={{ color: '#a33326' }}>{item.reason}</p>
+              {item.changes.length > 0 && <p>变更特征 · {item.changes.join('、')}</p>}
+              <div className="rc-meta">
+                <span>轮次 {item.runId}</span>
+                {item.workspaceId && item.sessionId && (
+                  <a
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={
+                      '/workbench/' +
+                      encodeURIComponent(item.workspaceId) +
+                      '/sessions/' +
+                      encodeURIComponent(item.sessionId)
+                    }
+                  >
+                    来源会话 ↗
+                  </a>
+                )}
+              </div>
+            </article>
+          );
+        })
+      )}
+      {(before || page?.next) && (
+        <div className="rc-footer">
+          <Button disabled={!before} onClick={() => setCursors((c) => c.slice(0, -1))}>
+            上一页
+          </Button>
+          第 {cursors.length + 1} 页
+          <Button
+            disabled={!page?.next}
+            onClick={() => {
+              if (page?.next) setCursors([...cursors, page.next]);
+            }}
+          >
+            下一页
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 export default function RuleCenter({
   query,
   navigate,
@@ -218,6 +337,8 @@ export default function RuleCenter({
     navigate(next.toString(), replace);
   }
   const all = directory?.rules ?? [];
+  const manageable = all.filter((r) => r.canManage && r.scope);
+  const [rejected, setRejected] = useState(false);
   const active = all.find((r) => keyOf(r) === get('rule'));
   const scopes = Object.fromEntries(all.map((r) => [r.scope || 'platform', r.scopeName || '平台']));
   function matches(r: RuleEntry, omit = '') {
@@ -270,9 +391,28 @@ export default function RuleCenter({
     <main className="rule-center">
       <div className="rc-heading">
         <h1>规则中心</h1>
-        <Button onClick={() => setRefresh((n) => n + 1)} loading={busy}>
-          刷新
-        </Button>
+        <div className="rc-heading">
+          {manageable.length > 0 && <Button onClick={() => setRejected(true)}>审核不通过</Button>}
+          <Button onClick={() => setRefresh((n) => n + 1)} loading={busy}>
+            刷新
+          </Button>
+        </div>
+        <Drawer
+          title="审核不通过"
+          size="min(560px, 100vw)"
+          open={rejected && manageable.length > 0}
+          onClose={() => setRejected(false)}
+        >
+          {rejected && manageable.length > 0 && (
+            <RejectionList
+              rules={manageable}
+              openRule={(rule) => {
+                setRejected(false);
+                set('rule', keyOf(rule));
+              }}
+            />
+          )}
+        </Drawer>
       </div>
       {error && <Alert type="error" showIcon title={error} />}
       {directory?.unavailable && (
