@@ -1,0 +1,63 @@
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_b7cd40b1ca0aaa 46,48
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_5abb5287f7205b 131-134
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_1e471f54b8d0ff 188-191
+.Knowledge/topics/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_2ab3625351a26d 3,208-211
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_f579f3dc458704 3,228-231
+image-compression/thumbnail.py
+  s_a4e26e740c8ebc::t_40a48cb78ce8bc 1,16,35-36,49
+src/functions/d2c/images/variantStore.ts
+  s_a4e26e740c8ebc::t_bea57acbb1d11d 9,12
+src/functions/d2c/images/variants.ts
+  s_a4e26e740c8ebc::t_dea684d51193cd 136-140,155-159,215-220,228-234,262-265,285,372
+src/functions/d2c/preview/service.ts
+  s_a4e26e740c8ebc::t_7607233deafaac 1,92,393
+src/functions/d2c/preview/webpInputs.ts
+  s_a4e26e740c8ebc::t_e0dad8902a9676 1-86
+src/functions/d2c/run/execute.ts
+  s_a4e26e740c8ebc::t_fcfbaa0f2ab3d9 393,409
+src/functions/d2c/run/slices.ts
+  s_a4e26e740c8ebc::t_0349dec617842a 78,607
+src/functions/d2c/run/tools.ts
+  s_a4e26e740c8ebc::t_eb5698b208b840 130,656,702-706,791-792,1701,2430,2434
+src/functions/d2c/sharing/runtime.ts
+  s_a4e26e740c8ebc::t_a18009a6f8f6c2 98,140
+src/functions/d2c/utils/webpThumbnail.ts
+  s_cf05011a651109::t_e94a974c6883f8 8-13,15,19-23,25,34
+src/hooks/tools/storage.ts
+  s_a4e26e740c8ebc::t_fc79f1fa88bedb 30
+test/imageVariants.test.ts
+  s_a4e26e740c8ebc::t_0ae7fd7e86e5d1 695-712
+test/webpInputs.test.ts
+  s_a4e26e740c8ebc::t_c6671318dccafc 1-48
+test/webpThumbnail.test.ts
+  s_a4e26e740c8ebc::t_4eb1b5cdcbdfc4 10,269-289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "7447c40ccf48862c32dd52d3c82872c8b360ab87",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
