@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Spin } from 'antd';
@@ -141,7 +142,7 @@ export type PreviewLoadingState = { title: string; entryPath?: string | null };
 export function PreviewLoading({ title, entryPath }: PreviewLoadingState) {
   return (
     <div className="preview-loading-indicator" role="status" aria-live="polite">
-      <Spin size="large" />
+      <Spin size="large" indicator={<PandaLoading size={96} />} />
       <strong>{title}</strong>
       {entryPath && <code>{entryPath}</code>}
     </div>

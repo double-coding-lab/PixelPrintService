@@ -1,7 +1,8 @@
+import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayDeleteWorkspace } from './managementPermissions';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Empty, Input, Pagination, Skeleton, Tooltip } from 'antd';
+import { Alert, App, Button, Empty, Input, Pagination, Tooltip } from 'antd';
 import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../src/shared/publicTeam';
 import Icon from '../components/Icon';
 import { useConfirm } from '../components/useConfirm';
@@ -183,11 +184,15 @@ export default function WorkspaceHome({
               )}
               {!teams.length && (
                 <span className="workspace-spaces-empty">
-                  {directory.loading
-                    ? '正在加载团队…'
-                    : directory.error
-                      ? '团队加载失败'
-                      : '暂无团队'}
+                  {directory.loading ? (
+                    <>
+                      <PandaLoading size={24} /> 正在加载团队…
+                    </>
+                  ) : directory.error ? (
+                    '团队加载失败'
+                  ) : (
+                    '暂无团队'
+                  )}
                 </span>
               )}
             </div>
@@ -231,7 +236,7 @@ export default function WorkspaceHome({
           <div className="workspace-home-list" aria-busy={list.loading}>
             {list.loading ? (
               <div className="workspace-home-loading" role="status" aria-label="正在加载工作区">
-                <Skeleton active paragraph={{ rows: 3 }} title={false} />
+                <PandaSkeleton active paragraph={{ rows: 3 }} title={false} />
               </div>
             ) : list.error ? (
               <div className="workspace-home-empty">

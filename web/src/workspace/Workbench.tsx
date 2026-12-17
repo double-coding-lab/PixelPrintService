@@ -1,5 +1,6 @@
+import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import React, { useState, useEffect, useRef } from 'react';
-import { Alert, Empty, Pagination, Skeleton } from 'antd';
+import { Alert, Empty, Pagination } from 'antd';
 import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../src/shared/publicTeam';
 import type { ActiveSessionSummary } from '../../../shared/activeSessions';
 import Icon from '../components/Icon';
@@ -171,7 +172,7 @@ function SessionTable({
       {error ? (
         <Alert type="error" title={error} />
       ) : !list ? (
-        <Skeleton active />
+        <PandaSkeleton active />
       ) : !list.rows.length ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -494,7 +495,14 @@ export default function Workbench({
                   ))}
                   {!recent.length && (
                     <p>
-                      {recentError || (recentLoading ? '正在读取…' : '打开过的会话会在这里显示。')}
+                      {recentError ||
+                        (recentLoading ? (
+                          <>
+                            <PandaLoading size={24} /> 正在读取…
+                          </>
+                        ) : (
+                          '打开过的会话会在这里显示。'
+                        ))}
                     </p>
                   )}
                 </div>

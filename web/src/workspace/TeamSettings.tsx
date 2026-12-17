@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import { formatCreatorLabel } from './creatorLabel';
 import React, {
@@ -575,7 +576,9 @@ export default function TeamSettings({ sidebar = false }: { sidebar?: boolean })
               <Alert type="error" showIcon title={error || directory.error} />
             )}
             {reading ? (
-              <p role="status">正在加载团队…</p>
+              <p role="status">
+                <PandaLoading /> 正在加载团队…
+              </p>
             ) : team ? (
               <>
                 <section className="team-info" aria-labelledby="team-info-title">

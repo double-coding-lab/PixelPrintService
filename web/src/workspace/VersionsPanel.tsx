@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { formatTime } from './time';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Image, Input, Modal, Pagination, Popover, Tag } from 'antd';
@@ -117,11 +118,15 @@ export function VersionRuntimeCover({ version }: { version: VersionMetadata }) {
         />
       ) : (
         <span role={version.captureStatus === 'pending' ? 'status' : undefined}>
-          {version.captureStatus === 'pending'
-            ? '正在生成运行截图…'
-            : version.captureStatus === 'failed' || failedUrl
-              ? '运行截图未能生成'
-              : '暂无运行截图'}
+          {version.captureStatus === 'pending' ? (
+            <>
+              <PandaLoading size={24} /> 正在生成运行截图…
+            </>
+          ) : version.captureStatus === 'failed' || failedUrl ? (
+            '运行截图未能生成'
+          ) : (
+            '暂无运行截图'
+          )}
         </span>
       )}
     </div>
@@ -432,8 +437,14 @@ export default function VersionsPanel({
               {pending && (
                 <div className="versions-pending" role="status">
                   <span>
-                    {posting ? '正在提交后台暂存' : '暂存请求未确认'}：
-                    {pending.request.name.trim() || '自动命名'}（
+                    {posting ? (
+                      <>
+                        <PandaLoading size={24} /> 正在提交后台暂存
+                      </>
+                    ) : (
+                      '暂存请求未确认'
+                    )}
+                    ：{pending.request.name.trim() || '自动命名'}（
                     {pending.request.baseFileRevision === undefined
                       ? '提交时已保存文件'
                       : `文件修订 ${pending.request.baseFileRevision}`}
@@ -463,7 +474,11 @@ export default function VersionsPanel({
                 />
               )}
               <div className="versions-scroll" aria-busy={loading}>
-                {loading && !list && <p className="versions-hint">正在加载版本…</p>}
+                {loading && !list && (
+                  <p className="versions-hint">
+                    <PandaLoading /> 正在加载版本…
+                  </p>
+                )}
                 {!loading && list?.rows.length === 0 && (
                   <p className="versions-hint">
                     暂无会话版本。运行完成后会自动暂存，也可手动暂存当前产物。

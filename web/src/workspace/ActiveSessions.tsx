@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Popover, Spin } from 'antd';
 import { page as readPage, errorMessage } from './api';
@@ -164,7 +165,7 @@ export default function ActiveSessions({
                 <span className={`active-session-status is-${row.status}`}>
                   {entering === row.sessionId ? '正在进入' : labels[row.status]}
                 </span>
-                <Icon name="arrow" />
+                {entering === row.sessionId ? <PandaLoading size={24} /> : <Icon name="arrow" />}
               </button>
             ))}
           </div>

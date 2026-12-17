@@ -7,7 +7,15 @@
     <title>PixelPrint · 工作台</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div
+        role="status"
+        aria-label="正在加载 PixelPrint"
+        style="display: grid; place-items: center; min-height: 90vh"
+      >
+        <img src="/assets/panda-run.svg" width="96" height="86" alt="" />
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import PandaLoading from './components/PandaLoading';
 import './workspace/ruleCenter.css';
 import Icon from './components/Icon';
 import SessionSearch from './workspace/SessionSearch';
@@ -395,7 +396,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ConfigProvider
       locale={zhCN}
-      button={{ autoInsertSpace: false }}
+      button={{ autoInsertSpace: false, loadingIcon: <PandaLoading size={24} /> }}
+      select={{ loadingIcon: <PandaLoading size={20} /> }}
+      spin={{ indicator: <PandaLoading /> }}
       theme={{
         components: {
           Button: {

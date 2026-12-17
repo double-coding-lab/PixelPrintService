@@ -1,3 +1,4 @@
+import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
 import { appPath } from './appRoutes';
 import DeleteSavedItem from './DeleteSavedItem';
@@ -16,7 +17,6 @@ import {
   Tag,
   Tree,
   Tabs,
-  Skeleton,
 } from 'antd';
 import { data, errorMessage, id } from './api';
 import type { FileInfo, TextFile, VersionMetadata } from './types';
@@ -92,11 +92,21 @@ function WorkFile({ versionId, file }: { versionId: string; file: FileInfo }) {
       {error && <Alert type="error" title={error} showIcon />}
       {file.kind === 'source' ? (
         text ? (
-          <Suspense fallback={<p>加载代码预览…</p>}>
+          <Suspense
+            fallback={
+              <p>
+                <PandaLoading /> 加载代码预览…
+              </p>
+            }
+          >
             <CodePreview content={text.content} path={file.path} />
           </Suspense>
         ) : (
-          !error && <p>正在读取源码…</p>
+          !error && (
+            <p>
+              <PandaLoading /> 正在读取源码…
+            </p>
+          )
         )
       ) : isPreviewImage(file) && file.url ? (
         <Image
@@ -270,7 +280,7 @@ export default function WorksPanel({
       )}
       {loading || (!versionId && directory.loading) ? (
         <div className="works-loading" role="status" aria-label="正在加载作品">
-          <Skeleton active paragraph={{ rows: 4 }} />
+          <PandaSkeleton active paragraph={{ rows: 4 }} />
         </div>
       ) : (
         !error &&

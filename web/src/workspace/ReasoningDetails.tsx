@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'antd';
 import MarkdownMessage from '../components/MarkdownMessage';
@@ -36,7 +37,11 @@ function ReasoningBody({
   useLayoutEffect(() => onLayoutChange?.(), [snapshot.text, snapshot.loading, onLayoutChange]);
   return (
     <>
-      {snapshot.loading && <p role="status">正在读取思考详情…</p>}
+      {snapshot.loading && (
+        <p role="status">
+          <PandaLoading /> 正在读取思考详情…
+        </p>
+      )}
       {snapshot.error && (
         <p role="alert">
           {snapshot.error}{' '}

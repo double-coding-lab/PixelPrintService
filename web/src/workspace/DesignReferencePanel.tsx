@@ -1,6 +1,7 @@
+import { PandaSkeleton } from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
 import React, { useState } from 'react';
-import { Alert, Button, Empty, Image, Select, Skeleton, Spin, Tooltip } from 'antd';
+import { Alert, Button, Empty, Image, Select, Spin, Tooltip } from 'antd';
 import Icon from '../components/Icon';
 import type { FileInfo } from './types';
 
@@ -159,7 +160,7 @@ export default function DesignReferencePanel({
       {error && <Alert type="error" showIcon title={error} />}
       {notice && <Alert type="info" showIcon title={notice} />}
       {loading && !file ? (
-        <Skeleton active paragraph={{ rows: 4 }} />
+        <PandaSkeleton active paragraph={{ rows: 4 }} />
       ) : !file ? (
         <Empty
           description={onRegenerate ? '暂无设计稿截图，点击重新生成即可。' : '暂无原设计稿截图。'}

@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import FileTypeIcon from '../components/FileTypeIcon';
@@ -174,12 +175,16 @@ export default function GlobalSearch({
         aria-label="源码搜索状态"
         aria-live="polite"
       >
-        {busy
-          ? '正在搜索…'
-          : (results?.error ??
-            (!query
-              ? `${files.length} 个文件`
-              : `${results?.count ?? 0} 处匹配 · ${results?.groups.length ?? 0} 个文件`))}
+        {busy ? (
+          <>
+            <PandaLoading size={24} /> 正在搜索…
+          </>
+        ) : (
+          (results?.error ??
+          (!query
+            ? `${files.length} 个文件`
+            : `${results?.count ?? 0} 处匹配 · ${results?.groups.length ?? 0} 个文件`))
+        )}
         {results?.truncated && !busy && !results.error && (
           <span
             className="editor-search-truncated"

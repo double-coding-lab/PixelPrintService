@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayDeleteWorkspace } from './managementPermissions';
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
@@ -228,7 +229,7 @@ export default function WorkspaceSwitcher({
             )}
             {list.loading && (
               <p className="muted" role="status">
-                正在加载工作区…
+                <PandaLoading /> 正在加载工作区…
               </p>
             )}
             {!list.loading && !list.error && list.rows.length === 0 && (
@@ -392,7 +393,13 @@ export default function WorkspaceSwitcher({
                 !name.trim()
               }
             >
-              {pending ? '创建中…' : '创建'}
+              {pending ? (
+                <>
+                  <PandaLoading size={24} /> 创建中…
+                </>
+              ) : (
+                '创建'
+              )}
             </button>
           </div>
           {directory.error && (

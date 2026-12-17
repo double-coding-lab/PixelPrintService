@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-labelledby="title">
+  <title id="title">PixelPrint 小熊猫正在奔跑</title>
+  <defs>
+    <linearGradient id="blue" x2=".35" y2="1">
+      <stop stop-color="#187aff"/><stop offset=".45" stop-color="#0048fa"/><stop offset="1" stop-color="#002099"/>
+    </linearGradient>
+    <linearGradient id="white" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".8" stop-color="#fcfdff"/><stop offset="1" stop-color="#e9edff"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".2" y2="1">
+      <stop stop-color="#4cffe1"/><stop offset="1" stop-color="#00daba"/>
+    </linearGradient>
+    <g id="leg" stroke-width="4.6">
+      <path d="M-10 1 Q-9 -12 3 -10 Q11 -9 10 4 L9 15 C27 15 24 34 12 35 L-1 35 Q-13 35 -12 22Z"/>
+      <path d="M-8 28 Q-6 32 0 32 L12 32 Q18 32 18 26 Q12 29 -8 28" fill="#4f8aff" stroke="none"/>
+    </g>
+    <path id="p" d="M-9 8 L-8 -6 Q-8 -12 -2 -12 L3 -12 A9 9 0 1 1 3 6 H-1 V8 Q-1 12 -5 12 Q-10 12 -9 8 M0 -5 V0 H3 A2.5 2.5 0 0 0 3 -5Z" fill-rule="evenodd"/>
+  </defs>
+  <style>
+    .runner {animation:bounce .32s ease-in-out infinite}
+    .head {animation:nod .64s ease-in-out infinite;transform-origin:110px 88px}
+    .shadow {animation:shade .32s ease-in-out infinite;transform-origin:99px 168px}
+    .leg {animation:stride .64s linear infinite}
+    .arm {animation:pump .64s ease-in-out infinite}
+    .back {animation-delay:-.32s}
+    .scarf {animation:wave .32s ease-in-out infinite;transform-origin:85px 104px}
+    .eye {animation:blink 3.84s ease-in-out infinite;transform-origin:0px 0px}
+    .pixel {animation:fly .64s linear infinite}
+    .two {animation-delay:-.22s}
+    .three {animation-delay:-.42s}
+    .track {animation:slide .32s linear infinite}
+    @keyframes bounce {0%,100%{transform:translateY(-3px)}50%{transform:translateY(5px)}}
+    @keyframes nod {0%,100%{transform:rotate(3deg)}50%{transform:rotate(-3deg)}}
+    @keyframes shade {0%,100%{transform:scaleX(.76);opacity:.1}50%{transform:scaleX(1);opacity:.2}}
+    @keyframes stride {
+      0%,100%{transform:rotate(-56deg) scaleY(1.21)}
+      12.5%{transform:rotate(-32deg) scaleY(1.02)}
+      25%{transform:rotate(0) scaleY(.82)}
+      37.5%{transform:rotate(34deg) scaleY(.87)}
+      50%{transform:rotate(65deg) scaleY(1.17)}
+      62.5%{transform:rotate(86deg) scaleY(1.06)}
+      75%{transform:rotate(51deg) scaleY(.7)}
+      87.5%{transform:rotate(-18deg) scaleY(.77)}
+    }
+    @keyframes pump {0%,100%{transform:rotate(76deg)}50%{transform:rotate(-31deg)}}
+    @keyframes wave {0%,100%{transform:rotate(-7deg)}50%{transform:rotate(8deg)}}
+    @keyframes blink {0%,71%,75%,100%{transform:scaleY(1)}73%{transform:scaleY(.09)}}
+    @keyframes fly {0%{transform:translate(13px,0);opacity:0}24%{opacity:.95}100%{transform:translate(-27px,-6px);opacity:0}}
+    @keyframes slide {from{transform:translateX(14px);opacity:0}50%{opacity:.7}to{transform:translateX(-28px);opacity:0}}
+    @media (prefers-reduced-motion:reduce) {
+      *{animation:none!important}
+      .leg{transform:rotate(-48deg)} .arm{transform:rotate(62deg)}
+      .leg.back{transform:rotate(62deg)} .arm.back{transform:rotate(-60deg)}
+    }
+  </style>
+  <ellipse class="shadow" cx="99" cy="168" rx="47" ry="5" fill="#2856c5" opacity=".16"/>
+  <g class="track" stroke="#8caaff" stroke-width="3" stroke-linecap="round">
+    <path d="M42 166h15m-26 0h2m115 0h9"/>
+  </g>
+  <g class="runner" stroke="#030933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <g stroke="none">
+      <rect class="pixel" x="31" y="97" width="8" height="8" rx="2" fill="#1452fd"/>
+      <rect class="pixel two" x="27" y="119" width="6" height="6" rx="1.5" fill="#04dfbf"/>
+      <rect class="pixel three" x="38" y="80" width="6" height="6" rx="1.5" fill="#799bff"/>
+    </g>
+    <path class="scarf" d="M86 97 C71 108 60 89 39 100 L49 107 42 115 C59 108 70 121 86 109Z" fill="url(#mint)" stroke-width="4"/>
+    <g transform="translate(126 108)">
+      <g class="arm back"><path d="M-8 2 Q-10 -11 5 -8 Q13 -6 14 8 C27 3 33 18 26 26 Q6 42 -8 16Z" fill="#0038c9"/></g>
+    </g>
+    <g transform="translate(100 131)"><g class="leg back"><use href="#leg" fill="#002cb8"/></g></g>
+    <g transform="translate(94 131)"><g class="leg"><use href="#leg" fill="url(#blue)"/></g></g>
+    <path d="M80 95 C65 116 61 141 92 143 C123 147 136 129 126 103Z" fill="url(#white)"/>
+    <g transform="translate(105 126) rotate(5) scale(.87)" stroke="none">
+      <use href="#p" x="9" fill="#00d8b9"/><use href="#p" x="-10" fill="#034bff"/>
+    </g>
+    <path d="M76 98Q89 111 129 100Q132 107 125 110 Q95 117 74 106Z" fill="url(#mint)" stroke-width="4"/>
+    <g transform="translate(75 109)">
+      <g class="arm">
+        <path d="M-10 2 Q-8 -11 4 -9 Q12 -8 11 10 C27 13 20 34 5 32 Q-12 29 -10 2Z" fill="url(#blue)"/>
+        <path d="M8 15 Q14 16 14 20" fill="none" stroke="#548dff" stroke-width="3"/>
+      </g>
+    </g>
+    <g class="head">
+      <g transform="translate(109 64) rotate(-9)">
+        <circle cx="-39" cy="-31" r="19" fill="url(#blue)"/>
+        <circle cx="38" cy="-32" r="19" fill="url(#blue)"/>
+        <path d="M-58 4 C-57 -23 -28 -44 3 -44 C36 -44 60 -23 60 5 C60 31 36 43 4 43 C-32 43 -59 31 -58 4Z" fill="url(#white)"/>
+        <g fill="#030933" stroke="none">
+          <g transform="translate(-16 0) rotate(-29)">
+            <ellipse rx="18" ry="13.5"/><g class="eye" fill="white"><circle cx="6" cy="-2" r="5.1"/><circle cx="-2" cy="2.7" r="2.2"/></g>
+          </g>
+          <g transform="translate(32 -3) rotate(29)">
+            <ellipse rx="15" ry="12.5"/><g class="eye" fill="white"><circle cx="2" cy="-5" r="4.7"/><circle cx="-1.5" cy="2.8" r="2.1"/></g>
+          </g>
+          <ellipse cx="-35" cy="16" rx="8" ry="5" fill="#ff93a0"/>
+          <ellipse cx="45" cy="13" rx="7" ry="4.5" fill="#ff93a0"/>
+          <path d="M4 4 Q4 0 11 0 Q18 0 17 4 Q15 10 11 10 Q5 9 4 4"/>
+        </g>
+        <g stroke-width="4">
+          <path d="M1 14 Q2 29 12 29 Q21 29 21 13 L11 11Z" fill="#ff8899"/>
+          <path d="M-2 11 Q4 19 11 10 Q20 18 23 9 M11 10V6" fill="none"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

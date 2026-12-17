@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert, App, Popover } from 'antd';
 import { useHeaderPanel } from '../components/HeaderPanels';
@@ -97,7 +98,13 @@ export default function ModelCredentialSettings() {
               setRefresh((value) => value + 1);
             }}
           >
-            {loading ? '查询中…' : '刷新模型配置'}
+            {loading ? (
+              <>
+                <PandaLoading size={24} /> 查询中…
+              </>
+            ) : (
+              '刷新模型配置'
+            )}
           </button>
           <p className="muted">
             每个人的模型设置独立，凭据加密保存，仅本人可用。新建会话采用当前凭据，既有会话继续绑定旧修订。
@@ -141,7 +148,13 @@ export default function ModelCredentialSettings() {
             <button
               disabled={pending || loading || !token.trim() || !baseUrl.trim() || !modelName.trim()}
             >
-              {pending ? '保存中…' : '保存凭据'}
+              {pending ? (
+                <>
+                  <PandaLoading size={24} /> 保存中…
+                </>
+              ) : (
+                '保存凭据'
+              )}
             </button>
           </div>
           {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}

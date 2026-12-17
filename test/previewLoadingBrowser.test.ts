@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -84,7 +84,10 @@ test(
       ],
     });
     const server = createServer((req, res) => {
-      if (req.url === '/app.js' || req.url === '/app.css') {
+      if (req.url === '/assets/panda-run.svg') {
+        res.setHeader('Content-Type', 'image/svg+xml');
+        res.end(readFileSync(new URL('../web/public/assets/panda-run.svg', import.meta.url)));
+      } else if (req.url === '/app.js' || req.url === '/app.css') {
         const extension = req.url.slice(4);
         res.setHeader('Content-Type', extension === '.js' ? 'text/javascript' : 'text/css');
         res.end(bundle.outputFiles.find((file) => file.path.endsWith(extension))!.text);
@@ -250,6 +253,13 @@ test(
       await overlay.waitFor({ state: 'visible' });
       assert.match(await overlay.innerText(), /pages\/b\/index.tsx/);
       assert.equal(await overlay.locator('.ant-spin').count(), 1);
+      const mascot = overlay.locator('.panda-loading');
+      assert.equal(await mascot.count(), 1);
+      assert.equal(await mascot.isVisible(), true);
+      assert.match(
+        await mascot.evaluate((node: Element) => getComputedStyle(node).backgroundImage),
+        /panda-run\.svg/,
+      );
       assert.equal(await page.locator('.phone-preview-stage').getAttribute('inert'), '');
       await phase.lookup.hit;
       assert.equal(await overlay.isVisible(), true);

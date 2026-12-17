@@ -1,10 +1,11 @@
+import PandaLoading from '../components/PandaLoading';
 import PhonePreview, {
   PhonePreviewButton,
   PhonePreviewSettingsButton,
   usePhonePreview,
 } from './PhonePreview';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Skeleton, Spin, Tooltip } from 'antd';
+import { Alert, Button, Skeleton, Tooltip } from 'antd';
 import Icon from '../components/Icon';
 import { data, errorMessage, id } from './api';
 import { PreviewErrorDetails, validPreviewTicket } from './PreviewPanel';
@@ -275,7 +276,7 @@ export default function SessionPreviewPanel({
             (loading ? (
               <div className="session-preview-loading" role="status" aria-live="polite">
                 <div className="session-preview-loading-heading">
-                  <Spin size="small" />
+                  <PandaLoading size={96} />
                   <span>
                     {waiting ? '等待文件保存…' : building ? '正在构建预览…' : '正在加载预览…'}
                   </span>

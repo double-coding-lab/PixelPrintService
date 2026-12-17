@@ -1983,3 +1983,34 @@ summary::-webkit-details-marker {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* 只替换加载图标，保留控件的禁用、延迟与读屏行为。 */
+.panda-loading,
+.ant-spin .ant-spin-dot.panda-loading {
+  display: inline-block;
+  flex: none;
+  width: 28px;
+  height: 25px;
+  vertical-align: middle;
+  pointer-events: none;
+}
+.ant-spin-sm .ant-spin-dot.panda-loading {
+  width: 24px;
+  height: 22px;
+}
+.ant-btn-sm .panda-loading,
+.ant-btn-icon-only .panda-loading {
+  max-width: 20px;
+  max-height: 18px;
+}
+.panda-skeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.connection:has(.panda-loading)::before {
+  display: none;
+}

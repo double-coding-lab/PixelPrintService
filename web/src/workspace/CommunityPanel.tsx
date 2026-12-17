@@ -1,3 +1,4 @@
+import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import DeleteSavedItem from './DeleteSavedItem';
 import WorkCover from './WorkCover';
 import PublishedSessionActions from './PublishedSessionActions';
@@ -6,7 +7,7 @@ import './community.css';
 import './editWorkspace.css';
 import './conversationRound.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Empty, Pagination, Skeleton } from 'antd';
+import { Alert, Button, Drawer, Empty, Pagination } from 'antd';
 import { data, errorMessage, id } from './api';
 import {
   detachedEditOptions,
@@ -104,7 +105,7 @@ export function PublicSession({
         action={<Button onClick={() => setReload((n) => n + 1)}>重试</Button>}
       />
     );
-  if (!detail) return <Skeleton active />;
+  if (!detail) return <PandaSkeleton active />;
   return (
     <SessionReadRoot.Provider value={root}>
       <div className="community-detail-heading">
@@ -206,6 +207,7 @@ function PublicConversation({
     <div className="community-conversation">
       <div className="community-conversation-actions">
         <span role="status" aria-live="polite">
+          {pending && entries.length > 0 && <PandaLoading size={24} />}
           {pending ? '正在自动读取对话' : error ? '读取已暂停' : '已读取全部对话'}
           {` · ${pages} 页 · ${entries.length} 条记录`}
         </span>
@@ -233,7 +235,7 @@ function PublicConversation({
           }
         />
       )}
-      {pending && !entries.length && <Skeleton active />}
+      {pending && !entries.length && <PandaSkeleton active />}
       <ol className="timeline">
         {groupConversationRounds(entries, null).map((round) => (
           <ConversationRound
@@ -281,7 +283,7 @@ function PublicUsage({ root }: { root: string }) {
         action={<Button onClick={() => setReload((n) => n + 1)}>重试</Button>}
       />
     );
-  if (!snapshot) return <Skeleton active />;
+  if (!snapshot) return <PandaSkeleton active />;
   return (
     <>
       <dl className="community-usage-grid">
@@ -375,7 +377,7 @@ function PersonalWorkDetail({
         action={<Button onClick={() => setReload((value) => value + 1)}>重试</Button>}
       />
     ) : (
-      <Skeleton active />
+      <PandaSkeleton active />
     );
   return (
     <>
@@ -589,7 +591,7 @@ export default function CommunityPanel({
       ) : (
         <>
           {error && <Alert type="error" title={error} />}
-          {loading && <Skeleton active />}
+          {loading && <PandaSkeleton active />}
           <div className="works-grid library-works-grid">
             {list?.items.map((item) => {
               const resource = 'shareId' in item ? item.shareId : item.workId;

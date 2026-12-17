@@ -58,6 +58,7 @@
   box-sizing: border-box;
 }
 .session-preview-loading-heading {
+  flex-direction: column;
   justify-content: center;
   color: #72819a;
   font-size: 12px;

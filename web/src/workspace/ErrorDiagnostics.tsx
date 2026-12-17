@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type {
   DiagnosticError,
@@ -427,7 +428,11 @@ export function ErrorDiagnosticsResults({
         10
         轮或已加载聊天事件限制。错误总数包含执行错误和工具纠正，规则未通过单独计数、不计入错误总数。
       </p>
-      {loading && <p role="status">正在读取错误诊断，统计尚未确认…</p>}
+      {loading && (
+        <p role="status">
+          <PandaLoading /> 正在读取错误诊断，统计尚未确认…
+        </p>
+      )}
       {error && (
         <p role="alert" className="error-diagnostic-warning">
           {error}
@@ -775,13 +780,17 @@ function SessionErrorDiagnostics({ sessionId, runId, revision }: Props) {
               onClick={state.pageExpired ? () => setRefresh((value) => value + 1) : loadMore}
               disabled={loading || !!state.error || state.paging}
             >
-              {state.paging
-                ? '正在加载更早错误…'
-                : state.pageExpired
-                  ? '刷新并重新读取错误'
-                  : state.pageError
-                    ? '重试加载更早错误'
-                    : '加载更早错误'}
+              {state.paging ? (
+                <>
+                  <PandaLoading size={24} /> 正在加载更早错误…
+                </>
+              ) : state.pageExpired ? (
+                '刷新并重新读取错误'
+              ) : state.pageError ? (
+                '重试加载更早错误'
+              ) : (
+                '加载更早错误'
+              )}
             </button>
           )}
         </ErrorDiagnosticsResults>

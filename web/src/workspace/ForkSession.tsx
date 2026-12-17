@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Alert, Button, Input, Modal, type ButtonProps } from 'antd';
@@ -256,7 +257,7 @@ function ForkDialog({
     >
       <div className="compact-form">
         {error && <Alert type="error" showIcon title={error} />}
-        <label htmlFor="fork-workspace">个人工作区</label>
+        <label htmlFor="fork-workspace">{loading && <PandaLoading size={24} />}个人工作区</label>
         <select
           id="fork-workspace"
           disabled={loading || pending || disabled}

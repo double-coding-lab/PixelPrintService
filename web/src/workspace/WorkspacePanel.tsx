@@ -1,3 +1,4 @@
+import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { remote, RepositoryFields } from './Repository';
 import { refreshRecentSessions } from './recentSessionHistory';
 import DesignToolIcon from '../components/DesignToolIcon';
@@ -8,7 +9,7 @@ import {
   mayDeleteSession,
 } from './managementPermissions';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, App, Button, Input, Modal, Radio, Skeleton } from 'antd';
+import { Alert, App, Button, Input, Modal, Radio } from 'antd';
 import { data, errorMessage, id } from './api';
 import { useSessionList } from './useSessionTitle';
 import { useConfirm } from '../components/useConfirm';
@@ -447,7 +448,15 @@ export default function WorkspacePanel({
                     aria-busy={pending}
                     disabled={pending || blocked || workspace?.status !== 'ready'}
                   >
-                    {pending ? '创建中…' : repo ? '创建并运行' : '创建会话'}
+                    {pending ? (
+                      <>
+                        <PandaLoading size={24} /> 创建中…
+                      </>
+                    ) : repo ? (
+                      '创建并运行'
+                    ) : (
+                      '创建会话'
+                    )}
                   </button>
                 </div>
               </form>
@@ -467,7 +476,7 @@ export default function WorkspacePanel({
             )}
             {list.loading && (
               <p role="status" className="muted">
-                正在加载会话…
+                <PandaLoading /> 正在加载会话…
               </p>
             )}
             {!list.loading && !list.error && !list.rows.length && (
@@ -543,7 +552,7 @@ export default function WorkspacePanel({
           <div className="workspace-empty" aria-busy={list.loading || !workspace}>
             {list.loading ? (
               <div className="workspace-empty-content" role="status" aria-label="正在加载默认会话">
-                <Skeleton active paragraph={{ rows: 3 }} />
+                <PandaSkeleton active paragraph={{ rows: 3 }} />
               </div>
             ) : list.error ? (
               <Button onClick={list.reload}>重新加载会话</Button>
@@ -553,7 +562,13 @@ export default function WorkspacePanel({
                   <img width="118" src="/assets/pixelprint-stack.png" alt="PixelPrint" />
                 )}
                 <p className="muted">
-                  {list.rows.length ? '正在打开会话…' : '创建第一个会话，开始设计与生成。'}
+                  {list.rows.length ? (
+                    <>
+                      <PandaLoading size={32} /> 正在打开会话…
+                    </>
+                  ) : (
+                    '创建第一个会话，开始设计与生成。'
+                  )}
                 </p>
                 <button
                   className="welcome-cta"

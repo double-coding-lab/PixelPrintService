@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { RepositoryDelivery } from './Repository';
 import { useSessionTitle, type SessionTitle } from './useSessionTitle';
 import SessionPeople from './SessionPeople';
@@ -612,6 +613,7 @@ export default function SessionPanel({
           ) : (
             <div className="chat-skeleton" aria-label="正在加载聊天记录">
               <div className="chat-skeleton-heading" aria-hidden="true">
+                <PandaLoading size={32} />
                 <Skeleton.Input active size="small" />
                 <Skeleton.Button active size="small" />
               </div>
@@ -815,6 +817,9 @@ export default function SessionPanel({
           <section className="timeline">
             {connection !== '实时连接正常' && (
               <p role="status" className="connection">
+                {(connection === '连接中' || connection.includes('正在')) && (
+                  <PandaLoading size={24} />
+                )}
                 {connection}
               </p>
             )}
@@ -990,11 +995,15 @@ export default function SessionPanel({
                         ×
                       </button>
                       <small role="status">
-                        {image.status === 'uploading'
-                          ? '上传中…'
-                          : image.status === 'ready'
-                            ? '已上传'
-                            : '上传失败'}
+                        {image.status === 'uploading' ? (
+                          <>
+                            <PandaLoading size={18} /> 上传中…
+                          </>
+                        ) : image.status === 'ready' ? (
+                          '已上传'
+                        ) : (
+                          '上传失败'
+                        )}
                       </small>
                       {image.status === 'failed' && (
                         <Button

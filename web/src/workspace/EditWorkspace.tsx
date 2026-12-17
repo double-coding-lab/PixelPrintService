@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
 import React, {
   useEffect,
@@ -170,7 +171,15 @@ export function EditWorkspacePreviewFrames({
         />
       ))}
       {!shown && (
-        <p className="edit-workspace-empty">{url ? '正在加载所选页面…' : '正在准备预览…'}</p>
+        <p className="edit-workspace-empty">
+          {url ? (
+            '正在加载所选页面…'
+          ) : (
+            <>
+              <PandaLoading size={64} /> 正在准备预览…
+            </>
+          )}
+        </p>
       )}
     </>
   );
@@ -453,7 +462,9 @@ export function EditWorkspaceSurface({
       {!copy ? (
         <div className="edit-workspace-empty" role="status">
           {pending === 'opening' ? (
-            '正在准备代码与预览…'
+            <>
+              <PandaLoading size={64} /> 正在准备代码与预览…
+            </>
           ) : (
             <Button
               onClick={() => {
@@ -529,7 +540,13 @@ export function EditWorkspaceSurface({
           </aside>
           <section className="edit-workspace-editor" aria-label="副本源码编辑">
             {selected ? (
-              <Suspense fallback={<p className="edit-workspace-empty">正在加载编辑器…</p>}>
+              <Suspense
+                fallback={
+                  <p className="edit-workspace-empty">
+                    <PandaLoading size={64} /> 正在加载编辑器…
+                  </p>
+                }
+              >
                 <CodeEditor
                   scope={`${sessionId}-${copy.editId}`}
                   files={editable}

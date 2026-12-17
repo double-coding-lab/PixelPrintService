@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Image } from 'antd';
@@ -98,7 +99,7 @@ export default function FilePreview({
         {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
         {loading && (
           <p role="status" className="muted">
-            正在读取文件…
+            <PandaLoading /> 正在读取文件…
           </p>
         )}
         {file && (

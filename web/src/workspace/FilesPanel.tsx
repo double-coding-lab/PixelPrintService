@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { withDisplayImages } from './displayImage';
 import EditImageResources from './EditImageResources';
 import FileTypeIcon from '../components/FileTypeIcon';
@@ -223,7 +224,11 @@ export default function FilesPanel({
             </button>
           </div>
           <div className="file-tree-scroll">
-            {loading && !list && <p className="muted">正在加载文件…</p>}
+            {loading && !list && (
+              <p className="muted">
+                <PandaLoading /> 正在加载文件…
+              </p>
+            )}
             {list && !list.files.length && <p className="empty">暂无文件</p>}
             {!!displayFiles.length && !tree.length && <p className="empty">没有匹配的文件。</p>}
             <Tree.DirectoryTree

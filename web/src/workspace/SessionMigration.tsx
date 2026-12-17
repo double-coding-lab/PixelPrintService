@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal } from 'antd';
 import { data, errorMessage, id, page } from './api';
@@ -193,7 +194,9 @@ export default function SessionMigration({
           )}
           {running && <Alert type="info" title={runningHint} />}
           <p>迁移前需处理待发送消息，并等待版本保存完成。中断轮次需先“结束当前轮次”。</p>
-          <label htmlFor="session-migration-target">目标工作区</label>
+          <label htmlFor="session-migration-target">
+            {loading && <PandaLoading size={24} />}目标工作区
+          </label>
           <select
             id="session-migration-target"
             value={target}

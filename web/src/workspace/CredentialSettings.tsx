@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import DesignToolIcon from '../components/DesignToolIcon';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert, App, Popover } from 'antd';
@@ -63,11 +64,17 @@ export default function CredentialSettings() {
         <form className="compact-form credential-panel" onSubmit={save}>
           <h3>连接 Figma</h3>
           <span className="muted">
-            {status
-              ? status.configured
-                ? `已保存凭据 r${status.revision}`
-                : '尚未配置凭据'
-              : '正在查询凭据'}
+            {status ? (
+              status.configured ? (
+                `已保存凭据 r${status.revision}`
+              ) : (
+                '尚未配置凭据'
+              )
+            ) : (
+              <>
+                <PandaLoading size={24} /> 正在查询凭据
+              </>
+            )}
           </span>
           <p className="muted">凭据加密保存，仅本人可用。</p>
           <label htmlFor="figma-token">Figma Token</label>
@@ -81,7 +88,15 @@ export default function CredentialSettings() {
               value={token}
               onChange={(event) => setToken(event.target.value)}
             />
-            <button disabled={pending || !token.trim()}>{pending ? '保存中…' : '保存凭据'}</button>
+            <button disabled={pending || !token.trim()}>
+              {pending ? (
+                <>
+                  <PandaLoading size={24} /> 保存中…
+                </>
+              ) : (
+                '保存凭据'
+              )}
+            </button>
           </div>
           {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
         </form>

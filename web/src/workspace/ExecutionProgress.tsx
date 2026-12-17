@@ -1,3 +1,4 @@
+import PandaLoading from '../components/PandaLoading';
 import React, { useEffect, useState } from 'react';
 import { formatTime } from './time';
 import { currentActivity } from './currentActivity';
@@ -41,7 +42,11 @@ export default function ExecutionProgress({
   const wait = seconds >= 60 ? `${Math.floor(seconds / 60)}分${seconds % 60}秒` : `${seconds}秒`;
   return (
     <div className="execution-progress" role="status" aria-live="polite" aria-label="当前执行阶段">
-      <span className="execution-progress-dot" aria-hidden="true" />
+      {status === 'running' || status === 'stopping' ? (
+        <PandaLoading size={32} />
+      ) : (
+        <span className="execution-progress-dot" aria-hidden="true" />
+      )}
       <div className="execution-progress-content">
         <div className="execution-progress-heading">
           <strong>{settled || current.target || phase}</strong>
