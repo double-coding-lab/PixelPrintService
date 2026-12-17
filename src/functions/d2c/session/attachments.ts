@@ -1,3 +1,4 @@
+import { displayBytes } from '../images/display';
 import { createHash, randomUUID } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { DatabaseError, type Sequelize, type Transaction } from 'sequelize';
@@ -416,7 +417,13 @@ export function createAttachmentService(
       );
     },
     /** 展示和模型边界共享鉴权及完整性校验；不会跟随客户端提供的 URL 下载。 */
-    async read(userId: string, sessionId: string, attachmentId: string, cache?: RunImageCache) {
+    async read(
+      userId: string,
+      sessionId: string,
+      attachmentId: string,
+      cache?: RunImageCache,
+      display?: Parameters<typeof displayBytes>[1],
+    ) {
       requireIdentifier(attachmentId);
       const row = await attachmentDatabase(() =>
         mysql.transaction(async (transaction) => {
@@ -447,6 +454,20 @@ export function createAttachmentService(
         row.width,
         row.height,
       ]);
+      const webp = await displayBytes(row, display);
+      if (webp && webp.length <= attachmentMaxBytes) {
+        try {
+          const shape = inspectAttachmentImage(webp);
+          if (
+            shape.mimeType === 'image/webp' &&
+            shape.width === row.width &&
+            shape.height === row.height
+          )
+            return { data: webp, mimeType: shape.mimeType };
+        } catch {
+          /* 无效副本回退原图 */
+        }
+      }
       let data = cache?.get(version);
       try {
         data ??= await options.binary.downloadFile(row.objectLocator);

@@ -1,3 +1,4 @@
+import { displayUrls } from '../images/display';
 import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { editImageResources, type EditImageResource } from './imageResources';
 import { createEditBuildRevision, editBuildKey, editBuildUnit } from './buildKey';
@@ -561,7 +562,10 @@ export function createEditService(
       revision,
       baseFileRevision,
       files: record.files.map((file) => ({ path: file.path, content: file.content })),
-      images: editImageResources(record.snapshot),
+      images: editImageResources(
+        record.snapshot,
+        await displayUrls(record.snapshot, options.imageVariants),
+      ),
       entries: [...entries],
       entryPath,
       target,

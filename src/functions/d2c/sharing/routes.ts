@@ -1,3 +1,4 @@
+import { acceptsWebp } from '../images/display';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { sharingFailureDetails } from './diagnostics';
@@ -200,7 +201,7 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
     const { id, fileId } = z.object({ id: identifier, fileId: identifier }).parse(request.params);
     const file = await (
       await services.sharing()
-    ).file((await request.getUser()).userId, id, fileId);
+    ).file((await request.getUser()).userId, id, fileId, acceptsWebp(request.headers));
     if ('data' in file && Buffer.isBuffer(file.data))
       return reply
         .header('X-Content-Type-Options', 'nosniff')
@@ -221,7 +222,11 @@ export default async function sharingRoutes(app: FastifyInstance, options: Parti
       (await request.getUser()).userId,
       id,
       attachmentId,
-      view === 'cover' ? { cover: true, ifNoneMatch: request.headers['if-none-match'] } : undefined,
+      view === 'cover'
+        ? { cover: true, ifNoneMatch: request.headers['if-none-match'] }
+        : acceptsWebp(request.headers)
+          ? { cover: false }
+          : undefined,
     );
     if (view === 'cover' && file.etag) {
       reply

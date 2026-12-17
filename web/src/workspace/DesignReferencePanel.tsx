@@ -1,3 +1,4 @@
+import { useDisplayImage } from './displayImage';
 import React, { useState } from 'react';
 import { Alert, Button, Empty, Image, Select, Skeleton, Spin, Tooltip } from 'antd';
 import Icon from '../components/Icon';
@@ -34,6 +35,7 @@ function ReferenceImage({ file, children }: { file: FileInfo; children: React.Re
   const [failed, setFailed] = useState(false);
   const [dimensions, setDimensions] = useState('');
   const url = imageUrl(file.url);
+  const display = useDisplayImage(url, imageUrl(file.webpUrl));
   const node = file.path
     .match(/root-(\d+)_(\d+)\.png$/)
     ?.slice(1)
@@ -86,7 +88,8 @@ function ReferenceImage({ file, children }: { file: FileInfo; children: React.Re
           )}
           <div className="design-reference-canvas">
             <Image
-              src={url}
+              key={display.src}
+              src={display.src ?? undefined}
               referrerPolicy="no-referrer"
               alt={`原设计稿截图${node ? `，节点 ${node}` : ''}`}
               preview={{ mask: '放大查看原图' }}
@@ -96,7 +99,7 @@ function ReferenceImage({ file, children }: { file: FileInfo; children: React.Re
                   setDimensions(`${image.naturalWidth} × ${image.naturalHeight} px`);
                 setLoaded(true);
               }}
-              onError={() => setFailed(true)}
+              onError={() => display.onError(() => setFailed(true))}
             />
           </div>
         </>

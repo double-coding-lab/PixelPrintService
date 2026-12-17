@@ -58,6 +58,7 @@ export type Session = {
 };
 
 export type FileInfo = {
+  webpUrl?: string;
   fileId: string;
   path: string;
   kind: 'source' | 'asset' | 'attachment' | 'internal';

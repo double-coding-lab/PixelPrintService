@@ -1,3 +1,4 @@
+import { displayBytes } from '../images/display';
 import type { ImageVariants } from '../images/variants';
 import type { StorageFileObject } from '@/hooks/tools/storage';
 import { plazaCovers, type PlazaCover } from './runtimeCover';
@@ -656,7 +657,7 @@ export function createSharingService(
         .map((row) => fileInfo(row, shareId));
     },
     /** 文本 DTO 含 content；二进制返回 data Buffer + mimeType，路由用 data 字段分流。 */
-    async file(eid: string, shareId: string, fileId: string) {
+    async file(eid: string, shareId: string, fileId: string, display = false) {
       const { session } = await publishedSession(mysql, eid, shareId);
       requireIdentifier(fileId);
       const row = await contentModel(mysql, files).findOne({
@@ -683,6 +684,11 @@ export function createSharingService(
         !/^[\w.+-]+\/[\w.+-]+$/.test(row.mimeType)
       )
         throw new SessionError(503, 'FILE_CORRUPT', '文件元数据无效');
+      const webp = display && (await displayBytes(row, options.imageVariants));
+      if (webp) {
+        await publishedSession(mysql, eid, shareId);
+        return { data: webp, mimeType: 'image/webp' };
+      }
       const data = await download(row.objectLocator);
       if (!verifyBytes(data, row.size, row.sha256))
         throw new SessionError(503, 'FILE_CORRUPT', '文件完整性校验失败');
@@ -743,6 +749,13 @@ export function createSharingService(
         row.size > attachmentMaxBytes
       )
         throw new SessionError(503, 'ATTACHMENT_CORRUPT', '附件元数据无效');
+      if (view && !view.cover) {
+        const webp = await displayBytes(row, options.imageVariants);
+        if (webp) {
+          await publishedSession(mysql, eid, shareId);
+          return { data: webp, mimeType: 'image/webp' };
+        }
+      }
       let variants: ImageVariants | undefined;
       try {
         variants = view?.cover ? options.imageVariants?.() : undefined;
@@ -784,7 +797,7 @@ export function createSharingService(
             const image = inspectAttachmentImage(content);
             if (
               image.mimeType !== 'image/webp' ||
-              image.width > 320 ||
+              image.width > Math.max(320, row.width) ||
               image.height > 16383 ||
               !verifyBytes(content, optimized.size, optimized.sha256)
             )

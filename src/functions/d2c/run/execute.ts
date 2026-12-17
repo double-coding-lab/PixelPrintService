@@ -406,6 +406,9 @@ export async function executeGenerationRun(input: {
               input.binary.uploadFile({
                 content,
                 fileName,
+                ...(/^design-reference\/root-\d+_\d+\.png$/.test(relative)
+                  ? { webpRequired: true }
+                  : {}),
                 ...(webpScale && mimeType === 'image/png' ? { webpScale } : {}),
                 renameOnConflict: true,
                 contentType: mimeType ?? 'application/octet-stream',

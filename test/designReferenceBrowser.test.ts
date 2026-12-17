@@ -32,13 +32,15 @@ test(
           import DesignReferencePanel from './web/src/workspace/DesignReferencePanel';
           import './web/src/workspace/designReference.css';
           import './web/src/workspace/phonePreview.css';
-          function Fixture({broken=false}){
+          import {withDisplayImages} from './web/src/workspace/displayImage';
+          function Fixture({broken=false,variant=''}){
             const [loading,setLoading]=useState(false); const [revision,setRevision]=useState(1);
             const file={fileId:'reference',path:'design-reference/root-69_1739.png',kind:'attachment',
-              size:100,revision,url:broken?'/broken.png':'/reference.png'};
+              size:100,revision,url:broken?'/broken.png':variant?'/fallback.png':'/reference.png'};
             window.startRefresh=()=>setLoading(true);
             window.finishRefresh=(next=1)=>{setRevision(next);setLoading(false)};
-            return <DesignReferencePanel files={[file]} loading={loading}/>;
+            const list=withDisplayImages({files:[file],webpFiles:variant?[{sourceFileId:file.fileId,url:location.origin+variant}]:[]});
+            return <DesignReferencePanel files={list.files} loading={loading}/>;
           }
           const root=createRoot(document.getElementById('root'));let epoch=0;
           window.mount=(props={})=>{flushSync(()=>root.render(<Fixture key={++epoch} {...props}/>))};
@@ -52,8 +54,15 @@ test(
       define: { 'process.env.NODE_ENV': '"development"' },
     });
     let broken = true;
+    const requests: string[] = [];
     const server = createServer((req, res) => {
-      if (req.url === '/app.js' || req.url === '/app.css') {
+      if (req.url?.match(/\.(png|webp)$/)) requests.push(req.url);
+      if (req.url === '/ok.webp') {
+        res.setHeader('Content-Type', 'image/webp');
+        res.end(Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64'));
+      } else if (req.url === '/missing.webp') {
+        res.writeHead(404).end();
+      } else if (req.url === '/app.js' || req.url === '/app.css') {
         const extension = req.url.slice(4);
         res.setHeader('Content-Type', extension === '.js' ? 'text/javascript' : 'text/css');
         res.end(bundle.outputFiles.find((file) => file.path.endsWith(extension))!.text);
@@ -124,6 +133,25 @@ test(
       const box = await page.locator('.design-reference-canvas img').boundingBox();
       assert.ok(box && box.width <= width && box.height > box.width);
     }
+    requests.length = 0;
+    await page.evaluate(() => (window as any).mount({ variant: '/ok.webp' }));
+    await page.waitForFunction(
+      () => document.querySelector<HTMLImageElement>('.design-reference-canvas img')?.naturalWidth,
+    );
+    assert.ok(requests.includes('/ok.webp') && !requests.includes('/fallback.png'));
+    await page.locator('.design-reference-canvas img').click({ force: true });
+    await page.locator('.ant-image-preview-img').waitFor({ timeout: 3500 });
+    assert.ok(
+      (await page.locator('.ant-image-preview-img').getAttribute('src'))?.endsWith('/ok.webp'),
+    );
+    await page.keyboard.press('Escape');
+    requests.length = 0;
+    await page.evaluate(() => (window as any).mount({ variant: '/missing.webp' }));
+    await page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>('.design-reference-canvas img');
+      return img?.src.endsWith('/fallback.png') && img.naturalWidth;
+    });
+    assert.deepEqual([...new Set(requests)], ['/missing.webp', '/fallback.png']);
     await page.evaluate(() => (window as any).mount({ broken: true }));
     await page.getByText('设计稿截图暂不可用', { exact: true }).waitFor();
     broken = false;

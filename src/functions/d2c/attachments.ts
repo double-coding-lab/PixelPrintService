@@ -1,3 +1,5 @@
+import { acceptsWebp } from './images/display';
+import { imageVariantsFor } from '@/hooks/tools/imageVariants';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import responseData from '../../common/response';
@@ -58,7 +60,13 @@ export default async function attachmentRoutes(
       const { id, attachmentId } = params.parse(request.params);
       const result = await (
         await service()
-      ).read((await request.getUser()).userId, id, attachmentId);
+      ).read(
+        (await request.getUser()).userId,
+        id,
+        attachmentId,
+        undefined,
+        acceptsWebp(request.headers) ? () => imageVariantsFor(app) : undefined,
+      );
       return reply
         .header('Cache-Control', 'private, no-store')
         .header('X-Content-Type-Options', 'nosniff')

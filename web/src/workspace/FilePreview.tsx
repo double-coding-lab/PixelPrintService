@@ -1,3 +1,4 @@
+import { useDisplayImage } from './displayImage';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Image } from 'antd';
 import { data, errorMessage, id } from './api';
@@ -39,6 +40,7 @@ export default function FilePreview({
       ? `/api/d2c${apiRoot}/files/${id(fileId)}`
       : current?.url
     : null;
+  const display = useDisplayImage(image, apiRoot ? undefined : current?.webpUrl, reload);
   const binary = !!current && ['asset', 'attachment'].includes(current.kind);
   useEffect(() => {
     const controller = new AbortController();
@@ -107,8 +109,8 @@ export default function FilePreview({
         {image && (
           <div className="image-preview-canvas">
             <Image
-              key={`${image}:${current?.revision}:${reload}`}
-              src={image}
+              key={`${display.src}:${current?.revision}:${reload}`}
+              src={display.src ?? undefined}
               referrerPolicy="no-referrer"
               alt={current?.path ?? '产物图片'}
               onLoad={(event) => {
@@ -117,10 +119,12 @@ export default function FilePreview({
                 if (img instanceof HTMLImageElement)
                   setDimensions(`${img.naturalWidth} × ${img.naturalHeight}`);
               }}
-              onError={() => {
-                setLoading(false);
-                setError('图片加载失败，可打开原图链接检查');
-              }}
+              onError={() =>
+                display.onError(() => {
+                  setLoading(false);
+                  setError('图片加载失败，可打开原图链接检查');
+                })
+              }
               preview={{ mask: '放大查看' }}
             />
           </div>

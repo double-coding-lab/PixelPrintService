@@ -1,3 +1,4 @@
+import { withDisplayImages } from './displayImage';
 import EditImageResources from './EditImageResources';
 import FileTypeIcon from '../components/FileTypeIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -49,11 +50,12 @@ export default function FilesPanel({
   const initialized = useRef(false);
   const regenerateRequest = useRef<string | null>(null);
   const displayFiles = useMemo(() => [...(list?.files ?? []), ...(list?.webpFiles ?? [])], [list]);
-  const images = displayFiles.filter(isPreviewImage).map((file) => ({
+  const images = (list?.files ?? []).filter(isPreviewImage).map((file) => ({
     path: file.path,
     size: file.size,
     mimeType: file.mimeType ?? 'application/octet-stream',
     url: file.url ?? null,
+    webpUrl: file.webpUrl,
   }));
   const tree = useMemo(
     () => buildSourceFileTree(list?.files ?? [], list?.webpFiles ?? [], search),
@@ -65,7 +67,7 @@ export default function FilesPanel({
     data<FileList>(`/sessions/${id(sessionId)}/files`, { signal: controller.signal }).then(
       (value) => {
         if (!controller.signal.aborted) {
-          setList(value);
+          setList(withDisplayImages(value));
           setListSessionId(sessionId);
           if (!initialized.current) {
             initialized.current = true;

@@ -1,3 +1,4 @@
+import { useDisplayImage } from './displayImage';
 import { appPath } from './appRoutes';
 import DeleteSavedItem from './DeleteSavedItem';
 import WorkCover from './WorkCover';
@@ -31,6 +32,7 @@ type Work = VersionMetadata & {
   createdUserId: string | null;
   creatorName: string | null;
   coverUrl?: string | null;
+  webpUrl?: string;
   canDelete?: boolean;
 };
 type WorkPage = { rows: Work[]; total: number; page: number; pageSize: number };
@@ -60,6 +62,7 @@ function createdTime(value: string) {
 
 /** 读取冻结版本文件；文本只高亮展示，图片通过已保存的产物直链显示。 */
 function WorkFile({ versionId, file }: { versionId: string; file: FileInfo }) {
+  const display = useDisplayImage(file.url, file.webpUrl);
   const [text, setText] = useState<TextFile | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -96,7 +99,12 @@ function WorkFile({ versionId, file }: { versionId: string; file: FileInfo }) {
           !error && <p>正在读取源码…</p>
         )
       ) : isPreviewImage(file) && file.url ? (
-        <Image src={file.url} alt={file.path} />
+        <Image
+          key={display.src}
+          src={display.src ?? undefined}
+          onError={() => display.onError(() => setError('图片加载失败'))}
+          alt={file.path}
+        />
       ) : (
         <p>该附件请下载 ZIP 查看。</p>
       )}
@@ -513,7 +521,8 @@ export default function WorksPanel({
                     </div>
                   </div>
                   <WorkCover
-                    url={work.coverUrl}
+                    url={work.webpUrl ?? work.coverUrl}
+                    fallbackUrl={work.coverUrl}
                     name={work.name}
                     kind="work"
                     onOpen={() => onSelect(work.versionId)}

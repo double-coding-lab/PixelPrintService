@@ -1,3 +1,5 @@
+import { acceptsWebp } from './images/display';
+import { imageVariantsFor } from '@/hooks/tools/imageVariants';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import responseData from '@/common/response';
@@ -91,6 +93,7 @@ export default async function versionRoutes(
         query.page,
         query.pageSize,
         query.teamId,
+        () => imageVariantsFor(app),
       ),
     });
   });
@@ -109,7 +112,7 @@ export default async function versionRoutes(
     return responseData.success({
       data: await (
         await options.service()
-      ).gallery.get((await request.getUser()).userId, versionId),
+      ).gallery.get((await request.getUser()).userId, versionId, () => imageVariantsFor(app)),
     });
   });
   /** 共享冻结源码，通过文件摘要键读取并校验完整正文。 */
@@ -128,12 +131,16 @@ export default async function versionRoutes(
     const { versionId } = z.object({ versionId: z.string().min(1).max(64) }).parse(request.params);
     const result = await (
       await options.service()
-    ).gallery.capture((await request.getUser()).userId, versionId);
+    ).gallery.capture(
+      (await request.getUser()).userId,
+      versionId,
+      acceptsWebp(request.headers) ? () => imageVariantsFor(app) : undefined,
+    );
     return reply
       .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "sandbox; default-src 'none'")
-      .type('image/png')
+      .type(result.mimeType ?? 'image/png')
       .send(result.content);
   });
   /** 冻结二进制文件通过同一版本权限读取。 */
@@ -143,7 +150,12 @@ export default async function versionRoutes(
       .parse(request.params);
     const result = await (
       await options.service()
-    ).gallery.asset((await request.getUser()).userId, versionId, fileId);
+    ).gallery.asset(
+      (await request.getUser()).userId,
+      versionId,
+      fileId,
+      acceptsWebp(request.headers) ? () => imageVariantsFor(app) : undefined,
+    );
     return reply
       .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')

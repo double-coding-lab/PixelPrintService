@@ -1,3 +1,4 @@
+import { useDisplayImage } from './displayImage';
 import { useState } from 'react';
 import { Empty, Image, Input } from 'antd';
 import type { EditImageResource } from '../../../src/functions/d2c/edit/imageResources';
@@ -59,16 +60,18 @@ function ImageResource({ image }: { image: EditImageResource }) {
     )
       url = parsed.href;
   } catch {}
+  const display = useDisplayImage(url, image.webpUrl);
   return (
     <article className="edit-image-item">
       <div className="edit-image-thumb">
         {url && !failed ? (
           <Image
-            src={url}
+            key={display.src}
+            src={display.src ?? undefined}
             alt={image.path}
             loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
+            onError={() => display.onError(() => setFailed(true))}
             preview={{ mask: '放大查看' }}
           />
         ) : (

@@ -1,3 +1,4 @@
+import { displayBytes, displayUrls, type DisplayLookup } from '../images/display';
 import { automaticVersion, authorizeVersion, galleryVisibility } from './galleryAccess';
 import { findOrderedRows } from '../utils/orderedRead';
 import { createHash } from 'node:crypto';
@@ -136,7 +137,14 @@ export function createGalleryService(
 
   return {
     /** 团队范围按工作区归属筛选并保留软删工作区版本，不以版本操作者推断团队。 */
-    async list(userId: string, scope: GalleryScope, page = 1, pageSize = 12, teamId?: string) {
+    async list(
+      userId: string,
+      scope: GalleryScope,
+      page = 1,
+      pageSize = 12,
+      teamId?: string,
+      lookup?: DisplayLookup,
+    ) {
       requireIdentifier(userId);
       if (
         !['mine', 'all', 'team'].includes(scope) ||
@@ -211,18 +219,41 @@ export function createGalleryService(
             attributes: ['versionId', ...workCoverAttributes],
           })
         : [];
+      // 一页只查询选中的直链封面，自动版本继续走私有资源路由。
+      const covers = new Map(
+        rows.map((row) => [
+          row.versionId,
+          versionCaptureSummary(row).coverUrl ??
+            workCoverUrl(
+              coverFiles.filter((file) => file.versionId === row.versionId),
+              automaticVersion(row)
+                ? (file) => protectedAsset(row.versionId!, file.pathHash!)
+                : undefined,
+            ),
+        ]),
+      );
+      const urls = await displayUrls(
+        coverFiles.filter((file) => {
+          const selected = covers.get(file.versionId);
+          return (
+            selected &&
+            !selected.startsWith('/') &&
+            file.objectLocator &&
+            assetUrl(file.objectLocator) === selected
+          );
+        }),
+        lookup,
+      );
       return {
         rows: rows.map((row) => {
           const runtime = versionCaptureSummary(row);
-          const fallback = workCoverUrl(
-            coverFiles.filter((file) => file.versionId === row.versionId),
-            automaticVersion(row)
-              ? (file) => protectedAsset(row.versionId!, file.pathHash!)
-              : undefined,
-          );
+          const fallback = covers.get(row.versionId) ?? null;
           return {
             ...metadata(row, userId),
             coverUrl: runtime.coverUrl ?? fallback,
+            ...(!runtime.coverUrl && fallback && urls.has(fallback)
+              ? { webpUrl: urls.get(fallback) }
+              : {}),
             coverKind: runtime.coverUrl ? 'runtime' : fallback ? 'design' : null,
           };
         }),
@@ -232,7 +263,7 @@ export function createGalleryService(
       };
     },
     /** 冻结文件保持独立，只为有源会话权限的用户提供来源跳转定位。 */
-    async get(userId: string, versionId: string) {
+    async get(userId: string, versionId: string, lookup?: DisplayLookup) {
       const row = await ready(userId, versionId);
       const rows = await findOrderedRows(files, 'pathHash', {
         where: { versionId },
@@ -245,6 +276,7 @@ export function createGalleryService(
           ? (file) => protectedAsset(row.versionId!, file.pathHash!)
           : undefined,
       );
+      const urls = await displayUrls(rows, automaticVersion(row) ? undefined : lookup);
       const used = await touchVersion(mysql, userId, versionId);
       return {
         ...metadata(used, userId),
@@ -253,11 +285,15 @@ export function createGalleryService(
         sourceSession: await sourceSession(row, userId),
         files: rows
           .filter((file) => file.kind !== 'internal')
-          .map((file) => fileMetadata(file, automaticVersion(row))),
+          .map((file) => {
+            const info = fileMetadata(file, automaticVersion(row));
+            const webpUrl = info.url && urls.get(info.url);
+            return webpUrl ? { ...info, webpUrl } : info;
+          }),
       };
     },
     /** 实际运行封面独立授权；校验冻结登记及真实 PNG，绝不回退到设计图。 */
-    async capture(userId: string, versionId: string) {
+    async capture(userId: string, versionId: string, display?: Parameters<typeof displayBytes>[1]) {
       const row = await ready(userId, versionId);
       const capture = row.configSnapshot?.runtimeCapture as Record<string, unknown> | undefined;
       if (capture?.status !== 'ready' || !capture.objectLocator)
@@ -273,6 +309,25 @@ export function createGalleryService(
           !/^[a-f0-9]{64}$/.test(String(capture.sha256))
         )
           throw new Error();
+        const webp = await displayBytes(capture, display);
+        if (webp) {
+          let valid = false;
+          try {
+            const shape = inspectAttachmentImage(webp);
+            valid =
+              shape.mimeType === 'image/webp' &&
+              shape.width === capture.width &&
+              shape.height === capture.height;
+          } catch {
+            /* 无效副本回退原图 */
+          }
+          if (valid) {
+            const current = await ready(userId, versionId);
+            if (JSON.stringify(current.configSnapshot?.runtimeCapture) !== JSON.stringify(capture))
+              throw new Error();
+            return { content: webp, mimeType: 'image/webp' as const };
+          }
+        }
         const content = await binary().downloadFile(capture.objectLocator, {
           maxBytes: attachmentMaxBytes,
         });
@@ -340,7 +395,12 @@ export function createGalleryService(
       return { ...info, content };
     },
     /** 私有图片和附件通过受权路由读取，不把永久存储地址交给作品库。 */
-    async asset(identity: string, versionId: string, pathHash: string) {
+    async asset(
+      identity: string,
+      versionId: string,
+      pathHash: string,
+      display?: Parameters<typeof displayBytes>[1],
+    ) {
       const version = await ready(identity, versionId);
       if (!automaticVersion(version) || !/^[a-f0-9]{64}$/.test(pathHash))
         throw new SessionError(404, 'VERSION_FILE_NOT_FOUND', '版本资源不存在');
@@ -350,6 +410,11 @@ export function createGalleryService(
       if (!file?.objectLocator)
         throw new SessionError(404, 'VERSION_FILE_NOT_FOUND', '版本资源不存在');
       fileMetadata(file, true);
+      const webp = await displayBytes(file, display);
+      if (webp) {
+        await ready(identity, versionId);
+        return { content: webp, mimeType: 'image/webp' };
+      }
       const content = await binary().downloadFile(file.objectLocator);
       if (
         content.length !== file.size ||
