@@ -157,6 +157,7 @@ test(
         assert.equal((input.remote as { branch: string }).branch, 'dev');
         assert.equal((input.remote as { root: string }).root, 'apps/site');
         assert.equal(input.figmaUrl, undefined);
+        assert.equal(input.name, '自定义名称');
         return send({ sessionId: 'one-repo' });
       }
       if (path === '/sessions/one-old/repository-delivery') {
@@ -359,9 +360,12 @@ test(
       const form = page.locator('.new-session-form');
       await form.getByText('仓库开发').click();
       await form.locator('input[type=url]').fill('https://github.com/example/demo');
+      assert.equal(await form.locator('#session-name').inputValue(), 'demo');
       await form.getByText('加载仓库').click();
       await form.getByText(/未找到 JSX/).waitFor();
       assert.ok(await form.getByText('创建并运行').isDisabled());
+
+      await form.locator('#session-name').fill('自定义名称');
       await form.locator('#git-branch').click();
       await page.locator('.ant-select-item-option-content').filter({ hasText: 'dev' }).click();
       await form.locator('#git-root').click();
@@ -370,6 +374,7 @@ test(
         .filter({ hasText: '/apps/site' })
         .click();
       await form.getByText(/会话根目录对应仓库的 \/apps\/site/).waitFor();
+      assert.equal(await form.locator('#session-name').inputValue(), '自定义名称');
       await form.getByText('创建并运行').click();
       await page.waitForURL(base + '/workbench/one/sessions/one-repo');
       await page.getByText('推送代码', { exact: true }).waitFor();

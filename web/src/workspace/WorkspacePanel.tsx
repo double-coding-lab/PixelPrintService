@@ -59,10 +59,20 @@ export default function WorkspacePanel({
   const savingRef = useRef(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const [name, setName] = useState('');
+  const [designName, setDesignName] = useState('');
+  const [repositoryName, setRepositoryName] = useState<string>();
+  const [suggestedName, setSuggestedName] = useState('');
   const [repo, setRepo] = useState(false);
   const [repoReady, setRepoReady] = useState(false);
   const [creating, setCreating] = useState(false);
+  const name = repo ? (repositoryName ?? suggestedName) : designName;
+  const setName = repo ? setRepositoryName : setDesignName;
+  function closeCreation() {
+    setCreating(false);
+    setRepositoryName(undefined);
+    setSuggestedName('');
+    setRepoReady(false);
+  }
   const defaultResolved = useRef(false);
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<Target>('h5');
@@ -214,7 +224,7 @@ export default function WorkspacePanel({
           method: 'POST',
           body: JSON.stringify(
             repo
-              ? { name: name.trim(), remote: remote(event.currentTarget) }
+              ? { name: name.trim() || suggestedName, remote: remote(event.currentTarget) }
               : {
                   name: name.trim(),
                   target,
@@ -223,8 +233,8 @@ export default function WorkspacePanel({
           ),
         },
       );
-      setName('');
-      setCreating(false);
+      setDesignName('');
+      closeCreation();
       setFigmaUrl('');
       list.first();
       createdSessionId = session.sessionId;
@@ -416,7 +426,7 @@ export default function WorkspacePanel({
               title="新建会话"
               open={creating}
               destroyOnHidden
-              onCancel={() => !pending && setCreating(false)}
+              onCancel={() => !pending && closeCreation()}
               footer={null}
               width={540}
               centered
@@ -429,6 +439,8 @@ export default function WorkspacePanel({
                   disabled={pending}
                   value={repo}
                   onChange={(e) => {
+                    setRepositoryName(undefined);
+                    setSuggestedName('');
                     setRepo(e.target.value);
                     setError('');
                   }}
@@ -443,6 +455,7 @@ export default function WorkspacePanel({
                     workspace={path}
                     disabled={pending || blocked}
                     onReady={setRepoReady}
+                    onSuggestedName={setSuggestedName}
                   />
                 ) : (
                   <>
@@ -483,7 +496,7 @@ export default function WorkspacePanel({
                 />
                 {error && <Alert type="error" showIcon title={error} />}
                 <div className="dialog-actions">
-                  <Button htmlType="button" disabled={pending} onClick={() => setCreating(false)}>
+                  <Button htmlType="button" disabled={pending} onClick={closeCreation}>
                     取消
                   </Button>
                   <button

@@ -35,9 +35,11 @@ export function RepositoryPicker({
   workspace,
   disabled,
   onReady,
+  onSuggestedName,
 }: {
   workspace: string;
   disabled: boolean;
+  onSuggestedName: (name: string) => void;
   onReady: (ready: boolean) => void;
 }) {
   const active = useRef<AbortController | null>(null);
@@ -99,7 +101,17 @@ export function RepositoryPicker({
           required
           disabled={disabled}
           placeholder="https://github.com/owner/project"
-          onChange={reset}
+          onChange={(event) => {
+            reset();
+            let name = '';
+            try {
+              const parts = new URL(event.target.value).pathname.split('/').filter(Boolean);
+              if (parts.length >= 2) name = parts.at(-1)!.replace(/\.git$/i, '');
+            } catch {
+              /* 地址尚未输入完整 */
+            }
+            onSuggestedName(name.slice(0, 128));
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
