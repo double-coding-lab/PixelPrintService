@@ -1,3 +1,4 @@
+import { reactRuntime } from './reactRuntime.mjs';
 import { formatCompilerDiagnostic } from './diagnostics.mjs';
 import {
   cp,
@@ -35,6 +36,7 @@ const CONFIG =
   /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|yarn\.lock|bun\.lockb?|(?:vite|postcss|babel|webpack|rollup|eslint|prettier|tailwind|next|metro|preview|tsconfig|jsconfig)(?:[.-].*)?|.*\.config\.[^.]+)$/i;
 let initialized = false;
 let previousFiles = new Map();
+const sassResults = new Map();
 
 /** 与宿主 runner 保持相同的受控相对路径规则。 */
 export function validPreviewPath(value) {
@@ -146,12 +148,28 @@ async function syncSnapshot(entry) {
 /** 配置/插件仅从可信模板载入；增量构建仅 watch 一轮并在返回前关闭 watcher。 */
 export async function buildPreview({ target, entry, unit, rawBase, cache, incremental = false }) {
   validatePreviewOptions({ target, entry, unit, rawBase });
+  const previous = previousFiles;
   await syncPreviewInput(entry);
+  // Reuse script transforms only while the set of resolvable files and implicit inputs is stable.
+  const reuseScripts =
+    target === 'h5' &&
+    incremental &&
+    cache &&
+    previous.size === previousFiles.size &&
+    [...previousFiles].every(
+      ([name, bytes]) =>
+        previous.has(name) && (/\.[jt]sx?$/.test(name) || previous.get(name).equals(bytes)),
+    );
+  if (!reuseScripts) sassResults.clear();
   const aliasRoot = await stat(`${root}/src`).then(
     (entry) => (entry.isDirectory() ? `${root}/src` : root),
     () => root,
   );
   const rpx = createPreviewRpxCompatibility(target, aliasRoot);
+  const renderer =
+    incremental && target === 'h5' && (await reactRuntime(templateRoot, previousFiles));
+  // A graph must never retain virtual React imports when switching back to normal dependencies.
+  if (cache && cache.prebundled !== Boolean(renderer)) cache = undefined;
   const result = await build({
     configFile: false,
     envFile: false,
@@ -164,7 +182,14 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
         enforce: 'pre',
         /** Re-run workspace transforms: Sass imports and RN asset lookups have implicit inputs. */
         shouldTransformCachedModule({ id }) {
-          if (id.startsWith(`${root}/`) && !id.includes('/node_modules/')) return true;
+          if (!id.startsWith(root + '/') || id.includes('/node_modules/')) return;
+          const name = path.relative(root, id);
+          if (reuseScripts && /\.[jt]sx?$/.test(name) && !name.includes('?')) {
+            const bytes = previousFiles.get(name);
+            if (bytes && previous.get(name)?.equals(bytes) && !bytes.includes('import.meta'))
+              return false;
+          }
+          return true;
         },
         load(id) {
           if (id.startsWith('\0')) return;
@@ -177,11 +202,12 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
             throw new Error('PREVIEW_MODULE_BOUNDARY');
         },
       },
+      renderer,
       createPreviewSourceNodes(target, root),
       relativeStaticUrls(),
       createPreviewRnAssets(target, root, aliasRoot, inputRoot),
       rpx.plugin,
-      boundedSass(root),
+      boundedSass(root, incremental && target === 'h5' ? sassResults : undefined),
       react({ babel: { babelrc: false, configFile: false } }),
     ],
     resolve: {
@@ -210,7 +236,15 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
             minify: false,
             reportCompressedSize: false,
             watch: { chokidar: { usePolling: true, interval: 1000 }, exclude: ['**/*'] },
-            rollupOptions: { cache },
+            rollupOptions: {
+              cache,
+              output: {
+                indent: false,
+                manualChunks(id) {
+                  if (id.startsWith('\0pp-react:')) return 'pp-runtime';
+                },
+              },
+            },
           }
         : {}),
     },
@@ -219,7 +253,8 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
   try {
     return await new Promise((resolve, reject) => {
       result.on('event', (event) => {
-        if (event.code === 'BUNDLE_END') resolve(event.result.cache);
+        if (event.code === 'BUNDLE_END')
+          resolve({ ...event.result.cache, prebundled: Boolean(renderer) });
         else if (event.code === 'ERROR') reject(event.error);
       });
     });

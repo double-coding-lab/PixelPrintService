@@ -266,11 +266,14 @@ export function createPreviewCache(
     /** 读取时复制完整结果，清理不会中断正在返回的资源。 */
     read(key: string, filePath: string) {
       return locked(async () => {
-        await load(key, false);
+        // Single-image caches need all their bytes. Validate and return them in one pass.
+        if (!requireIndex) {
+          const file = (await load(key, true)).files.find((item) => item.path === filePath);
+          if (!file) throw new Error('CACHE_FILE_NOT_FOUND');
+          return { content: file.content, mimeType: file.mimeType };
+        }
+        const { records } = await load(key, false);
         const dir = location(key);
-        const records: PreviewArtifactRecord[] = JSON.parse(
-          (await bytes(path.join(dir, 'manifest.json'), 1024 * 1024)).toString(),
-        );
         const record = records.find((file) => file.path === filePath);
         if (!record) throw new Error('CACHE_FILE_NOT_FOUND');
         const content = await bytes(path.join(dir, hash(record.path)), record.size);

@@ -109,6 +109,7 @@ export function createEditService(
     /** 可信构建器版本注入；默认按随包模板与依赖锁确定，不接受请求参数。 */
     buildRevision?: () => Promise<string>;
     assetCache?: ReturnType<typeof createEditAssetCache>;
+    timing?: (details: Record<string, unknown>) => void | Promise<void>;
     report?: (details: Record<string, unknown>) => void | Promise<void>;
   },
 ) {
@@ -270,53 +271,68 @@ export function createEditService(
     const settings = limits();
     const output: Array<{ path: string; content: Buffer }> = [];
     let total = 0;
-    for (const file of record.snapshot) {
-      progress('input', file.path);
-      signal.throwIfAborted();
-      const source = record.files.find((item) => item.path === file.path);
-      let content: Buffer;
-      try {
-        content =
-          file.kind === 'source'
-            ? Buffer.from(source!.content)
-            : assetCache
-              ? await assetCache.read(
-                  file,
-                  () => options.binary().downloadFile(file.objectLocator!, { signal }),
-                  signal,
-                )
-              : await options.binary().downloadFile(file.objectLocator!, { signal });
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!isMissingImageAsset(file, error)) throw error;
-        try {
-          void Promise.resolve(
-            options.report?.({
-              editId: record.editId,
-              sourceId: record.sessionId,
-              revision: record.revision,
-              editor: detached ? previewPrefix.slice(0, -1) : 'workspace',
-              phase: 'input',
-              reason: 'PREVIEW_IMAGE_MISSING',
-              artifactPath: file.path,
-            }),
-          ).catch(() => undefined);
-        } catch {
-          /** 缺图日志失败不阻断编译，不创建占位图片或改写源码。 */
-        }
-        continue;
+    const sources = new Map(record.files.map((f) => [f.path, f]));
+    // 与普通预览一致，按四个文件一组读取素材，仍按快照顺序校验大小和输出。
+    for (let start = 0; start < record.snapshot.length; start += 4) {
+      const batch = record.snapshot.slice(start, start + 4);
+      const contents = await Promise.all(
+        batch.map(async (file) => {
+          progress('input', file.path);
+          signal.throwIfAborted();
+          const source = sources.get(file.path);
+          let content: Buffer;
+          try {
+            content =
+              file.kind === 'source'
+                ? Buffer.from(source!.content)
+                : assetCache
+                  ? await assetCache.read(
+                      file,
+                      () => options.binary().downloadFile(file.objectLocator!, { signal }),
+                      signal,
+                    )
+                  : await options.binary().downloadFile(file.objectLocator!, { signal });
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!isMissingImageAsset(file, error)) throw error;
+            try {
+              void Promise.resolve(
+                options.report?.({
+                  editId: record.editId,
+                  sourceId: record.sessionId,
+                  revision: record.revision,
+                  editor: detached ? previewPrefix.slice(0, -1) : 'workspace',
+                  phase: 'input',
+                  reason: 'PREVIEW_IMAGE_MISSING',
+                  artifactPath: file.path,
+                }),
+              ).catch(() => undefined);
+            } catch {
+              /** 缺图日志失败不阻断编译，不创建占位图片或改写源码。 */
+            }
+            return undefined;
+          }
+          signal.throwIfAborted();
+          if (
+            file.kind !== 'source' &&
+            (content.length !== file.size || sha(content) !== file.sha256)
+          )
+            throw new Error('EDIT_INPUT_CORRUPT');
+          return content;
+        }),
+      );
+      for (const [i, content] of contents.entries()) {
+        if (!content) continue;
+        const file = batch[i];
+        total += content.length;
+        if (
+          total > 64 * 1024 * 1024 ||
+          output.length >= settings.filesPerSession ||
+          (file.kind === 'source' && content.length > settings.textFileBytes)
+        )
+          throw new Error('EDIT_INPUT_LIMIT');
+        output.push({ path: file.path, content });
       }
-      signal.throwIfAborted();
-      if (file.kind !== 'source' && (content.length !== file.size || sha(content) !== file.sha256))
-        throw new Error('EDIT_INPUT_CORRUPT');
-      total += content.length;
-      if (
-        total > 64 * 1024 * 1024 ||
-        output.length >= settings.filesPerSession ||
-        (file.kind === 'source' && content.length > settings.textFileBytes)
-      )
-        throw new Error('EDIT_INPUT_LIMIT');
-      output.push({ path: file.path, content });
     }
     const input: Parameters<typeof runPreviewBuild>[0] = {
       files: await preferWebpInputs(output, record.snapshot, options.imageVariants),
@@ -366,10 +382,34 @@ export function createEditService(
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
     let phase: BuildPhase = 'snapshot';
     let artifactPath: string | undefined;
+    const started = performance.now();
+    let since = started;
+    const durations: Partial<Record<BuildPhase, number>> = {};
     const progress = (next: BuildPhase, file?: string) => {
+      if (next !== phase) {
+        const now = performance.now();
+        durations[phase] = (durations[phase] ?? 0) + Math.round(now - since);
+        since = now;
+      }
       phase = next;
       artifactPath = file;
     };
+    /** 性能上报独立于构建状态，不记录源码、文件路径或凭据。 */
+    function timing(cacheHit: boolean) {
+      if (!options.timing) return;
+      const now = performance.now();
+      void Promise.resolve()
+        .then(() =>
+          options.timing?.({
+            editId: record.editId,
+            revision: record.revision,
+            cacheHit,
+            totalMs: Math.round(now - started),
+            phaseMs: { ...durations, publish: Math.round(now - since) },
+          }),
+        )
+        .catch(() => undefined);
+    }
     const done = Promise.resolve()
       .then(async () => {
         const current = await store.load(recordKey(record));
@@ -389,6 +429,7 @@ export function createEditService(
           signal.throwIfAborted();
           progress('publish');
           await settle(record, { status: 'ready', key: cacheKey });
+          timing(true);
           return;
         }
         const built = await build(record, signal, progress);
@@ -410,6 +451,7 @@ export function createEditService(
         signal.throwIfAborted();
         progress('publish');
         await settle(record, { status: 'ready', key: cacheKey });
+        timing(false);
       })
       .catch(async (error: unknown) => {
         if (controller.signal.aborted || closed) {

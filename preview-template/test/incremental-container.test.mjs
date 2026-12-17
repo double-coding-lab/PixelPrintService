@@ -135,6 +135,24 @@ test('trusted cold build and serial incremental worker', { timeout: 90000 }, asy
         );
       },
     );
+    await t.test('React runtime falls back when a new import changes the graph', async () => {
+      const build = (cache) => buildPreview({ ...options, incremental: true, cache });
+      const filename = temporary + '/input/page.tsx';
+      const saved = await readFile(filename);
+      const first = await build();
+      assert.equal(first.prebundled, true);
+      await writeFile(
+        filename,
+        'import {createPortal} from "react-dom";export default function Other(){return createPortal(<b>PORTAL_MARK</b>,document.body)}',
+      );
+      const fallback = await build(first);
+      assert.equal(fallback.prebundled, false);
+      assert.match(await output(), /PORTAL_MARK/);
+      await writeFile(filename, saved);
+      assert.equal((await build(fallback)).prebundled, true);
+      assert.doesNotMatch(await output(), /PORTAL_MARK/);
+    });
+
     await t.test(
       'real watch cache, serial results, recovery and configuration cache keys',
       async () => {
@@ -164,6 +182,18 @@ test('trusted cold build and serial incremental worker', { timeout: 90000 }, asy
         assert.match(await output(), /blue/);
         await setTimeout(100);
         assert.equal(calls.length, 2);
+        await writeFile(
+          `${temporary}/input/page.tsx`,
+          'import "./style.scss"; export default function Page(){return <div>NEW_SCRIPT_ONLY</div>}',
+        );
+        assert.equal((await send(request())).incremental, true);
+        assert.match(await output(), /NEW_SCRIPT_ONLY/);
+        assert.doesNotMatch(await output(), /WARM_SENTINEL/);
+        assert.match(await output(), /blue/);
+        await writeFile(`${temporary}/input/_colors.scss`, '$color: lime;');
+        assert.equal((await send(request())).incremental, true);
+        assert.match(await output(), /lime/);
+        assert.doesNotMatch(await output(), /color:\s*blue/);
         assert.equal(
           (await send(request({ unit: { outputUnit: 'vw', outputBase: 375 } }))).incremental,
           false,

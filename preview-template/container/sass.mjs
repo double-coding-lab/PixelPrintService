@@ -3,12 +3,14 @@ import path from 'node:path';
 import * as sass from 'sass';
 
 /** 自定义非 file: importer，仅允许读取工作区内的 Sass/CSS，禁用原生磁盘 importer。 */
-export function boundedSass(root) {
+export function boundedSass(root, results) {
   /** 拒绝文件路径越界；实际输入不能携带符号链接。 */
   function checked(filename) {
     if (!filename.startsWith(`${root}/`)) throw new Error('PREVIEW_SASS_BOUNDARY');
     return filename;
   }
+  let remaining = 2 * 1024 * 1024;
+  if (results) for (const item of results.values()) remaining -= item.size;
   const importer = {
     canonicalize(url, context) {
       if (url.startsWith('sass:')) return null;
@@ -65,6 +67,10 @@ export function boundedSass(root) {
       const filename = id.split('?')[0];
       if (!/\.(scss|sass)$/.test(filename)) return;
       checked(filename);
+      // Only plain H5 style imports participate. Vite still processes URLs and emits CSS each time.
+      const memo = filename === id ? results : undefined;
+      const cached = memo?.get(id);
+      if (cached && cached.source === source) return { code: cached.css, map: null };
       let result;
       try {
         result = await sass.compileStringAsync(source, {
@@ -78,9 +84,10 @@ export function boundedSass(root) {
       } catch (error) {
         // 将 Sass 的零基定位转换为编译协议；源码与原始异常只保留在 cause 中。
         const span = error?.span;
-        const file = span?.url?.protocol === 'preview:'
-          ? checked(decodeURIComponent(span.url.pathname))
-          : filename;
+        const file =
+          span?.url?.protocol === 'preview:'
+            ? checked(decodeURIComponent(span.url.pathname))
+            : filename;
         const failed = new Error('PREVIEW_STYLE_COMPILE_FAILED', { cause: error });
         failed.pluginCode = /^Undefined variable[.]/.test(error?.sassMessage ?? '')
           ? 'SASS_UNDEFINED_VARIABLE'
@@ -91,6 +98,13 @@ export function boundedSass(root) {
         throw failed;
       }
       // Vite's CSS preprocessor sees plain CSS here; it cannot load user Sass imports again.
+      if (memo) {
+        const size = Buffer.byteLength(source) + Buffer.byteLength(result.css);
+        if (size <= remaining) {
+          memo.set(id, { source, css: result.css, size });
+          remaining -= size;
+        }
+      }
       return { code: result.css, map: null };
     },
   };

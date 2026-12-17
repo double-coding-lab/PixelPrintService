@@ -80,6 +80,9 @@ export function installPreview(
         const binary = createImageFileClient(app, readConfig, 'pro');
         return createEditService(app.mysql, {
           store: createRedisEditStore(app.redis),
+          timing: (details) => {
+            app.logging.info({ title: 'D2C 临时预览', message: '编辑预览耗时', addInfo: details });
+          },
           report: (details) => {
             const missingImage = details.reason === 'PREVIEW_IMAGE_MISSING';
             const entry = {
