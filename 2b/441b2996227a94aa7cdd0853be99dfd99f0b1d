@@ -1,0 +1,45 @@
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_cf05011a651109::t_ed7755eff50daf 138,154-160
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_659cbad63b6b64 3,215,223,226,239-245
+.gitignore
+  s_cf05011a651109::t_d93e870ccec240 21-23
+preview-template/container/build.mjs
+  s_cf05011a651109::t_0530fbfad18009 168,228-230
+preview-template/container/reactRuntime.mjs
+  s_cf05011a651109::t_e689f6b393e2d6 1,15-37,40-41,44-46,50-59,61-81,89-90,92,96-107,109-128,135,146,161-162,165-170,172,175-176,181-182,192-199
+src/functions/d2c/edit/hotCache.ts
+  s_cf05011a651109::t_98676358e0c2ad 1-2,103-126
+src/functions/d2c/edit/routes.ts
+  s_cf05011a651109::t_1d6f5a21266b8a 59-67
+src/functions/d2c/edit/service.ts
+  s_cf05011a651109::t_79113d7f40f652 1,140,191-196,257,259,357,396-400,444-445,464-465,468,497-501,506,521-522,574,577-580,587,780,809-815,827-838,840-855,1046-1050
+src/functions/d2c/edit/store.ts
+  s_cf05011a651109::t_73281f3c259558 58-60,64,130-134,140-141,143
+src/functions/d2c/preview/cache.ts
+  s_cf05011a651109::t_e2883c8feb9b2b 291-298
+test/editHotCache.test.ts
+  s_cf05011a651109::t_a49285780a3d8b 3-6,61-91
+test/editMissingImages.test.ts
+  s_cf05011a651109::t_dd96721306ce35 352-368
+test/editRedisCompatibility.test.ts
+  s_cf05011a651109::t_f823b47227882e 103-113
+web/src/workspace/editWorkspaceState.ts
+  s_cf05011a651109::t_b20df4387a506e 272,287-288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "2b441b2996227a94aa7cdd0853be99dfd99f0b1d",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
