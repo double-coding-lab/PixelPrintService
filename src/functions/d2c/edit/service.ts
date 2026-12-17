@@ -1,3 +1,4 @@
+import { editOutputCache } from './hotCache';
 import { displayUrls } from '../images/display';
 import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { editImageResources, type EditImageResource } from './imageResources';
@@ -134,8 +135,10 @@ export function createEditService(
     if (detached) await detached.authorize(owner, sourceId);
     else await ownedSession(mysql, owner, sourceId, undefined, 'read');
   }
-  const cache =
+  const disk =
     options.cache ?? createPreviewCache('.runtime/edit-previews', { ttlMs: EDIT_TTL_MS });
+  const hotCache = options.run ? undefined : editOutputCache(disk, options.timing);
+  const cache = hotCache ?? disk;
   const buildRevision = options.buildRevision ?? createEditBuildRevision();
   const warm = options.run ? undefined : (options.warmRunner ?? createWarmPreviewRunner());
   const preheating = new Map<string, { controller: AbortController; queued: boolean }>();
@@ -399,6 +402,7 @@ export function createEditService(
     let artifactPath: string | undefined;
     const started = performance.now();
     let since = started;
+    const sandboxTiming: Record<string, number> = {};
     const durations: Partial<Record<BuildPhase, number>> = {};
     const progress = (next: BuildPhase, file?: string) => {
       if (next !== phase) {
@@ -420,6 +424,7 @@ export function createEditService(
             revision: record.revision,
             cacheHit,
             totalMs: Math.round(now - started),
+            ...sandboxTiming,
             phaseMs: { ...durations, publish: Math.round(now - since) },
           }),
         )
@@ -440,7 +445,10 @@ export function createEditService(
         progress('cache');
         const cacheKey = await key(record);
         signal.throwIfAborted();
-        if (await cache.has(cacheKey)) {
+        const lookupStart = performance.now();
+        const hit = await cache.has(cacheKey);
+        sandboxTiming.cacheLookupMs = Math.round(performance.now() - lookupStart);
+        if (hit) {
           signal.throwIfAborted();
           progress('publish');
           const published = await settle(record, { status: 'ready', key: cacheKey });
@@ -498,7 +506,9 @@ export function createEditService(
         )
           return;
         progress('cache');
-        await cache.write(cacheKey, built);
+        const writeStart = performance.now();
+        await cache.write(cacheKey, built, { editId: record.editId, revision: record.revision });
+        sandboxTiming.cachePublishMs = Math.round(performance.now() - writeStart);
         signal.throwIfAborted();
         progress('publish');
         await settle(record, { status: 'ready', key: cacheKey });
@@ -1016,11 +1026,12 @@ export function createEditService(
         throw new SessionError(404, 'PREVIEW_FILE_NOT_FOUND', '临时预览资源不存在，请刷新预览');
       }
     },
-    /** 进程只持取消句柄；重启后 GET 可从 Redis 快照恢复缺失的构建缓存。 */
+    /** 进程内仅保留有界缓存与任务句柄；重启后 GET 可从 Redis 快照恢复缺失的构建缓存。 */
     async close() {
       closed = true;
       for (const job of jobs.values()) job.controller.abort();
       await Promise.allSettled([...jobs.values()].map((job) => job.done));
+      await hotCache?.flush();
       await warm?.close();
     },
     cleanup: () => cache.cleanup(),

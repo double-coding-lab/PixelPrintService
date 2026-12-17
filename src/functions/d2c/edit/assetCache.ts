@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto';
 import { createPreviewCache, type PreviewCache } from '../preview/cache';
+import { editMemory } from './hotCache';
 import { EDIT_TTL_MS } from './store';
 
 export const EDIT_ASSET_CACHE_ROOT = '.runtime/edit-inputs';
 
-/** 只缓存已校验的构建输入图片；使用磁盘摘要缓存，不将副本或业务正文放入内存。 */
+/** 只复用通过快照校验的图片，避免连续编辑重复访问磁盘。 */
 export function createEditAssetCache(
   cache: Pick<PreviewCache, 'read' | 'write' | 'cleanup'> = createPreviewCache(
     EDIT_ASSET_CACHE_ROOT,
     { ttlMs: EDIT_TTL_MS, requireIndex: false },
   ),
 ) {
+  const memory = editMemory<Buffer>(16 * 1024 * 1024, 512);
   return {
     /** 命中与下载均复核实际大小和SHA，损坏/淘汰缓存可重取；不缓存失败或不完整图片。 */
     async read(
@@ -28,10 +30,15 @@ export function createEditAssetCache(
         );
       }
       signal.throwIfAborted();
+      const hot = memory.get(file.sha256);
+      if (hot && valid(hot)) return Buffer.from(hot);
       try {
         const value = await cache.read(file.sha256, 'asset');
         signal.throwIfAborted();
-        if (valid(value.content)) return value.content;
+        if (valid(value.content)) {
+          memory.set(file.sha256, Buffer.from(value.content), file.size);
+          return value.content;
+        }
       } catch {
         /** 缓存不可用回退可信下载，后续仍使用相同快照摘要校验。 */
       }
@@ -39,6 +46,7 @@ export function createEditAssetCache(
       const content = await download();
       signal.throwIfAborted();
       if (!valid(content)) throw new Error('EDIT_INPUT_CORRUPT');
+      memory.set(file.sha256, Buffer.from(content), file.size);
       try {
         await cache.write(file.sha256, [
           { path: 'asset', content, mimeType: 'application/octet-stream' },
@@ -49,6 +57,9 @@ export function createEditAssetCache(
       signal.throwIfAborted();
       return content;
     },
-    cleanup: () => cache.cleanup(),
+    cleanup: () => {
+      memory.cleanup();
+      return cache.cleanup();
+    },
   };
 }

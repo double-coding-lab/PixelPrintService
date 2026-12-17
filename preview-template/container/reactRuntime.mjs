@@ -1,3 +1,5 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import ts from 'typescript';
 import path from 'node:path';
@@ -9,6 +11,13 @@ const modules = new Map([
 ]);
 const prefix = '\0pp-react:';
 let compiled;
+const vendor = new URL('../.pp-react.js', import.meta.url);
+
+/** Only the image builder writes this trusted, template-local bundle. */
+export async function prepareReactRuntime() {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  await writeFile(vendor, await compile(root));
+}
 
 /** Fall back to the regular graph for dynamic imports, custom JSX factories or other packages. */
 function simpleReactPage(files) {
@@ -65,9 +74,12 @@ async function compile(root) {
 /** Keep Rollup's page linking and asset emission, skipping repeated React graph bundling. */
 export async function reactRuntime(root, files) {
   if (!simpleReactPage(files)) return;
+  let codePrefix;
   try {
-    compiled ??= await compile(root);
+    compiled ??= readFile(vendor, 'utf8').catch(() => compile(root));
+    codePrefix = await compiled;
   } catch {
+    compiled = undefined;
     return;
   }
   return {
@@ -85,7 +97,7 @@ export async function reactRuntime(root, files) {
     },
     renderChunk(code, chunk) {
       if (!chunk.moduleIds.some((id) => id.startsWith(prefix))) return;
-      return { code: compiled + '\n' + code, map: null };
+      return { code: codePrefix + '\n' + code, map: null };
     },
   };
 }

@@ -20,6 +20,7 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 FROM runtime-deps AS runtime
 COPY --chown=node:node . .
+RUN node --input-type=module -e "import { prepareReactRuntime } from './preview-template/container/reactRuntime.mjs'; await prepareReactRuntime()"
 COPY --from=builder --chown=node:node /app/dist ./dist
 RUN mkdir -p .runtime .data && chown node:node .runtime .data
 ENTRYPOINT ["sh", "/app/scripts/docker-entrypoint.sh"]

@@ -179,6 +179,19 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
     plugins: [
       {
         name: 'pixelprint-module-boundary',
+        // A new watch task resets its initial cache. Restore scripts after this reset.
+        // CommonJS imports need their virtual proxy metadata; rebuild asset and CSS state.
+        options(options) {
+          if (!incremental || !cache?.modules) return;
+          options.cache = {
+            modules: cache.modules.filter(({ id }) => {
+              if (id.endsWith('?commonjs-es-import')) return true;
+              if (id.includes('?') || id.includes('\0') || !/\.[cm]?[jt]sx?$/.test(id))
+                return false;
+              return id.includes('/node_modules/') || (reuseScripts && id.startsWith(root + '/'));
+            }),
+          };
+        },
         enforce: 'pre',
         /** Re-run workspace transforms: Sass imports and RN asset lookups have implicit inputs. */
         shouldTransformCachedModule({ id }) {
