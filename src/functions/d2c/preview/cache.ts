@@ -255,6 +255,37 @@ export function createPreviewCache(
     if (total + incoming > maxBytes) throw new Error('CACHE_LIMIT');
   }
 
+  type ImageBatch = {
+    keys: string[];
+    results: Promise<PromiseSettledResult<CachedPreviewFile[]>[]>;
+  };
+  let pendingImages: ImageBatch | undefined;
+
+  /** 同一轮最多四个输入图片读取共用一次目录租约，单张损坏不影响其余命中。 */
+  async function readImage(key: string, filePath: string) {
+    if (!pendingImages) {
+      const keys: string[] = [];
+      const batch = {
+        keys,
+        results: locked(() =>
+          Promise.allSettled(keys.map(async (k) => (await load(k, true)).files)),
+        ),
+      };
+      pendingImages = batch;
+      queueMicrotask(() => {
+        if (pendingImages === batch) pendingImages = undefined;
+      });
+    }
+    const batch = pendingImages;
+    const index = batch.keys.push(key) - 1;
+    if (batch.keys.length === 4) pendingImages = undefined;
+    const result = (await batch.results)[index];
+    if (result.status === 'rejected') throw result.reason;
+    const file = result.value.find((item) => item.path === filePath);
+    if (!file) throw new Error('CACHE_FILE_NOT_FOUND');
+    return { content: file.content, mimeType: file.mimeType };
+  }
+
   return {
     /** 查询只读取已原子发布且完整的结果；缺失不修改数据库状态。 */
     has(key: string) {
@@ -277,13 +308,8 @@ export function createPreviewCache(
     },
     /** 读取时复制完整结果，清理不会中断正在返回的资源。 */
     read(key: string, filePath: string) {
+      if (!requireIndex) return readImage(key, filePath);
       return locked(async () => {
-        // Single-image caches need all their bytes. Validate and return them in one pass.
-        if (!requireIndex) {
-          const file = (await load(key, true)).files.find((item) => item.path === filePath);
-          if (!file) throw new Error('CACHE_FILE_NOT_FOUND');
-          return { content: file.content, mimeType: file.mimeType };
-        }
         const { records } = await load(key, false);
         const dir = location(key);
         const record = records.find((file) => file.path === filePath);
@@ -296,6 +322,7 @@ export function createPreviewCache(
     },
     /** 在私有临时目录写完并核验后原子发布，磁盘只保留可再生成的编译输出。 */
     write(key: string, files: CachedPreviewFile[]) {
+      pendingImages = undefined;
       return locked(async () => {
         const destination = location(key);
         if (
@@ -371,6 +398,7 @@ export function createPreviewCache(
     },
     /** 启动和定期清理共用容量、过期与临时目录规则。 */
     cleanup() {
+      pendingImages = undefined;
       return locked(() => clean());
     },
   };

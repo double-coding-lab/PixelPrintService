@@ -44,14 +44,22 @@ export async function mount(host) {
     };
   }
   async function selection(value) {
+    const previousKey = selected?.fileKey;
     selected = value || (await host.selection());
     $('selection').textContent =
       selected?.ids?.length === 1
         ? `${selected.name || '选中节点'} · ${selected.ids[0]}`
         : '请选择一个页面画板或节点';
-    if (selected.fileKey)
-      $('link').value = `https://www.figma.com/design/${encodeURIComponent(selected.fileKey)}`;
-    $('confirm-row').hidden = Boolean(selected.fileKey);
+    const automatic = Boolean(selected?.fileKey);
+    $('link').readOnly = automatic;
+    if (automatic || previousKey) $('link').value = '';
+    if (automatic && selected.ids?.length === 1 && /^\d+:\d+$/.test(selected.ids[0])) {
+      $('link').value = designSource(
+        `https://www.figma.com/design/${encodeURIComponent(selected.fileKey)}`,
+        selected,
+      ).url;
+    }
+    $('confirm-row').hidden = automatic;
     $('confirm').checked = false;
   }
   async function credentials(signal) {
@@ -183,8 +191,20 @@ export async function mount(host) {
     update();
     notice('正在提交生成任务…');
     try {
+      const before = selected;
+      const current = await host.selection();
+      active.signal.throwIfAborted();
+      if (
+        selected !== before ||
+        current?.fileKey !== before?.fileKey ||
+        current?.ids?.length !== 1 ||
+        current.ids[0] !== before?.ids?.[0]
+      ) {
+        if (selected === before) await selection(current);
+        throw Error('选区已变化，请确认当前稿件和图层后重新生成');
+      }
       if (!selected?.fileKey && !$('confirm').checked) throw Error('请确认稿件链接属于当前文件');
-      const source = designSource($('link').value, selected);
+      const source = designSource($('link').value, current);
       const session = await client.generate(
         { source, target: $('target').value, requirement: $('requirement').value },
         active.signal,

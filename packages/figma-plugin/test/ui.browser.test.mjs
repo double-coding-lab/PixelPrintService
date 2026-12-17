@@ -23,7 +23,7 @@ test(
     const m=event.data.pluginMessage;
     if(event.source!==frame.contentWindow || !m || m.type==='reply')return;
     let value;
-    if(m.type==='selection')value={ids:['1:2'],name:'Home',fileKey:'ABC'};
+    if(m.type==='selection')value=window.currentSelection||{ids:['1:2'],name:'Home',fileKey:'ABC'};
     if(m.type==='load')value={platformOrigin:'https://other.example.test',lastSession:{workspaceId:'old',sessionId:'old'}};
     if(m.type==='save'){window.saved=m.value;value=m.value;}
     if(m.type==='open'){window.opened.push(m.value);}
@@ -99,10 +99,46 @@ test(
       await page.goto(`http://127.0.0.1:${server.address().port}`);
       const frame = page.frameLocator('iframe');
       await frame.locator('#selection').filter({ hasText: 'Home' }).waitFor();
+      assert.equal(
+        await frame.locator('#link').inputValue(),
+        'https://www.figma.com/design/ABC?node-id=1-2',
+      );
+      assert.equal(await frame.locator('#link').isEditable(), false);
+      await page.evaluate(() => {
+        window.currentSelection = { ids: [], fileKey: 'ABC' };
+      });
+      await frame.locator('#refresh').click();
+      await frame.locator('#selection').filter({ hasText: '请选择' }).waitFor();
+      assert.equal(await frame.locator('#link').inputValue(), '');
+      await page.evaluate(() => {
+        window.currentSelection = { ids: ['3:4'], name: 'Other', fileKey: null };
+      });
+      await frame.locator('#refresh').click();
+      await frame.locator('#selection').filter({ hasText: 'Other' }).waitFor();
+      assert.equal(await frame.locator('#link').isEditable(), true);
+      await page.evaluate(() => {
+        window.currentSelection = null;
+      });
+      await frame.locator('#refresh').click();
+      await frame.locator('#selection').filter({ hasText: 'Home' }).waitFor();
       assert.equal(await frame.locator('#task').isHidden(), true);
       await frame.locator('#login').click();
       await frame.locator('#account').filter({ hasText: '已登录' }).waitFor();
       await frame.locator('#requirement').fill('Button interaction');
+      await page.evaluate(() => {
+        window.currentSelection = { ids: ['5:6'], name: 'New', fileKey: 'ABC' };
+      });
+      await frame.locator('#generate').click();
+      await frame.locator('#notice').filter({ hasText: '选区已变化' }).waitFor();
+      assert.equal(
+        await frame.locator('#link').inputValue(),
+        'https://www.figma.com/design/ABC?node-id=5-6',
+      );
+      await page.evaluate(() => {
+        window.currentSelection = null;
+      });
+      await frame.locator('#refresh').click();
+      await frame.locator('#selection').filter({ hasText: 'Home' }).waitFor();
       await frame.locator('#generate').click();
       await frame
         .locator('#status')

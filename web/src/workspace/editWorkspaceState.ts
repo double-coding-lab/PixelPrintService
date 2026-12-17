@@ -163,7 +163,7 @@ export class EditWorkspaceController {
   }
 
   /** 仅 building 时每半秒读取一次；poll 永远不接管本地 files 和 entryPath。 */
-  private poll() {
+  private poll(delay = 500) {
     this.stopPolling();
     const copy = this.state.copy;
     if (!this.active || !copy || copy.preview.status !== 'building') return;
@@ -188,7 +188,7 @@ export class EditWorkspaceController {
         if (this.active && generation === this.generation && !controller.signal.aborted)
           this.update({ error: errorMessage(reason) });
       }
-    }, 500);
+    }, delay);
   }
 
   /** 每次进入新 POST；不取消创建请求，以便退出后收到 editId 时立即 DELETE。 */
@@ -265,15 +265,14 @@ export class EditWorkspaceController {
     this.write = controller;
     this.update({ pending: 'saving', error: '' });
     try {
+      const originals = new Map(copy.files.map((file) => [file.path, file.content]));
+      const changed = files.filter((file) => originals.get(file.path) !== file.content);
       const value = await this.request<EditCopy>(`${this.root}/${id(copy.editId)}`, {
         method: 'PUT',
         signal: controller.signal,
         body: JSON.stringify({
           baseRevision: copy.revision,
-          files: files.filter(
-            (file) =>
-              copy.files.find((prior) => prior.path === file.path)?.content !== file.content,
-          ),
+          files: changed,
           ...(entryPath ? { entryPath } : {}),
         }),
       });
@@ -284,7 +283,12 @@ export class EditWorkspaceController {
         files: this.state.files === files ? value.files : this.state.files,
         entryPath: this.state.entryPath === entryPath ? value.entryPath : this.state.entryPath,
       });
-      this.poll();
+      // H5 保存后尽早接入服务端等待，跨实例或超时仍按常规间隔轮询。
+      const styleOnly =
+        entryPath === copy.entryPath &&
+        changed.length > 0 &&
+        changed.every((file) => /\.(css|scss|sass)$/i.test(file.path));
+      this.poll(copy.target === 'h5' || styleOnly ? 120 : 500);
       return true;
     } catch (reason) {
       if (this.active && generation === this.generation && !controller.signal.aborted) {

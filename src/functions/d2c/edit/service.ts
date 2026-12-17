@@ -754,7 +754,7 @@ export function createEditService(
           const finished = await Promise.race([
             job.done.then(() => true),
             new Promise<boolean>((resolve) => {
-              timer = setTimeout(() => resolve(false), 1200);
+              timer = setTimeout(() => resolve(false), record.target === 'h5' ? 2800 : 1200);
             }),
           ]);
           if (finished) record = await load(userId, sessionId, editId);
