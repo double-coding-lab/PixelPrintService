@@ -1,0 +1,21 @@
+docs/PixelPrint技术分享.md
+  s_cf05011a651109::t_c632ef3f60d28a 1-56
+docs/README.md
+  s_cf05011a651109::t_daa02ba7b307b5 5-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "18f4a50e267969d623f97861039c9bba488d2546",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
