@@ -1,3 +1,4 @@
+import { resumedFeedback } from '../rules/learning';
 import type { FlatSourceUpdate } from './flatEntry';
 import {
   FIRST_GENERATION_SOURCE,
@@ -498,6 +499,21 @@ export function createRunPersistence(
           generationOrigin: generationOrigin(rows, entries),
           reusableLegacyManifests,
           resumeFromRunId: run.resumeFromRunId,
+          learningFeedback:
+            incoming.kind === 'stage' && run.resumeFromRunId
+              ? await resumedFeedback(
+                  run.resumeFromRunId,
+                  entries,
+                  async (runId) =>
+                    (
+                      await runs.findOne({
+                        where: { sessionId: lease.sessionId, runId },
+                        attributes: ['resumeFromRunId'],
+                        transaction,
+                      })
+                    )?.resumeFromRunId,
+                ).catch(() => '')
+              : undefined,
           ruleTeamId: workspace.teamId,
           ruleOwner: workspace.createdUserId,
           ownerUserId: run.requestedUserId ?? workspace.createdUserId,

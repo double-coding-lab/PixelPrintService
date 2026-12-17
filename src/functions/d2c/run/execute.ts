@@ -339,7 +339,7 @@ export async function executeGenerationRun(input: {
       typeof message === 'string'
         ? message
         : message.flatMap((block) => (block.type === 'input_text' ? [block.text] : [])).join('\n');
-    feedback = editing ? editText.slice(0, 1500) : '';
+    feedback = editing ? (snapshot.learningFeedback ?? editText).slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
         ruleRecord: record,
@@ -622,6 +622,7 @@ export async function executeGenerationRun(input: {
     clearTimeout(timeout);
     await stopHeartbeat();
     const summary = changes.summary();
+    const evidence = changes.details();
     const learningModel = {
       baseURL: snapshot.model.MODEL_BASE_URL,
       name: snapshot.model.MODEL_NAME,
@@ -648,6 +649,7 @@ export async function executeGenerationRun(input: {
         completed,
         {
           changes: summary,
+          evidence,
           skip: !editing
             ? '首次生成'
             : !changed
@@ -657,7 +659,8 @@ export async function executeGenerationRun(input: {
                 : undefined,
           distill: input.testModel
             ? undefined
-            : (hits, names) => distill(learningModel, redact(feedback), summary, hits, names),
+            : (hits, names) =>
+                distill(learningModel, redact(feedback), summary, hits, names, evidence),
           audit:
             input.testModel || !selected
               ? undefined

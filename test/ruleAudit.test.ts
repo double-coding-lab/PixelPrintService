@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Sequelize } from 'sequelize';
 import { autoReview, promotion, reportedCandidate } from '../src/functions/d2c/rules/automatic';
-import { assess, audit, draftId, createAuditor } from '../src/functions/d2c/rules/learning';
+import {
+  changeTracker,
+  resumedFeedback,
+  assess,
+  audit,
+  draftId,
+  createAuditor,
+} from '../src/functions/d2c/rules/learning';
 import { ruleRecorder } from '../src/functions/d2c/rules/record';
 
 const ok = {
@@ -124,7 +131,7 @@ test('public candidates observe before use, require different designs, demote on
         return assess(ok);
       },
     });
-    assert.match(log, /AI 审核 90%/);
+    assert.match(log, /AI 审核 90 分/);
   }
   await correct('one', 'a');
   assert.equal(row.status, 'observe');
@@ -218,4 +225,57 @@ test('second reviewer uses its own key, falls back once only on failure and hono
     baseURL: 'https://bound.invalid/v1',
   })(input);
   assert.deepEqual(calls, ['bound']);
+});
+test('resume follows only the linked original user text, without attachments', async () => {
+  const entries = [
+    {
+      kind: 'message',
+      runId: 'original',
+      sdkItem: {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '数字不可见' },
+          { type: 'input_image', text: 'hidden' },
+        ],
+      },
+    },
+    { kind: 'message', runId: 'other', sdkItem: { role: 'user', content: '其他需求' } },
+    { kind: 'stage', runId: 'next', sdkItem: { role: 'user', content: '继续' } },
+  ];
+  assert.equal(await resumedFeedback('next', entries, async () => 'original'), '数字不可见');
+  assert.equal(await resumedFeedback('next', entries, async () => 'next'), '');
+  assert.equal(await resumedFeedback('missing', entries, async () => null), '');
+});
+test('only concrete changes supplement a valid verdict and never bypass vetoes', () => {
+  const content = '.private {position: static; z-index: 1; color:red;}';
+  const tracker = changeTracker([{ path: 'a', content }]);
+  tracker.track('a', '.private {position: relative; z-index: 1; color:var(--private);}');
+  assert.deepEqual(tracker.details(), ['position 移除 static', 'position 新增 relative']);
+  tracker.track('a', content);
+  assert.deepEqual(tracker.details(), []);
+  const low = { ...ok, name: '多余标题', confidence: 0.35 };
+  assert.equal(assess(low).approved, false);
+  assert.equal(assess(low, true).approved, true);
+  assert.equal(assess({ ...low, safe: false }, true).approved, false);
+  assert.equal(assess({ ...low, conflict: true }, true).approved, false);
+});
+test('DeepSeek short requests disable thinking and reject truncated JSON', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+    assert.equal(body.max_tokens, 2048);
+    assert.equal(body.chat_template_kwargs, undefined);
+    return Response.json({
+      choices: [{ finish_reason: 'length', message: { content: JSON.stringify(ok) } }],
+    });
+  });
+  await assert.rejects(
+    audit(
+      { name: 'deepseek-v4.1-flash', apiKey: 'test', baseURL: 'https://example.invalid' },
+      '用户反馈',
+      'R01',
+      { candidate: draft, others: [], changes: [], hits: [] },
+    ),
+    /truncated/,
+  );
 });

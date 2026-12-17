@@ -114,7 +114,7 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
           <p>
             {r.id.startsWith('ai-') || r.scope === 't:' + PUBLIC_TEAM_ID
               ? {
-                  pending: 'AI 审核通过且置信度达到 90% 后进入观察。可人工复核。',
+                  pending: 'AI 审核六项通过且综合分达到 90 分 后进入观察。可人工复核。',
                   observe:
                     '至少 3 轮通过审核的纠错、覆盖 2 份设计稿且无争议或误报后可自动启用。' +
                     (r.id.startsWith('ai-')

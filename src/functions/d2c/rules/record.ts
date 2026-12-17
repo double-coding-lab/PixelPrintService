@@ -222,6 +222,7 @@ export function ruleRecorder(run: Run) {
       completed = true,
       options?: {
         changes: string[];
+        evidence?: string[];
         skip?: string;
         distill?: (hits: string[], names: string[]) => Promise<Draft | null>;
         audit?: (input: AuditInput) => Promise<ReturnType<typeof assess>>;
@@ -414,6 +415,7 @@ export function ruleRecorder(run: Run) {
               candidate,
               others: [...others].filter(([k]) => k !== id).map(([, v]) => v),
               changes: options.changes,
+              evidence: options.evidence,
               hits,
             });
             const action = await autoReview(db, run.scope, id, {

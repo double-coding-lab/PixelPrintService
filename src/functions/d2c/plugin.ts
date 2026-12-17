@@ -1,3 +1,4 @@
+import { shortCompletionOptions } from './shortCompletion';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import responseData from '@/common/response';
@@ -67,7 +68,6 @@ type ModelConfig = { MODEL_BASE_URL: string; MODEL_NAME: string; MODEL_API_KEY: 
  */
 async function callModel(cfg: ModelConfig, prompt: string): Promise<string> {
   const base = cfg.MODEL_BASE_URL.replace(/\/chat\/completions\/?$/, '').replace(/\/$/, '');
-  const disableThinking = /^(Qwen|deepseek)/i.test(cfg.MODEL_NAME);
   const resp = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.MODEL_API_KEY}` },
@@ -76,7 +76,7 @@ async function callModel(cfg: ModelConfig, prompt: string): Promise<string> {
       messages: [{ role: 'user', content: prompt }],
       max_tokens: 300,
       temperature: 0,
-      ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+      ...shortCompletionOptions(cfg.MODEL_NAME),
     }),
   });
   if (!resp.ok)
