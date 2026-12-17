@@ -1,0 +1,41 @@
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_cf05011a651109::t_6d19995204c59c 13
+.Knowledge/topics/community-cli.md
+  s_cf05011a651109::t_8deb0b06be1b39 3,53
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_044ac0cff8eb83 3,225-226
+docs/CLI与Figma插件.md
+  s_cf05011a651109::t_babad900a3677f 32
+docs/预览执行逻辑.md
+  s_cf05011a651109::t_10771ef7a74b06 117
+packages/figma-plugin/src/ui/app.mjs
+  s_cf05011a651109::t_0df795eec132ad 47,53-62,194-205,207
+packages/figma-plugin/test/ui.browser.test.mjs
+  s_cf05011a651109::t_56fc5fd9f6ac6e 26,102-123,128-141
+src/functions/d2c/edit/service.ts
+  s_cf05011a651109::t_7fc3c36e4c50c9 757
+src/functions/d2c/preview/cache.ts
+  s_cf05011a651109::t_5d398cb1c139eb 258-288,311,325,401
+test/editAssetCache.test.ts
+  s_cf05011a651109::t_2f82120485e393 1-86
+test/editPreviewPolling.test.ts
+  s_cf05011a651109::t_8adc8177c695b9 1-69
+web/src/workspace/editWorkspaceState.ts
+  s_cf05011a651109::t_d3d39a3e7be97a 166,191,268-269,275,286-291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "2812a27aca0419212228470b4918a015eb571646",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
