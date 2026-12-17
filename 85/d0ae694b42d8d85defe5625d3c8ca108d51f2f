@@ -1,0 +1,35 @@
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_b224fdb8527e44 407-408
+src/functions/d2c/plugin.ts
+  s_f084de538b079d::t_40a046a3fc0cd8 1,79
+src/functions/d2c/rules/learning.ts
+  s_f084de538b079d::t_dc091b645581a4 1,27-93,97,121,129-139,142,159-160,168-171,187,194-195,202,213-220,222-232,240,244-250,265,268,280
+src/functions/d2c/rules/record.ts
+  s_f084de538b079d::t_34790224030b9d 225,418
+src/functions/d2c/run/execute.ts
+  s_f084de538b079d::t_007364f3479a5d 342,625,652,662-663
+src/functions/d2c/run/persistence.ts
+  s_f084de538b079d::t_6277896afd7d85 1,502-516
+src/functions/d2c/shortCompletion.ts
+  s_f084de538b079d::t_9933143e86b7eb 1-6
+test/ruleAudit.test.ts
+  s_f084de538b079d::t_0b1a58aa27b473 5-12,134,229-281
+web/src/workspace/RuleCenter.tsx
+  s_f084de538b079d::t_cd6b0e3907acbc 117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "85d0ae694b42d8d85defe5625d3c8ca108d51f2f",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
