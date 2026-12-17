@@ -1,0 +1,63 @@
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_c35234fb854376 48
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_1275560c3f11cc 143-146
+.Knowledge/topics/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_ea5d09dd7175df 3,228-231
+src/functions/d2c/attachments.ts
+  s_a4e26e740c8ebc::t_2c28c31b3dfe38 1-2,63-69
+src/functions/d2c/edit/imageResources.ts
+  s_a4e26e740c8ebc::t_36e629267daddd 5,22-25,37-46
+src/functions/d2c/edit/service.ts
+  s_a4e26e740c8ebc::t_fe00538297dcb8 1,565-568
+src/functions/d2c/images/display.ts
+  s_a4e26e740c8ebc::t_10b8137fbbac0d 1-92
+src/functions/d2c/run/execute.ts
+  s_a4e26e740c8ebc::t_771d9296127768 409-411
+src/functions/d2c/session/attachments.ts
+  s_a4e26e740c8ebc::t_d15327ab8262b7 1,420-426,457-470
+src/functions/d2c/sharing/routes.ts
+  s_a4e26e740c8ebc::t_c3106bc9226bad 1,204,225-229
+src/functions/d2c/sharing/service.ts
+  s_a4e26e740c8ebc::t_0538bd3c260aa3 1,660,687-691,752-758,800
+src/functions/d2c/version.ts
+  s_a4e26e740c8ebc::t_9a59291d5436ab 1-2,96,115,134-138,143,153-158
+src/functions/d2c/version/gallery.ts
+  s_a4e26e740c8ebc::t_432886fec60bc0 1,140-147,222-246,250,254-256,266,279,288-292,296,312-330,398-403,413-417
+test/designReferenceBrowser.test.ts
+  s_a4e26e740c8ebc::t_6136b602908d9e 35-36,39,42-43,57,59-65,136-154
+test/projectWebp.test.ts
+  s_a4e26e740c8ebc::t_6adbcc87e78de7 1-61
+web/src/workspace/DesignReferencePanel.tsx
+  s_a4e26e740c8ebc::t_bea29c2939aa05 1,38,91-92,102
+web/src/workspace/EditImageResources.tsx
+  s_a4e26e740c8ebc::t_9ad99aa30bc791 1,63,69-70,74
+web/src/workspace/FilePreview.tsx
+  s_a4e26e740c8ebc::t_628e06ecd858c8 1,43,112-113,122-127
+web/src/workspace/FilesPanel.tsx
+  s_a4e26e740c8ebc::t_30afe061dd8695 1,53,58,70
+web/src/workspace/WorksPanel.tsx
+  s_a4e26e740c8ebc::t_fb50867741548e 1,35,65,102-107,524-525
+web/src/workspace/displayImage.ts
+  s_a4e26e740c8ebc::t_ae913868b76d41 1-44
+web/src/workspace/types.ts
+  s_a4e26e740c8ebc::t_b2ba1b8cad06f8 61
+web/src/workspace/useSessionCover.ts
+  s_a4e26e740c8ebc::t_b03db663336e2a 1,10-11,13,22-25,37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "4b6eac77cdd985a2d4a55c66788479188e666047",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
