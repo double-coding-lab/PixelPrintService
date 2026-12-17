@@ -26,42 +26,152 @@ const bases = new Map<string, string>([
   ...Object.keys(semantic).map((k) => ['review-' + k, k] as const),
 ]);
 
-/** 用户在同一轮的内置项或观察项上报告误报，均只影响实际参与的候选规则。 */
-export function reportedCandidate(rule: string, rows: { ruleId: string }[]) {
-  return rows.find((r) => (r.ruleId === rule && bases.has(rule)) || bases.get(r.ruleId) === rule)
-    ?.ruleId;
+export function needsAudit(scope: string, rule: string) {
+  return rule.startsWith('ai-') || scope === 't:' + PUBLIC_TEAM_ID;
 }
 
-/** 按规则加行锁，和人工审核共享版本号。只在新增证据时计算，不扫描其他作用域。 */
-export async function autoReview(db: Sequelize, scope: string, rule: string) {
-  if (!bases.has(rule) || scope === 't:' + PUBLIC_TEAM_ID) return;
-  await db.transaction(async (transaction) => {
+function candidate(rule: string) {
+  return bases.has(rule) || /^ai-[a-f0-9]{24}$/.test(rule);
+}
+
+/** 仅接受本次存在的候选或审核证据。 */
+export function reportedCandidate(rule: string, rows: { ruleId: string }[]) {
+  const original = rule.replace(/^audit-/, '');
+  if (candidate(original) && rows.some((r) => r.ruleId === rule)) return original;
+  return rows.find((r) => bases.get(r.ruleId) === rule)?.ruleId;
+}
+
+type Vote = {
+  runId: string;
+  sessionId: string;
+  resource: string;
+  design?: string;
+  fileDigest?: string;
+  revision: number;
+  approved: boolean;
+  reason: string;
+};
+type AuditTotals = { samples: number; designs: number; disputes: number };
+export function promotion(rule: string, t: Totals, a: AuditTotals): Change | undefined {
+  if (t.reports !== 0 || a.disputes !== 0 || !(a.samples >= 3 && a.designs >= 2)) return;
+  if (!rule.startsWith('ai-') && decide('observe', t)?.status !== 'enabled') return;
+  return {
+    status: 'enabled',
+    reason: 'AI 复核通过 ' + a.samples + ' 轮，覆盖 ' + a.designs + ' 份设计稿，无争议或误报',
+  };
+}
+
+/** 审核请求已在事务外结束。锁内重新验证版本，迟到结果不能覆盖人工决策。 */
+export async function autoReview(db: Sequelize, scope: string, rule: string, vote?: Vote) {
+  if (!candidate(rule)) return;
+  const audited = needsAudit(scope, rule);
+  return db.transaction(async (transaction) => {
     const args = { scope, rule };
     const [row] = await db.query<{ revision: number; status: RuleStatus }>(
       'SELECT status,revision FROM d2c_rule_candidate WHERE scopeKey=:scope AND ruleId=:rule FOR UPDATE',
       { type: QueryTypes.SELECT, transaction, replacements: args },
     );
-    if (!row || row.status === 'disabled') return;
-    const replacements = { ...args, base: bases.get(rule), revision: String(row.revision) };
-    const [counts] = await db.query<Totals>(
-      row.status === 'pending'
-        ? "SELECT COUNT(DISTINCT runId) samples FROM d2c_rule_feedback WHERE scopeKey=:scope AND ruleId=:rule AND kind='sample'"
-        : `SELECT SUM(IF(e.fileKey IS NOT NULL,e.checks,0)) checks, SUM(IF(e.fileKey IS NOT NULL,e.hits,0)) hits,
-        COUNT(DISTINCT IF(e.hits>0,e.fileKey,NULL)) designs,
-        SUM(EXISTS(SELECT 1 FROM d2c_rule_feedback f WHERE f.scopeKey=e.scopeKey AND f.ruleId IN (:rule,:base) AND f.runId=e.runId AND f.kind='report')) reports
-       FROM (SELECT ev.scopeKey,ev.runId,ev.checks,ev.hits,JSON_EXTRACT(ev.evidence,'$[0].fileDigest') fileKey
-       FROM d2c_rule_event ev JOIN d2c_rule_candidate c ON c.scopeKey=ev.scopeKey AND c.ruleId=ev.ruleId
-       WHERE ev.scopeKey=:scope AND ev.ruleId=:rule AND ev.target='h5' AND ev.createdAt>=c.datachange_lasttime
-       AND JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].revision'))=:revision) e`,
-      { type: QueryTypes.SELECT, transaction, replacements },
-    );
-    const change = decide(row.status, { ...counts, reports: Number(counts.reports) });
-    if (!change) return;
+    if (!row || row.status === 'disabled' || (vote && row.revision !== vote.revision))
+      return '状态已变化，跳过';
+    const auditId = 'audit-' + rule;
+    const replacements = {
+      ...args,
+      auditId,
+      base: bases.get(rule) ?? rule,
+      revision: String(row.revision),
+    };
+    const select = { type: QueryTypes.SELECT as const, transaction, replacements };
+    let change: Change | undefined;
+    if (audited && vote) {
+      if (row.status === 'enabled') return '规则已启用';
+      const first = row.status === 'pending' && vote.approved;
+      const evidence = JSON.stringify([
+        {
+          id: auditId,
+          result: vote.approved ? 'hit' : 'skipped',
+          revision: String(row.revision + Number(first)),
+          fileDigest: vote.fileDigest,
+        },
+      ]);
+      await db.query(
+        `INSERT INTO d2c_rule_event (runId,sessionId,scopeKey,ruleId,target,resource,design,checks,hits,evidence)
+ VALUES (:runId,:sessionId,:scope,:auditId,'h5',:resource,:design,1,:approved,:evidence)
+ ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)`,
+        {
+          transaction,
+          replacements: {
+            ...vote,
+            ...replacements,
+            design: vote.design ?? '',
+            approved: Number(vote.approved),
+            evidence,
+          },
+        },
+      );
+      if (!vote.approved) return '保留原状态，待人工复核';
+      if (first) {
+        // 待审核出现分歧时不能通过下一次高分直接开启新版本。
+        const [conflict] = await db.query<{ runId: string }>(
+          `SELECT runId FROM d2c_rule_event
+ WHERE scopeKey=:scope AND ruleId=:auditId AND hits=0
+ AND JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].revision'))=:revision LIMIT 1`,
+          select,
+        );
+        if (conflict) return '已有争议，待人工复核';
+        change = { status: 'observe', reason: vote.reason };
+      }
+    }
+    if (row.status === 'pending') {
+      if (audited && !change) return;
+      if (!audited) {
+        const [count] = await db.query<Totals>(
+          "SELECT COUNT(DISTINCT runId) samples FROM d2c_rule_feedback WHERE scopeKey=:scope AND ruleId=:rule AND kind='sample'",
+          select,
+        );
+        change = decide(row.status, count);
+      }
+    } else {
+      const [counts] = await db.query<Totals>(
+        `SELECT SUM(IF(e.fileKey IS NOT NULL AND e.ruleId=:rule,e.checks,0)) checks,
+ SUM(IF(e.fileKey IS NOT NULL AND e.ruleId=:rule,e.hits,0)) hits,
+ COUNT(DISTINCT IF(e.hits>0 AND e.ruleId=:rule,e.fileKey,NULL)) designs,
+ COUNT(DISTINCT IF(EXISTS(SELECT 1 FROM d2c_rule_feedback f WHERE f.scopeKey=e.scopeKey AND f.ruleId IN (:rule,:base,:auditId) AND f.runId=e.runId AND f.kind='report'),e.runId,NULL)) reports
+ FROM (SELECT ev.scopeKey,ev.runId,ev.ruleId,ev.checks,ev.hits,JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].fileDigest')) fileKey
+ FROM d2c_rule_event ev WHERE ev.scopeKey=:scope AND ev.ruleId IN (:rule,:auditId) AND ev.target='h5'
+ AND JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].revision'))=:revision) e`,
+        select,
+      );
+      const t = { ...counts, reports: Number(counts.reports) };
+      if (!audited || t.reports > 0) change = decide(row.status, t);
+      else if (row.status === 'observe') {
+        const [a] = await db.query<AuditTotals>(
+          `SELECT COUNT(DISTINCT IF(hits=1 AND JSON_EXTRACT(evidence,'$[0].fileDigest') IS NOT NULL,runId,NULL)) samples,
+ COUNT(DISTINCT IF(hits=1,JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].fileDigest')),NULL)) designs,
+ SUM(hits=0) disputes FROM d2c_rule_event
+ WHERE scopeKey=:scope AND ruleId=:auditId AND target='h5'
+ AND JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].revision'))=:revision`,
+          select,
+        );
+        change = promotion(rule, t, {
+          samples: Number(a.samples),
+          designs: Number(a.designs),
+          disputes: Number(a.disputes),
+        });
+        if (!change && vote)
+          return a.disputes > 0
+            ? '存在争议，待人工复核'
+            : '观察中，已验证 ' + a.samples + ' 轮、' + a.designs + ' 份设计稿';
+      }
+    }
+    if (!change) return vote ? '保留原状态' : undefined;
     await db.query(
       `UPDATE d2c_rule_candidate SET status=:status,revision=revision+1,
-      history=JSON_ARRAY_APPEND(COALESCE(history,JSON_ARRAY()),'$',JSON_OBJECT('at',:at,'status',:status,'reason',:reason,'automatic',TRUE))
-      WHERE scopeKey=:scope AND ruleId=:rule AND revision=:revision`,
+ history=JSON_ARRAY_APPEND(COALESCE(history,JSON_ARRAY()),'$',JSON_OBJECT('at',:at,'status',:status,'reason',:reason,'automatic',TRUE))
+ WHERE scopeKey=:scope AND ruleId=:rule AND revision=:revision`,
       { transaction, replacements: { ...replacements, ...change, at: new Date().toISOString() } },
     );
+    return { observe: '进入观察', enabled: '自动启用', disabled: '停用', pending: '待审核' }[
+      change.status
+    ];
   });
 }

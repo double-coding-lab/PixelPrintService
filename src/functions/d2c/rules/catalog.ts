@@ -10,7 +10,7 @@ export const semantic: Record<string, RegExp> = {
   R13: /单位换算|缩放比例/,
   R15: /重复结构|列表渲染/,
 };
-const titles = [
+export const titles = [
   '固定图层定位',
   '图片填充与切图',
   '隐式图片识别',

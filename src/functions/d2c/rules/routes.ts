@@ -112,7 +112,7 @@ async function directory(
               '，同一节点曾测量失败，修订后通过。启用后在已有页面编辑的整页预览中，复用设计缓存复查该项。没有明确设计约束的节点跳过。',
       },
       action: draft
-        ? '人工启用后作为 H5 生成和修改的检查建议，按最近更新取 10 条。'
+        ? '启用后作为 H5 生成和修改的检查建议，按最近更新取 10 条。'
         : !k
           ? '启用后在本次规则中标记需要关注的语义命中，不阻断交付。'
           : '限 H5 编辑预览，复用现有测量，不修改平台内置规则。',
@@ -135,7 +135,7 @@ async function directory(
     if (c.latest > stats.latest) stats.latest = c.latest;
   }
   for (const c of feedback) {
-    const rule = find(c.scopeKey, c.ruleId);
+    const rule = find(c.scopeKey, c.ruleId.replace(/^audit-/, ''));
     if (!rule) continue;
     rule.samples = (rule.samples ?? 0) + Number(c.samples);
     if (rule.stats) rule.stats.reports += Number(c.reports);
@@ -244,7 +244,7 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
       !rows.some(
         (r) =>
           r.ruleId === rule &&
-          json(r.evidence).some((e) => ['warning', 'failed', 'hit'].includes(e.result)),
+          json(r.evidence).some((e) => ['warning', 'failed', 'hit', 'applied'].includes(e.result)),
       )
     )
       return reply.code(409).send(response.error({ message: '未找到对应命中' }));

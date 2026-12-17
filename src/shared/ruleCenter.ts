@@ -21,7 +21,15 @@ export type RuleEntry = {
 export type RuleEvidence = {
   id: string;
   mode?: 'enabled' | 'observe';
-  result: 'passed' | 'failed' | 'warning' | 'skipped' | 'hit' | 'reviewed' | 'unmeasured';
+  result:
+    | 'applied'
+    | 'passed'
+    | 'failed'
+    | 'warning'
+    | 'skipped'
+    | 'hit'
+    | 'reviewed'
+    | 'unmeasured';
   node?: string;
   constraint?: string;
   expected?: number;
@@ -30,7 +38,14 @@ export type RuleEvidence = {
 };
 export type RuleDirectory = { rules: RuleEntry[]; unavailable: boolean };
 export type RuleRun = {
-  learning?: { reason: string; rules: string[]; changes: string[]; checks: number; hits: number };
+  learning?: {
+    audits?: string[];
+    reason: string;
+    rules: string[];
+    changes: string[];
+    checks: number;
+    hits: number;
+  };
   target: RuleTarget;
   resource: string;
   events: RuleEvidence[];

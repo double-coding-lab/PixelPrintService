@@ -1,4 +1,4 @@
-import { changeTracker, distill } from '../rules/learning';
+import { createAuditor, changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
@@ -622,6 +622,24 @@ export async function executeGenerationRun(input: {
     clearTimeout(timeout);
     await stopHeartbeat();
     const summary = changes.summary();
+    const learningModel = {
+      baseURL: snapshot.model.MODEL_BASE_URL,
+      name: snapshot.model.MODEL_NAME,
+      apiKey: modelApiKey,
+    };
+    const catalogFile =
+      learning && completed && changed
+        ? restored.bundle.files.find((f) => f.path === 'templates/skills/pp-d2c/rules/README.md')
+        : undefined;
+    const catalog = catalogFile
+      ? Buffer.from(catalogFile.content, 'base64')
+          .toString('utf8')
+          .split('\n')
+          .filter((line) => /^\|\s*R\d+\s*\|/.test(line))
+          .join('\n')
+          .slice(0, 8000)
+      : '';
+
     void record
       .save(
         input.mysql,
@@ -639,16 +657,15 @@ export async function executeGenerationRun(input: {
                 : undefined,
           distill: input.testModel
             ? undefined
-            : (hits) =>
-                distill(
-                  {
-                    baseURL: snapshot.model.MODEL_BASE_URL,
-                    name: snapshot.model.MODEL_NAME,
-                    apiKey: modelApiKey,
-                  },
+            : (hits, names) => distill(learningModel, redact(feedback), summary, hits, names),
+          audit:
+            input.testModel || !selected
+              ? undefined
+              : createAuditor(
+                  config.modelConfigs,
                   redact(feedback),
-                  summary,
-                  hits,
+                  catalog,
+                  snapshot.model.modelCredentialId ? learningModel : undefined,
                 ),
         },
       )

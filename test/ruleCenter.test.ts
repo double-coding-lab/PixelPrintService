@@ -209,7 +209,7 @@ test('automatic review requires independent samples, measurements and multiple d
   assert.equal(designFileDigest('invalid'), undefined);
 });
 
-test('automatic transitions ignore builtins, public teams and disabled rules', async () => {
+test('public teams participate in review but disabled rules stay disabled', async () => {
   let queries = 0;
   const db = {
     transaction: async (fn: () => unknown) => fn(),
@@ -219,10 +219,11 @@ test('automatic transitions ignore builtins, public teams and disabled rules', a
     },
   } as unknown as Sequelize;
   await autoReview(db, 'p:a', 'R07');
-  await autoReview(db, 't:pixelprint-public', 'edit-width');
   assert.equal(queries, 0);
-  await autoReview(db, 'p:a', 'edit-width');
+  await autoReview(db, 't:pixelprint-public', 'edit-width');
   assert.equal(queries, 1);
+  await autoReview(db, 'p:a', 'edit-width');
+  assert.equal(queries, 2);
 });
 
 test('a report on the original rule only affects its observed counterpart in that run', () => {

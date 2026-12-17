@@ -17,6 +17,7 @@ const results = {
   skipped: '已跳过',
   hit: '命中',
   reviewed: '不适用',
+  applied: '已作为视觉检查建议',
   unmeasured: '未测到',
 };
 const date = (v?: string) => (v ? new Date(v).toLocaleDateString() : '—');
@@ -112,7 +113,17 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
           <h3>审核方式</h3>
           <p>
             {r.id.startsWith('ai-') || r.scope === 't:' + PUBLIC_TEAM_ID
-              ? '仅人工审核。进入观察后仍需确认启用。'
+              ? {
+                  pending: 'AI 审核通过且置信度达到 90% 后进入观察。可人工复核。',
+                  observe:
+                    '至少 3 轮通过审核的纠错、覆盖 2 份设计稿且无争议或误报后可自动启用。' +
+                    (r.id.startsWith('ai-')
+                      ? ''
+                      : '预设规则还须检查 20 次、命中 5 次并涉及 2 份设计稿。') +
+                    '两轮误报后停用。',
+                  enabled: '两轮误报后退回观察。',
+                  disabled: '已停止自动审核，需手动恢复至观察中。',
+                }[r.status]
               : {
                   pending: '累计 3 轮纠错样例后进入观察。',
                   observe:
@@ -456,6 +467,9 @@ export function RunRules({ session, run }: { session: string; run: string }) {
           {value.learning ? (
             <>
               <p>{value.learning.reason}</p>
+              {value.learning.audits?.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
               <p>
                 检查 {value.learning.checks} 次 · 命中 {value.learning.hits} 次
               </p>
@@ -474,8 +488,12 @@ export function RunRules({ session, run }: { session: string; run: string }) {
             return (
               <details key={k}>
                 <summary>
-                  {k.startsWith('review-') ? '语义复核 · ' + k.slice(7) : k} · {events.length}{' '}
-                  条记录 {events[0].mode && states[events[0].mode]}
+                  {k.startsWith('audit-')
+                    ? '审核样例 · ' + k.slice(6)
+                    : k.startsWith('review-')
+                      ? '语义复核 · ' + k.slice(7)
+                      : k}{' '}
+                  · {events.length} 条记录 {events[0].mode && states[events[0].mode]}
                 </summary>
                 {events.map((e, i) => (
                   <p key={i}>
@@ -485,7 +503,7 @@ export function RunRules({ session, run }: { session: string; run: string }) {
                     {e.revision && '版本 ' + e.revision}
                   </p>
                 ))}
-                {events.some((e) => ['warning', 'failed', 'hit'].includes(e.result)) && (
+                {events.some((e) => ['warning', 'failed', 'hit', 'applied'].includes(e.result)) && (
                   <Button
                     size="small"
                     disabled={value.reported.includes(k)}
