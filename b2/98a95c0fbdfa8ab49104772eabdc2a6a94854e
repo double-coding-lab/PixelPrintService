@@ -1,0 +1,87 @@
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_cf05011a651109::t_d0492763bc7410 6-10
+.Knowledge/matchers/m-project-architecture.json
+  s_cf05011a651109::t_b8c17f7b457f70 6-7
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_ba6d2fd883d857 192-195
+.Knowledge/stock-docs/项目架构终稿.md
+  s_cf05011a651109::t_2eef2a3e5eac61 46
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_24aef747f1f18c 3,232-237
+.Knowledge/topics/project-architecture.md
+  s_cf05011a651109::t_6b990525b143d0 3,19
+.Knowledge/topics/project-config.md
+  s_cf05011a651109::t_47b75c3c6556d7 3,56,67
+.github/workflows/ci.yml
+  s_cf05011a651109::t_2a64a79b0034f0 48-49
+Dockerfile
+  s_cf05011a651109::t_f3a8160556225a 27
+README.md
+  s_cf05011a651109::t_f014c136d36ba2 55
+docs/deployment/configuration.md
+  s_cf05011a651109::t_38e3b2cc26be4d 68
+docs/deployment/自动部署.md
+  s_cf05011a651109::t_6a7f6bcb850ef3 46
+docs/deployment/部署与配置.md
+  s_cf05011a651109::t_9758033741ecd8 65
+docs/sql/README.md
+  s_cf05011a651109::t_163dd4ea596a1a 3,19,21,28
+docs/sql/check-schema.sql
+  s_cf05011a651109::t_a9d360bfe283ab 14
+docs/sql/personal-model-credentials-migration.sql
+  s_cf05011a651109::t_55df17499ab01d 2
+docs/sql/repository-session-migration.sql
+  s_cf05011a651109::t_53bacdc6dcdd95 1
+docs/sql/schema.sql
+  s_cf05011a651109::t_11546ff5ee90cf 146
+scripts/deploy-server.sh
+  s_cf05011a651109::t_eb775f44c482cb 111
+scripts/init-database.ts
+  s_cf05011a651109::t_32dfacf9b1f159 1,3-4,6,8-10,12-40
+src/functions/d2c/repository/git.ts
+  s_cf05011a651109::t_09ab264b34c8d9 1-269
+src/functions/d2c/repository/routes.ts
+  s_cf05011a651109::t_87b872dad5029b 1-143
+src/functions/d2c/session.ts
+  s_cf05011a651109::t_549e6b8f255734 1,233
+src/functions/d2c/session/service.ts
+  s_cf05011a651109::t_d440c57caeb4df 268,464-468,505-506,515,524
+src/models/D2cSession.ts
+  s_cf05011a651109::t_998dd5f8bb3582 25-31,71
+src/models/upgradeSchema.ts
+  s_a4e26e740c8ebc::t_dc65616b5a3d05 1-91
+test/databaseUpgrade.test.ts
+  s_a4e26e740c8ebc::t_24ebf35e4c4e5f 1-141
+test/defaultSessionBrowser.test.ts
+  s_cf05011a651109::t_cceabc32c68ada 143-158,333-355
+test/repositorySession.test.ts
+  s_cf05011a651109::t_2dd91f9e7836a5 1-103
+web/src/workspace/Repository.tsx
+  s_cf05011a651109::t_845d91106069b1 1-225
+web/src/workspace/SessionPanel.tsx
+  s_cf05011a651109::t_06f67110f2bfa4 1,728-739,1140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "b298a95c0fbdfa8ab49104772eabdc2a6a94854e",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
