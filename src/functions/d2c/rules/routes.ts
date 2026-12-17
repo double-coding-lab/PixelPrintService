@@ -331,6 +331,7 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
         revision: z.number().int().positive(),
         status: z.enum(['observe', 'enabled', 'disabled']),
         reason: z.string().trim().min(1).max(120),
+        rejectedRunId: id.optional(),
       })
       .strict()
       .parse(req.body);
@@ -349,10 +350,41 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
         'SELECT * FROM d2c_rule_candidate WHERE ' + where + ' FOR UPDATE',
         { type: QueryTypes.SELECT, transaction, replacements: body },
       );
-      if (!row || !transitions(row.status).includes(body.status)) return false;
+      if (!row) return false;
+      // 仅允许当前版本的真实否决记录越过待审核到启用的限制。
+      if (body.rejectedRunId) {
+        if (
+          !(
+            (row.status === 'pending' &&
+              (body.status === 'observe' || body.status === 'enabled')) ||
+            (row.status === 'observe' && body.status === 'enabled')
+          )
+        )
+          return false;
+        const [vote] = await app.mysql.query<{ runId: string }>(
+          `SELECT runId FROM d2c_rule_event WHERE scopeKey=:scope AND ruleId=:auditId AND runId=:rejectedRunId AND hits=0
+          AND JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].revision'))=:auditRevision LIMIT 1`,
+          {
+            type: QueryTypes.SELECT,
+            transaction,
+            replacements: {
+              ...body,
+              auditId: 'audit-' + body.rule,
+              auditRevision: String(body.revision),
+            },
+          },
+        );
+        if (!vote) return false;
+      } else if (!transitions(row.status).includes(body.status)) return false;
       const history = [
         ...json(row.history),
-        { at: new Date().toISOString(), status: body.status, reason: body.reason, userId },
+        {
+          at: new Date().toISOString(),
+          status: body.status,
+          reason: body.reason,
+          ...(body.rejectedRunId ? { rejectedRunId: body.rejectedRunId } : {}),
+          userId,
+        },
       ];
       await app.mysql.query(
         'UPDATE d2c_rule_candidate SET status=:status,revision=revision+1,history=:history WHERE ' +

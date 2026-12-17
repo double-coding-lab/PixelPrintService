@@ -1,6 +1,17 @@
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import React, { useState, useEffect } from 'react';
-import { Alert, Button, Drawer, Empty, Input, Pagination, Select, Spin } from 'antd';
+import {
+  message,
+  Modal,
+  Alert,
+  Button,
+  Drawer,
+  Empty,
+  Input,
+  Pagination,
+  Select,
+  Spin,
+} from 'antd';
 import type {
   RuleRejections,
   RuleDirectory,
@@ -187,11 +198,114 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
   );
 }
 
+/** 只操作被否决的那个版本，确认时再次展示影响范围与规则内容。 */
+function RejectionActions({
+  rule,
+  item,
+  refresh,
+}: {
+  rule: RuleEntry;
+  item: RuleRejections['items'][number];
+  refresh: () => void;
+}) {
+  const [target, setTarget] = useState<'enabled' | 'observe'>();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, context] = message.useMessage();
+  const enable = target === 'enabled';
+  const close = () => {
+    setTarget(undefined);
+    setError('');
+    setReason('');
+  };
+  async function submit() {
+    if (!target || busy || !reason.trim()) return;
+    setBusy(true);
+    try {
+      await data('/rules/review', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: rule.scope,
+          rule: rule.id,
+          revision: Number(item.revision),
+          rejectedRunId: item.runId,
+          status: target,
+          reason: reason.trim(),
+        }),
+      });
+      close();
+      void notice.success(enable ? '已手动通过并启用规则' : '规则已进入观察');
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const current = rule.revision === item.revision && ['pending', 'observe'].includes(rule.status);
+  return (
+    <div className="rc-meta" style={{ marginTop: 12 }}>
+      {context}
+      <Badge status={rule.status} />
+      {current && rule.status === 'pending' && (
+        <Button size="small" onClick={() => setTarget('observe')}>
+          进入观察
+        </Button>
+      )}
+      {current && (
+        <Button size="small" type="primary" onClick={() => setTarget('enabled')}>
+          手动通过
+        </Button>
+      )}
+      {!current && <span>历史记录</span>}
+      <Modal
+        title={enable ? '手动通过并启用规则' : '进入观察'}
+        open={!!target}
+        okText={enable ? '确认启用' : '确认进入观察'}
+        cancelText="取消"
+        confirmLoading={busy}
+        okButtonProps={{ disabled: !reason.trim() }}
+        onOk={() => void submit()}
+        onCancel={() => {
+          if (!busy) close();
+        }}
+      >
+        <strong>
+          {rule.scopeName} · {rule.name}
+        </strong>
+        <p>{rule.descriptions.h5}</p>
+        <Alert
+          type={enable ? 'warning' : 'info'}
+          title={
+            enable
+              ? '确认后立即在该空间启用，无需继续观察。'
+              : '继续收集样例，达到审核条件后再启用。'
+          }
+        />
+        <p>AI 否决原因 · {item.reason}</p>
+        <Input.TextArea
+          aria-label="人工审核原因"
+          placeholder="填写审核原因，空间成员可见"
+          rows={3}
+          maxLength={120}
+          showCount
+          value={reason}
+          disabled={busy}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        {error && <Alert style={{ marginTop: 24 }} type="error" title={error} />}
+      </Modal>
+    </div>
+  );
+}
 /** 不通过是单次审核结论，独立于规则当前状态。 */
 function RejectionList({
+  refreshDirectory,
   rules,
   openRule,
 }: {
+  refreshDirectory: () => void;
   rules: RuleEntry[];
   openRule: (r: RuleEntry) => void;
 }) {
@@ -232,7 +346,14 @@ function RejectionList({
             setCursors([]);
           }}
         />
-        <Button onClick={() => reload((n) => n + 1)}>刷新</Button>
+        <Button
+          onClick={() => {
+            refreshDirectory();
+            reload((n) => n + 1);
+          }}
+        >
+          刷新
+        </Button>
       </div>
       <p className="rc-meta">只记录 AI 明确否决的轮次。规则当前状态以详情为准。</p>
       {error ? (
@@ -277,6 +398,9 @@ function RejectionList({
                   </a>
                 )}
               </div>
+              {rule?.canManage && (
+                <RejectionActions rule={rule} item={item} refresh={refreshDirectory} />
+              )}
             </article>
           );
         })
@@ -405,6 +529,7 @@ export default function RuleCenter({
         >
           {rejected && manageable.length > 0 && (
             <RejectionList
+              refreshDirectory={() => setRefresh((n) => n + 1)}
               rules={manageable}
               openRule={(rule) => {
                 setRejected(false);

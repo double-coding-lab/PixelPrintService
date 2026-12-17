@@ -148,3 +148,72 @@ test('public scope allows samples but only configured reviewers can inspect pend
   assert.ok((await app.inject('/rules')).body.includes(draft.guidance));
   assert.equal((await review()).statusCode, 200);
 });
+test('direct approval requires the exact rejected vote, current revision and reviewer', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  let reviewers: string[] = [];
+  app.decorateRequest('getUser', async () => ({ userId: 'account' }) as never);
+  app.decorate('runtimeConfig', {
+    get: () => ({ d2c: { publicRuleReviewers: reviewers } }),
+  } as never);
+
+  let status = 'pending',
+    revision = 1;
+  const history: Record<string, unknown>[] = [];
+  const db = {
+    transaction: async (fn: () => unknown) => fn(),
+    query: async (sql: string, { replacements: r }: { replacements: Record<string, string> }) => {
+      if (sql.includes('FOR UPDATE'))
+        return Number(r.revision) === revision ? [{ history, status, revision }] : [];
+      if (sql.includes('FROM d2c_rule_event')) {
+        assert.match(sql, /hits=0/);
+        assert.match(sql, /scopeKey=:scope/);
+        assert.match(sql, /JSON_EXTRACT/);
+        assert.equal(r.auditId, 'audit-' + id);
+        return r.rejectedRunId === 'run' + revision ? [{ runId: r.rejectedRunId }] : [];
+      }
+      assert.match(sql, /UPDATE d2c_rule_candidate/);
+      history.push(JSON.parse(r.history).at(-1));
+      status = r.status;
+      revision++;
+      return [];
+    },
+  };
+  app.decorate('mysql', db as never);
+  app.register(ruleRoutes, { templateRoot: 'pixelprint' });
+  const review = async (patch: Record<string, unknown> = {}) =>
+    (
+      await app.inject({
+        method: 'POST',
+        url: '/rules/review',
+        headers: { 'x-requested-with': 'PixelPrint' },
+        payload: {
+          scope: run.scope,
+          rule: id,
+          revision,
+          status: 'enabled',
+          rejectedRunId: 'run' + revision,
+          reason: '人工复核通过',
+          ...patch,
+        },
+      })
+    ).statusCode;
+  assert.equal(await review(), 403);
+  reviewers = ['account'];
+  assert.equal(await review({ reason: '  ' }), 422);
+  assert.equal(await review({ rejectedRunId: undefined }), 409);
+  assert.equal(await review({ rejectedRunId: 'other' }), 409);
+  assert.equal(await review({ status: 'disabled' }), 409);
+  assert.equal(await review(), 200);
+  assert.equal(status, 'enabled');
+  assert.equal(history[0].rejectedRunId, 'run1');
+  assert.equal(history[0].reason, '人工复核通过');
+  assert.equal(await review({ revision: 1, rejectedRunId: 'run1' }), 409);
+  assert.equal(await review({ status: 'observe' }), 409);
+  status = 'pending';
+  assert.equal(await review({ status: 'observe' }), 200);
+  assert.equal(status, 'observe');
+  assert.equal(await review({ rejectedRunId: 'run2' }), 409);
+  assert.equal(await review(), 200);
+  assert.equal(history.length, 3);
+});
