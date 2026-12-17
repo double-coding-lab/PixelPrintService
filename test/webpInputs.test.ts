@@ -1,3 +1,4 @@
+import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { preferWebpInputs, type WebpLookup } from '../src/functions/d2c/preview/webpInputs';

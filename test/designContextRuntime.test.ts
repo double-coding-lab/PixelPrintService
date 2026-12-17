@@ -33,7 +33,7 @@ async function fixture(
   await fs.writeFile(path.join(workspace, 'pp-d2c.config.json'), '{}');
   await fs.writeFile(
     path.join(bin, 'check-rules.mjs'),
-    'console.log(JSON.stringify({ok:true, cacheKey:process.argv[process.argv.indexOf("--cache-key")+1]}));',
+    'console.log(JSON.stringify({ok:true, checked:["R1"], skipped:[], violations:[], warnings:[], cacheKey:process.argv[process.argv.indexOf("--cache-key")+1]}));',
   );
   await fs.mkdir(path.join(workspace, 'pages/page'), { recursive: true });
   await fs.writeFile(path.join(workspace, 'pages/page/index.tsx'), 'export default () => null;');
