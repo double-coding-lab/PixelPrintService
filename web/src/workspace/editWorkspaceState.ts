@@ -269,6 +269,7 @@ export class EditWorkspaceController {
       const changed = files.filter((file) => originals.get(file.path) !== file.content);
       const value = await this.request<EditCopy>(`${this.root}/${id(copy.editId)}`, {
         method: 'PUT',
+        headers: { Prefer: 'wait=2' },
         signal: controller.signal,
         body: JSON.stringify({
           baseRevision: copy.revision,
@@ -283,12 +284,8 @@ export class EditWorkspaceController {
         files: this.state.files === files ? value.files : this.state.files,
         entryPath: this.state.entryPath === entryPath ? value.entryPath : this.state.entryPath,
       });
-      // H5 保存后尽早接入服务端等待，跨实例或超时仍按常规间隔轮询。
-      const styleOnly =
-        entryPath === copy.entryPath &&
-        changed.length > 0 &&
-        changed.every((file) => /\.(css|scss|sass)$/i.test(file.path));
-      this.poll(copy.target === 'h5' || styleOnly ? 120 : 500);
+      // 未在保存响应中拿到预览时，尽早接入等待，超时后恢复普通轮询。
+      this.poll(120);
       return true;
     } catch (reason) {
       if (this.active && generation === this.generation && !controller.signal.aborted) {

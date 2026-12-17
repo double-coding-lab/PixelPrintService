@@ -288,7 +288,14 @@ export function createPreviewCache(
 
   return {
     /** 查询只读取已原子发布且完整的结果；缺失不修改数据库状态。 */
-    has(key: string) {
+    async has(key: string) {
+      // 新摘要无目录时直接未命中。并发发布期间允许提前未命中，命中仍在锁内完整校验。
+      try {
+        await directory(location(key));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        // 非缺失错误沿用原有的锁内路径与清单校验。
+      }
       return locked(async () => {
         try {
           await load(key, false);

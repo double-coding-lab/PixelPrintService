@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -10,23 +11,74 @@ const modules = new Map([
   ['react-dom/client', 'client'],
 ]);
 const prefix = '\0pp-react:';
-let compiled;
-const vendor = new URL('../.pp-react.js', import.meta.url);
 
-/** Only the image builder writes this trusted, template-local bundle. */
+const compiled = new Map();
+const vendor = (target) =>
+  new URL(target === 'h5' ? '../.pp-react.js' : '../.pp-' + target + '.js', import.meta.url);
+const native = [
+  'View',
+  'Image',
+  'Pressable',
+  'ScrollView',
+  'Text',
+  'StyleSheet',
+  'Dimensions',
+  'TouchableOpacity',
+  'TextInput',
+  'ImageBackground',
+  'SafeAreaView',
+  'Platform',
+];
+const platforms = {
+  h5: {},
+  rn: { 'react-native': native },
+};
+
+/** Only the trusted image builder writes these bundles. */
 export async function prepareReactRuntime() {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  await writeFile(vendor, await compile(root));
+  for (const target of Object.keys(platforms))
+    await writeFile(vendor(target), await compile(root, target));
 }
 
-/** Fall back to the regular graph for dynamic imports, custom JSX factories or other packages. */
-function simpleReactPage(files) {
+/** Only static named imports from the fixed platform surface can use the fast path. */
+function supported(files, target) {
+  const packages = platforms[target];
   for (const [name, bytes] of files) {
     if (!/\.[jt]sx?$/.test(name)) continue;
     const code = bytes.toString();
-    if (/\brequire\b|\bimport\s*\(|import\.meta|@jsx/.test(code)) return false;
+    if (/\bimport\s*\(|import\.meta|@jsx/.test(code)) return false;
+    if (
+      /\brequire\b/.test(
+        code.replace(
+          /\brequire\(\s*['"]\.\.?\/[^'"]+\.(?:png|jpg|jpeg|webp|gif|svg)['"]\s*\)/gi,
+          '',
+        ),
+      )
+    )
+      return false;
     for (const { fileName } of ts.preProcessFile(code, true, true).importedFiles) {
-      if (!fileName.startsWith('./') && !fileName.startsWith('../') && !modules.has(fileName))
+      if (
+        fileName.startsWith('./') ||
+        fileName.startsWith('../') ||
+        fileName.startsWith('@/') ||
+        modules.has(fileName)
+      )
+        continue;
+      if (!Object.hasOwn(packages, fileName)) return false;
+    }
+    if (target === 'h5') continue;
+    for (const statement of ts.createSourceFile(name, code, ts.ScriptTarget.Latest).statements) {
+      const id = statement.moduleSpecifier?.text;
+      if (!Object.hasOwn(packages, id)) continue;
+      const clause = statement.importClause;
+      const bindings = clause?.namedBindings;
+      if (
+        clause?.name ||
+        !bindings ||
+        !ts.isNamedImports(bindings) ||
+        bindings.elements.some((e) => !packages[id].includes((e.propertyName ?? e.name).text))
+      )
         return false;
     }
   }
@@ -34,19 +86,53 @@ function simpleReactPage(files) {
 }
 
 /** Build from fixed template dependencies only, never from the editable directory. */
-async function compile(root) {
+async function compile(root, target) {
+  const platform = { alias: [], plugins: [], define: {} };
   const entry = path.join(root, '__pp_react_entry.js');
-  const exports = [...modules]
+  let exports = [...modules]
     .map(([id, key]) => 'export {default as ' + key + '} from ' + JSON.stringify(id))
     .join(';');
 
+  for (const [id, names] of Object.entries(platforms[target])) {
+    exports +=
+      ';import {' +
+      names.join(',') +
+      '} from ' +
+      JSON.stringify(id) +
+      ';export const ' +
+      (id === 'react-native' ? 'native' : 'components') +
+      '={' +
+      names.join(',') +
+      '};';
+  }
   const result = await build({
+    resolve: {
+      alias: [...platform.alias, { find: /^react-native$/, replacement: 'react-native-web' }],
+      dedupe: ['react', 'react-dom'],
+      extensions: [
+        '.web.tsx',
+        '.web.ts',
+        '.web.jsx',
+        '.web.js',
+        '.crn.tsx',
+        '.crn.ts',
+        '.crn.jsx',
+        '.crn.js',
+        '.tsx',
+        '.ts',
+        '.jsx',
+        '.js',
+        '.json',
+      ],
+    },
+
     root,
     configFile: false,
     envFile: false,
     publicDir: false,
     logLevel: 'silent',
     plugins: [
+      ...platform.plugins,
       {
         name: 'pp-react-entry',
         resolveId(id) {
@@ -57,7 +143,7 @@ async function compile(root) {
         },
       },
     ],
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { ...platform.define, __DEV__: 'false', 'process.env.NODE_ENV': '"production"' },
     build: {
       write: false,
       reportCompressedSize: false,
@@ -72,20 +158,28 @@ async function compile(root) {
 }
 
 /** Keep Rollup's page linking and asset emission, skipping repeated React graph bundling. */
-export async function reactRuntime(root, files) {
-  if (!simpleReactPage(files)) return;
+export async function reactRuntime(root, files, target = 'h5') {
+  if (!supported(files, target)) return;
   let codePrefix;
   try {
-    compiled ??= readFile(vendor, 'utf8').catch(() => compile(root));
-    codePrefix = await compiled;
+    if (!compiled.has(target))
+      compiled.set(
+        target,
+        readFile(vendor(target), 'utf8').catch(() => compile(root, target)),
+      );
+    codePrefix = await compiled.get(target);
   } catch {
-    compiled = undefined;
+    compiled.delete(target);
     return;
   }
+  const digest = createHash('sha256').update(codePrefix).digest('hex');
+  const hasVendor = (chunk) => chunk.moduleIds.some((id) => id.startsWith(prefix));
   return {
     name: 'pixelprint-react-runtime',
     enforce: 'pre',
     resolveId(id) {
+      if (Object.hasOwn(platforms[target], id))
+        return prefix + (id === 'react-native' ? 'native' : 'components');
       if (modules.has(id)) return prefix + modules.get(id);
     },
     load(id) {
@@ -95,9 +189,14 @@ export async function reactRuntime(root, files) {
         syntheticNamedExports: true,
       };
     },
-    renderChunk(code, chunk) {
-      if (!chunk.moduleIds.some((id) => id.startsWith(prefix))) return;
-      return { code: codePrefix + '\n' + code, map: null };
+    // Hash the trusted bundle with its owning chunk, but do not re-transform its bytes.
+    augmentChunkHash(chunk) {
+      if (hasVendor(chunk)) return digest;
+    },
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type === 'chunk' && hasVendor(file)) file.code = codePrefix + '\n' + file.code;
+      }
     },
   };
 }

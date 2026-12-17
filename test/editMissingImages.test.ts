@@ -349,3 +349,20 @@ test('在线编辑取消发生在图片404返回前时仍中止，不能降级�
       assert.equal(f.records.get(f.id)?.preview.status, 'failed');
     });
 });
+
+test('保存可在同一次响应取得已发布修订的预览票据', async (t) => {
+  const f = await fixture(t);
+  const draft = await f.service.create(eid, f.id);
+  await ready(f, draft.editId);
+  const result = await f.service.save(
+    eid,
+    f.id,
+    draft.editId,
+    { baseRevision: 1, files: [{ path: 'src/App.tsx', content: 'updated' }] },
+    true,
+  );
+  assert.equal(result.revision, 2);
+  assert.equal(result.preview.status, 'ready');
+  assert.ok(result.preview.url);
+  assert.equal((await f.service.get(eid, f.id, draft.editId)).preview.status, 'ready');
+});

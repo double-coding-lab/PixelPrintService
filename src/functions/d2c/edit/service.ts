@@ -1,4 +1,4 @@
-import { editOutputCache } from './hotCache';
+import { editOutputCache, editVariantLookup } from './hotCache';
 import { displayUrls } from '../images/display';
 import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { editImageResources, type EditImageResource } from './imageResources';
@@ -137,6 +137,7 @@ export function createEditService(
   }
   const disk =
     options.cache ?? createPreviewCache('.runtime/edit-previews', { ttlMs: EDIT_TTL_MS });
+  const variants = options.imageVariants && editVariantLookup(options.imageVariants);
   const hotCache = options.run ? undefined : editOutputCache(disk, options.timing);
   const cache = hotCache ?? disk;
   const buildRevision = options.buildRevision ?? createEditBuildRevision();
@@ -187,8 +188,12 @@ export function createEditService(
   /** active editId、账号认证 归属和固定期限每次重新检查，旧请求不能越过重入。 */
   async function load(userId: string, sessionId: string, editId: string) {
     requireIdentifier(editId);
-    await authorize(userId, sessionId);
-    const record = await store.load(storeKey(userId, sessionId));
+    requireIdentifier(userId);
+    requireIdentifier(sessionId);
+    const [, record] = await Promise.all([
+      authorize(userId, sessionId),
+      store.load(storeKey(userId, sessionId)),
+    ]);
     if (
       !record ||
       record.editId !== editId ||
@@ -249,9 +254,9 @@ export function createEditService(
     return { status: 'building', job: randomUUID(), startedAt: Date.now() };
   }
   /** 仅当前 active draft/revision/job 可发布；票据不写副本，避免 GET 争抢保存 CAS。 */
-  async function settle(record: EditRecord, preview: EditRecord['preview']) {
+  async function settle(record: EditRecord, preview: EditRecord['preview'], snapshot?: EditRecord) {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const current = await store.load(recordKey(record));
+      const current = attempt === 0 && snapshot ? snapshot : await store.load(recordKey(record));
       if (
         !current ||
         current.editId !== record.editId ||
@@ -349,7 +354,7 @@ export function createEditService(
       }
     }
     const input: Parameters<typeof runPreviewBuild>[0] = {
-      files: await preferWebpInputs(output, record.snapshot, options.imageVariants),
+      files: await preferWebpInputs(output, record.snapshot, variants),
       target: record.target,
       entryPath: record.entryPath!,
       unit: editBuildUnit(record),
@@ -388,7 +393,11 @@ export function createEditService(
     }
   }
   /** 后台错误仅返回固定说明；过期/取消任务的输出绝不发布到新稿。 */
-  function schedule(record: EditRecord, opening = false) {
+  function schedule(
+    record: EditRecord,
+    opening = false,
+    onReady?: (key: string, files?: CachedPreviewFile[]) => void,
+  ) {
     // 若真实改动先到达，取消尚在准备输入的预热，避免旧快照排在新改动之后。
     const pending = preheating.get(record.editId);
     if (pending && !pending.queued) pending.controller.abort();
@@ -432,7 +441,8 @@ export function createEditService(
     }
     const done = Promise.resolve()
       .then(async () => {
-        const current = await store.load(recordKey(record));
+        // 保存刚通过完整 CAS，直接使用该快照。发布前仍核对活动副本和 job。
+        const current = onReady ? record : await store.load(recordKey(record));
         signal.throwIfAborted();
         if (
           !current ||
@@ -451,18 +461,11 @@ export function createEditService(
         if (hit) {
           signal.throwIfAborted();
           progress('publish');
-          const published = await settle(record, { status: 'ready', key: cacheKey });
+          const published = await settle(record, { status: 'ready', key: cacheKey }, current);
+          if (published) onReady?.(cacheKey);
           timing(true);
           // 缓存命中只提供首屏。复用后台任务的超时和关闭机制，预热结果绝不发布。
-          if (
-            published &&
-            opening &&
-            record.target === 'h5' &&
-            warm &&
-            !closed &&
-            !signal.aborted &&
-            preheating.size < 2
-          ) {
+          if (published && opening && warm && !closed && !signal.aborted && preheating.size < 2) {
             const state = { controller, queued: false };
             preheating.set(record.editId, state);
             const start = performance.now();
@@ -491,12 +494,16 @@ export function createEditService(
           }
           return;
         }
-        const built = await build(record, signal, progress);
+        // 保存任务已通过 CAS，构建时并行复核。发布仍以完整 Redis CAS 为准。
+        const [built, checked] = await Promise.all([
+          build(record, signal, progress),
+          onReady ? store.load(recordKey(record)) : undefined,
+        ]);
         signal.throwIfAborted();
         progress('output');
         validateBuilt(built);
         progress('snapshot');
-        const latest = await store.load(recordKey(record));
+        const latest = onReady ? checked : await store.load(recordKey(record));
         if (
           !latest ||
           latest.editId !== record.editId ||
@@ -511,7 +518,8 @@ export function createEditService(
         sandboxTiming.cachePublishMs = Math.round(performance.now() - writeStart);
         signal.throwIfAborted();
         progress('publish');
-        await settle(record, { status: 'ready', key: cacheKey });
+        if (await settle(record, { status: 'ready', key: cacheKey }, latest))
+          onReady?.(cacheKey, built);
         timing(false);
       })
       .catch(async (error: unknown) => {
@@ -563,19 +571,20 @@ export function createEditService(
         jobs.delete(jobId);
       });
     jobs.set(jobId, { controller, opening, done });
+    return done;
   }
   /** 公开结果只含源码、只读图片摘要和 UI 状态，存储回执、配置及令牌保持私有。 */
-  async function visible(record: EditRecord): Promise<EditDraft> {
+  async function visible(
+    record: EditRecord,
+    urls = displayUrls(record.snapshot, variants),
+  ): Promise<EditDraft> {
     const { editId, revision, baseFileRevision, entries, entryPath, target, expiresAt } = record;
     const result: EditDraft = {
       editId,
       revision,
       baseFileRevision,
       files: record.files.map((file) => ({ path: file.path, content: file.content })),
-      images: editImageResources(
-        record.snapshot,
-        await displayUrls(record.snapshot, options.imageVariants),
-      ),
+      images: editImageResources(record.snapshot, await urls),
       entries: [...entries],
       entryPath,
       target,
@@ -768,7 +777,7 @@ export function createEditService(
           const finished = await Promise.race([
             job.done.then(() => true),
             new Promise<boolean>((resolve) => {
-              timer = setTimeout(() => resolve(false), record.target === 'h5' ? 2800 : 1200);
+              timer = setTimeout(() => resolve(false), 2800);
             }),
           ]);
           if (finished) record = await load(userId, sessionId, editId);
@@ -797,7 +806,13 @@ export function createEditService(
       return visible(record);
     },
     /** 保存只变 Redis；异步隔离构建独立于正常会话预览和版本。files 可为已有文件子集。 */
-    async save(userId: string, sessionId: string, editId: string, input: SaveEditInput) {
+    async save(
+      userId: string,
+      sessionId: string,
+      editId: string,
+      input: SaveEditInput,
+      waitForBuild = false,
+    ) {
       const record = await load(userId, sessionId, editId);
       writable(record, input.baseRevision);
       const updates = patch(record, input);
@@ -809,9 +824,35 @@ export function createEditService(
       };
       if (!(await store.cas(storeKey(userId, sessionId), record, next))) conflict();
       abortJob(record.preview.job);
-      schedule(next);
+      // 图片源由快照固定，保存时可与增量构建并行查展示地址。
+      const urls = displayUrls(next.snapshot, variants);
+      let published: EditRecord | undefined;
+      const done = schedule(
+        next,
+        false,
+        waitForBuild
+          ? (key) => {
+              published = { ...next, preview: { status: 'ready', key } };
+            }
+          : undefined,
+      );
       notify(sessionId);
-      return visible(next);
+      if (waitForBuild && done) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            done,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 2000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const result = await visible(published ?? next, urls);
+
+      return result;
     },
     /** 显式 apply 才触及 MySQL；锁定副本后原子写回变化源码，冲突/失败保留整个副本。 */
     async apply(
@@ -1002,10 +1043,12 @@ export function createEditService(
       )
         missing();
       const editId = previewId.slice(previewPrefix.length);
-      const storageKey = await store.locate(editId);
-      if (!storageKey) missing();
+      const [storageKey, ticket] = await Promise.all([
+        store.locate(editId),
+        store.readTicket(sha(token)),
+      ]);
+      if (!storageKey || !ticket) missing();
       const record = await store.load(storageKey);
-      const ticket = await store.readTicket(sha(token));
       if (
         !record ||
         record.editId !== editId ||

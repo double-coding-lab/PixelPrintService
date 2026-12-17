@@ -100,6 +100,17 @@ test(
         configSnapshot: {},
         preview: { status: 'idle' },
       };
+      const big = {
+        ...record,
+        sessionId: 'large',
+        files: [{ path: 'App.tsx', content: '中文🍃'.repeat(4000) }],
+      };
+      const ready = { ...big, preview: { status: 'ready' as const, key: 'a'.repeat(64) } };
+      assert.ok(await store.cas('large', null, big));
+      assert.ok(await store.cas('large', big, ready));
+      assert.deepEqual(await store.load('large'), ready);
+      assert.equal(await store.cas('large', big, ready), false);
+      assert.ok(await store.cas('large', ready, null));
       assert.equal(await store.cas('session-a', null, record), true);
       const attempts = await Promise.all(
         Array.from({ length: 10 }, (_, i) =>

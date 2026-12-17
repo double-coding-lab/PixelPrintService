@@ -152,7 +152,6 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
   await syncPreviewInput(entry);
   // Reuse script transforms only while the set of resolvable files and implicit inputs is stable.
   const reuseScripts =
-    target === 'h5' &&
     incremental &&
     cache &&
     previous.size === previousFiles.size &&
@@ -166,8 +165,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
     () => root,
   );
   const rpx = createPreviewRpxCompatibility(target, aliasRoot);
-  const renderer =
-    incremental && target === 'h5' && (await reactRuntime(templateRoot, previousFiles));
+  const renderer = incremental && (await reactRuntime(templateRoot, previousFiles, target));
   // A graph must never retain virtual React imports when switching back to normal dependencies.
   if (cache && cache.prebundled !== Boolean(renderer)) cache = undefined;
   const result = await build({
@@ -227,7 +225,9 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
       alias: [
         ...rpx.alias,
         { find: '@preview-entry', replacement: path.join(root, entry) },
-        { find: /^react-native$/, replacement: 'react-native-web' },
+        ...(renderer && target !== 'h5'
+          ? []
+          : [{ find: /^react-native$/, replacement: 'react-native-web' }]),
         { find: '@', replacement: aliasRoot },
       ],
       dedupe: ['react', 'react-dom'],

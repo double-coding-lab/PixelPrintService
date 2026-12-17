@@ -56,7 +56,15 @@ export default async function editRoutes(
         .strict()
         .parse(request.body);
       return responseData.success({
-        data: await (await getService()).save((await request.getUser()).userId, id, editId, input),
+        data: await (
+          await getService()
+        ).save(
+          (await request.getUser()).userId,
+          id,
+          editId,
+          input,
+          request.headers.prefer === 'wait=2',
+        ),
       });
     },
   );

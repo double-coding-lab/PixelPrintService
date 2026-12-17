@@ -55,11 +55,13 @@ type NativeClient = {
 const CAS = `
 local current = redis.call('GET', KEYS[1])
 if (current or '') ~= ARGV[1] then return 0 end
-if ARGV[2] == '' then redis.call('DEL', KEYS[1]); return 1 end
+local value = ARGV[2]
+if ARGV[4] then value = string.sub(current, 1, tonumber(ARGV[4])) .. value end
+if value == '' then redis.call('DEL', KEYS[1]); return 1 end
 local t = redis.call('TIME')
 local remaining = tonumber(ARGV[3]) - (tonumber(t[1])*1000 + math.floor(tonumber(t[2])/1000))
 if remaining <= 0 then return 0 end
-redis.call('SET', KEYS[1], ARGV[2], 'PX', remaining)
+redis.call('SET', KEYS[1], value, 'PX', remaining)
 return 1`;
 
 /** 索引和票据使用固定绝对期限，TIME + PX 兼容 Redis 6.0。 */
@@ -125,14 +127,20 @@ export function createRedisEditStore(redis: RedisClient, prefix = 'pixelprint:ed
     index: (editId, sessionId, expiresAt) => put(key('index', editId), sessionId, expiresAt),
     async cas(sessionId, previous, next) {
       const name = key('session', sessionId);
+      // 发布只改变末尾 preview 时，CAS 仍精确比较完整旧值，只传一份源码和快照。
+      const before = previous ? JSON.stringify(previous) : '';
+      const after = next ? JSON.stringify(next) : '';
+      const offset = after.lastIndexOf(',"preview":');
+      const shared = offset >= 8192 && before.startsWith(after.slice(0, offset));
       const result = await command(name, [
         'EVAL',
         CAS,
         '1',
         name,
-        previous ? JSON.stringify(previous) : '',
-        next ? JSON.stringify(next) : '',
+        before,
+        shared ? after.slice(offset) : after,
         next ? String(Date.parse(next.expiresAt)) : '0',
+        ...(shared ? [String(Buffer.byteLength(after.slice(0, offset)))] : []),
       ]);
       return Number(result) === 1;
     },

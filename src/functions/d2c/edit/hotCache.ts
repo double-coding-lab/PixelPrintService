@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { WebpLookup } from '../preview/webpInputs';
 import type { CachedPreviewFile, PreviewCache } from '../preview/cache';
 import { EDIT_TTL_MS } from './store';
 
@@ -96,5 +98,29 @@ export function editOutputCache(
     async flush() {
       await Promise.all(pending.values());
     },
+  };
+}
+
+/** 短暂复用同一组原图的派生图查询，源摘要、顺序或切图条件变化均重查。 */
+export function editVariantLookup(lookup: WebpLookup, now = Date.now): WebpLookup {
+  type Result = Awaited<ReturnType<NonNullable<ReturnType<WebpLookup>>['existing']>>;
+  const entries = new Map<string, { value: Result; expires: number }>();
+  return () => {
+    const service = lookup();
+    if (!service) return;
+    return {
+      async existing(sources, slicesOnly = false) {
+        if (sources.length > 512) return service.existing(sources, slicesOnly);
+        const key = createHash('sha256')
+          .update(JSON.stringify([slicesOnly, sources]))
+          .digest('hex');
+        const hit = entries.get(key);
+        if (hit && hit.expires > now()) return hit.value;
+        const value = await service.existing(sources, slicesOnly);
+        entries.set(key, { value, expires: now() + 15000 });
+        if (entries.size > 32) entries.delete(entries.keys().next().value!);
+        return value;
+      },
+    };
   };
 }

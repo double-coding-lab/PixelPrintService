@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { editMemory, editOutputCache } from '../src/functions/d2c/edit/hotCache';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { editMemory, editOutputCache, editVariantLookup } from '../src/functions/d2c/edit/hotCache';
 import { EDIT_TTL_MS } from '../src/functions/d2c/edit/store';
 import { createPreviewCache } from '../src/functions/d2c/preview/cache';
 
@@ -54,4 +57,35 @@ test('写盘期间可以读到独立完整的预览，关闭等待写盘，失�
   await cache.flush();
   assert.equal(events[0].success, false);
   assert.equal(await cache.has('a'), true);
+});
+
+test('新摘要未命中不等待其他进程的写盘租约', { timeout: 2000 }, async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'edit-lease-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.lease'));
+  const cache = editOutputCache(createPreviewCache(root));
+  assert.equal(await cache.has('f'.repeat(64)), false);
+});
+
+test('派生图复用按原图摘要和查询模式隔离并在 15 秒后重查', async () => {
+  let time = 0,
+    calls = 0;
+  const lookup = editVariantLookup(
+    () => ({
+      async existing() {
+        calls++;
+        return [null];
+      },
+    }),
+    () => time,
+  );
+  const a = [{ url: 'https://example.test/a.png', sha256: 'a'.repeat(64) }];
+  await lookup()!.existing(a, true);
+  await lookup()!.existing(a, true);
+  assert.equal(calls, 1);
+  await lookup()!.existing(a, false);
+  await lookup()!.existing([{ ...a[0], sha256: 'b'.repeat(64) }], true);
+  time = 15000;
+  await lookup()!.existing(a, true);
+  assert.equal(calls, 4);
 });
