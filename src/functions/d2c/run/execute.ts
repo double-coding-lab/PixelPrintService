@@ -390,7 +390,7 @@ export async function executeGenerationRun(input: {
           changed = true;
           preview?.changed();
         },
-        saveBinary: async (relative, content) => {
+        saveBinary: async (relative, content, webpScale) => {
           /** 上传在数据库事务外完成，前后核对租约；上传成功不代表文件定位已提交。 */
           if (!content.length || content.length > config.d2c.limits.uploadBytes)
             throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
@@ -406,6 +406,7 @@ export async function executeGenerationRun(input: {
               input.binary.uploadFile({
                 content,
                 fileName,
+                ...(webpScale && mimeType === 'image/png' ? { webpScale } : {}),
                 renameOnConflict: true,
                 contentType: mimeType ?? 'application/octet-stream',
                 signal,

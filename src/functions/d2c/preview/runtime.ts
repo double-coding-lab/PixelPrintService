@@ -1,5 +1,5 @@
 import { defaultFontFaces, fontFaceSources } from '@/config/fontFaces';
-import { installImageVariants } from '@/hooks/tools/imageVariants';
+import { imageVariantsFor, installImageVariants } from '@/hooks/tools/imageVariants';
 import { installSharingEditors } from '../sharing/runtime';
 import { previewAssetBase } from './assetPolicy';
 import { createD2cConfigReader } from '@/config/d2c';
@@ -44,6 +44,7 @@ export function installPreview(
         const binary = createImageFileClient(app, readConfig, 'pro');
         return createPreviewService(app.mysql, {
           binary: () => binary,
+          imageVariants: () => imageVariantsFor(app),
           run: runPreviewBuild,
           notify: options.notify,
           readLimits: () => readConfig().d2c.limits,
@@ -90,6 +91,7 @@ export function installPreview(
             else app.logging.error(entry);
           },
           binary: () => binary,
+          imageVariants: () => imageVariantsFor(app),
           readLimits: () => readConfig().d2c.limits,
           /** 只发布应用回原文件后已提交的事件，临时保存不污染会话时间线。 */
           notify: (sessionId, seq) => {

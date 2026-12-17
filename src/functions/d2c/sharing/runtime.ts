@@ -95,6 +95,7 @@ export function installSharingEditors(app: FastifyInstance) {
           store: createRedisEditStore(app.redis, 'pixelprint:plaza-edit:v1'),
           report,
           binary: runtime.binary,
+          imageVariants: () => imageVariantsFor(app),
           readLimits: runtime.readLimits,
           cache: createPreviewCache('.runtime/plaza-edit-previews', { ttlMs: EDIT_TTL_MS }),
           detached: {
@@ -136,6 +137,7 @@ export function installSharingEditors(app: FastifyInstance) {
           store: createRedisEditStore(app.redis, 'pixelprint:work-edit:v1'),
           report,
           binary: runtime.binary,
+          imageVariants: () => imageVariantsFor(app),
           readLimits: runtime.readLimits,
           cache: createPreviewCache('.runtime/work-edit-previews', { ttlMs: EDIT_TTL_MS }),
           detached: {

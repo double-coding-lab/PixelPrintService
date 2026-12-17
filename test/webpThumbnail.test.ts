@@ -7,7 +7,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { compressImage } from '../src/functions/d2c/utils/compressImage';
 import test from 'node:test';
-import { createWebpThumbnail } from '../src/functions/d2c/utils/webpThumbnail';
+import { createWebpThumbnail, sliceWebpQuality } from '../src/functions/d2c/utils/webpThumbnail';
 
 const python = path.resolve('image-compression/.venv/bin/python3');
 let ready = false;
@@ -265,4 +265,25 @@ test('prepared compression and thumbnails work from an unrelated cwd', codec, as
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('only 2x slices above the PNG byte thresholds use lossy encoding', () => {
+  assert.equal(sliceWebpQuality(200 * 1024, 2), undefined);
+  assert.equal(sliceWebpQuality(200 * 1024 + 1, 2), 95);
+  assert.equal(sliceWebpQuality(500 * 1024, 2), 95);
+  assert.equal(sliceWebpQuality(500 * 1024 + 1, 2), 90);
+  assert.equal(sliceWebpQuality(600 * 1024, 3), undefined);
+  assert.equal(sliceWebpQuality(600 * 1024), undefined);
+});
+
+test('real encoder preserves 3x pixels and 2x dimensions and alpha', codec, async () => {
+  const png = picture(400, 400);
+  const icon = await createWebpThumbnail(png, undefined, 3);
+  assert.ok(icon.includes(Buffer.from('VP8L')));
+  assert.deepEqual({ ...inspect(icon), format: 'PNG' }, inspect(png));
+  const large = await createWebpThumbnail(png, undefined, 2);
+  assert.ok(large.includes(Buffer.from('VP8 ')));
+  assert.equal(inspect(large).width, 400);
+  assert.equal(inspect(large).height, 400);
+  assert.equal(inspect(large).pixel[3], inspect(png).pixel[3]);
 });

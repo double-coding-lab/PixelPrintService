@@ -75,7 +75,7 @@ export async function prepareSlices(options: {
   request: (url: string, kind: 'json' | 'image') => Promise<Buffer>;
   assertLease: () => Promise<void>;
   saveText: (relative: string, content: string) => Promise<void>;
-  saveBinary: (relative: string, content: Buffer) => Promise<void>;
+  saveBinary: (relative: string, content: Buffer, webpScale?: 2 | 3) => Promise<void>;
   progress?: (value: SliceProgress) => Promise<void>;
   onRootName?: (name: string) => Promise<void>;
 }) {
@@ -604,7 +604,7 @@ export async function prepareSlices(options: {
           }
         : {}),
     };
-    if (!shared) await options.saveBinary(destination, bytes);
+    if (!shared) await options.saveBinary(destination, bytes, requestedScale);
     await checkpoint(entry, bytes);
     contents.set(hash(bytes), entry);
     if (group && !entry.scaleFallback) groups.set(group, entry);

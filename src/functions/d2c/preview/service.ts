@@ -1,3 +1,4 @@
+import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { automaticVersion, authorizeVersion } from '../version/galleryAccess';
 import { hydrateVersionFiles } from '../version/fileSnapshots';
 import { assertVersionAvailable, registerVersionObject, touchVersion } from '../version/retention';
@@ -88,6 +89,7 @@ function summary(row: D2cPreview) {
 export function createPreviewService(
   mysql: Sequelize,
   options: {
+    imageVariants?: WebpLookup;
     binary: () => StorageFileClient;
     run: typeof runPreviewBuild;
     readLimits: () => { textFileBytes: number; filesPerSession: number; uploadBytes: number };
@@ -388,7 +390,7 @@ export function createPreviewService(
         throw new Error('INPUT_LIMIT');
       files.push({ path: file.path, content });
     }
-    return files;
+    return preferWebpInputs(files, rows, options.imageVariants);
   }
   /** 统一固定输入和模板参数，重建也绝不读取最新会话文件。 */
   async function build(

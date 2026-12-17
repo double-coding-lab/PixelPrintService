@@ -1,4 +1,4 @@
-"""Create a bounded lossless still WebP image over stdin/stdout; never modify the source."""
+"""Create a bounded still WebP image over stdin/stdout; never modify the source."""
 
 import io
 import sys
@@ -13,7 +13,7 @@ Image.MAX_IMAGE_PIXELS = 40_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 
-def thumbnail(content):
+def thumbnail(content, quality=None):
     """Keep first-frame dimensions and pixels, preserving transparency and display metadata."""
     with Image.open(io.BytesIO(content)) as source:
         if source.width * source.height > Image.MAX_IMAGE_PIXELS:
@@ -32,7 +32,8 @@ def thumbnail(content):
         output = io.BytesIO()
         metadata = {key: image.info[key] for key in ("icc_profile", "exif")
                     if isinstance(image.info.get(key), bytes)}
-        image.save(output, format="WEBP", lossless=True, exact=True, method=4, **metadata)
+        encoding = {"quality": quality} if quality in (90, 95) else {"lossless": True}
+        image.save(output, format="WEBP", exact=True, method=4, **encoding, **metadata)
         result = output.getvalue()
         if not result or len(result) > MAX_OUTPUT_BYTES:
             raise ValueError("THUMBNAIL_OUTPUT_LIMIT")
@@ -45,7 +46,7 @@ if __name__ == "__main__":
         sys.stderr.write("THUMBNAIL_INPUT_LIMIT")
         sys.exit(2)
     try:
-        result = thumbnail(content)
+        result = thumbnail(content, int(sys.argv[1]) if len(sys.argv) > 1 else None)
     except (Image.DecompressionBombWarning, Image.DecompressionBombError):
         sys.stderr.write("IMAGE_PIXEL_LIMIT")
         sys.exit(2)

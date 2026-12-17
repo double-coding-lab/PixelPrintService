@@ -27,6 +27,7 @@ export type StorageFileClient = {
     renameOnConflict?: boolean;
     /** 封面必须生成后台 WebP，不受普通图片开关影响。 */
     webpRequired?: boolean;
+    webpScale?: 2 | 3;
     signal?: AbortSignal;
   }): Promise<StorageFileObject>;
   downloadFile(

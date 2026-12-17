@@ -692,3 +692,21 @@ test('社区版只读派生目录兼容本地HTTP与S3回执，不触发补生�
   assert.equal(f.store.enqueues.length, 0);
   assert.equal(f.uploads.length, 0);
 });
+
+test('upload carries PNG scale into the async WebP job', async (t) => {
+  const f = await fixture(t);
+  await f.wrapped.uploadFile({ ...f.input, webpScale: 2 });
+  await flush();
+  assert.equal(f.store.enqueues[0]?.job.webpScale, 2);
+  await f.variants.runOnce();
+  assert.deepEqual(await f.variants.existing([f.source], true), [f.derivative]);
+});
+
+test('legacy WebP thumbnails stay available to the gallery only', async (t) => {
+  const f = await fixture(t);
+  await f.wrapped.uploadFile(f.input);
+  await flush();
+  await f.variants.runOnce();
+  assert.deepEqual(await f.variants.existing([f.source]), [f.derivative]);
+  assert.deepEqual(await f.variants.existing([f.source], true), [null]);
+});

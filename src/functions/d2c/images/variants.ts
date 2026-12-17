@@ -133,7 +133,11 @@ export function createImageVariants(options: {
     deadline.unref?.();
     try {
       const input = await read(source, controller.signal);
-      const content = await (options.convert ?? createWebpThumbnail)(input, controller.signal);
+      const content = await (options.convert ?? createWebpThumbnail)(
+        input,
+        controller.signal,
+        claim.job.webpScale,
+      );
       const digest = sha(content);
       const locator = await options.binary.uploadFile({
         content,
@@ -148,7 +152,11 @@ export function createImageVariants(options: {
         locator.sha256 !== digest
       )
         throw new Error('IMAGE_VARIANT_UPLOAD');
-      await options.store.complete(claim, { sourceSha: source.sha256, locator });
+      await options.store.complete(claim, {
+        sourceSha: source.sha256,
+        locator,
+        ...(claim.job.webpScale ? { webpScale: claim.job.webpScale } : {}),
+      });
       try {
         await cache.write(sha(Buffer.from(`${locator.url}\n${locator.sha256}`)), [
           { path: 'image', mimeType: locator.mimeType, content },
@@ -204,7 +212,12 @@ export function createImageVariants(options: {
   }
 
   /** 不返回待办 Promise 给上传调用方；Redis 故障也不能延迟或拒绝原图成功响应。 */
-  function enqueue(source: StorageFileObject, fileName = source.fileName, required = false) {
+  function enqueue(
+    source: StorageFileObject,
+    fileName = source.fileName,
+    required = false,
+    webpScale?: 2 | 3,
+  ) {
     if (stopped || !validLocator(source) || !supported.has(source.mimeType)) return;
     setImmediate(() => {
       if (stopped) return;
@@ -212,7 +225,13 @@ export function createImageVariants(options: {
       void (async () => {
         await options.store.remember(id, source);
         if (required || enabled())
-          await options.store.enqueue(id, { source, fileName, attempts: 0, required });
+          await options.store.enqueue(id, {
+            source,
+            fileName,
+            attempts: 0,
+            required,
+            ...(webpScale ? { webpScale } : {}),
+          });
       })().then(
         () => {
           if (options.autoStart !== false) wake();
@@ -240,7 +259,10 @@ export function createImageVariants(options: {
     return null;
   }
   /** 只读已就绪派生索引；逐项绑定原图摘要，不排队、转换、上传或修复索引。 */
-  async function existing(sources: ReadonlyArray<{ url: string; sha256: string }>) {
+  async function existing(
+    sources: ReadonlyArray<{ url: string; sha256: string }>,
+    slicesOnly = false,
+  ) {
     const result: Array<StorageFileObject | null> = [];
     const deadline = Date.now() + 1000;
     try {
@@ -260,6 +282,7 @@ export function createImageVariants(options: {
           result.push(
             /^[a-f0-9]{64}$/.test(source.sha256) &&
               hit?.sourceSha === source.sha256 &&
+              (!slicesOnly || hit.webpScale === 2 || hit.webpScale === 3) &&
               validLocator(hit.locator) &&
               hit.locator.mimeType === 'image/webp'
               ? hit.locator
@@ -346,7 +369,7 @@ export function withImageVariants(
       const required = input.webpRequired === true;
       setImmediate(() => {
         try {
-          variants()?.enqueue(source, fileName, required);
+          variants()?.enqueue(source, fileName, required, input.webpScale);
         } catch {}
       });
       return original;

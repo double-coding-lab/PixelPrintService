@@ -127,7 +127,7 @@ export async function createGenerationTools(input: {
   redact: (value: string) => string;
   save: (relative: string, content: string, internal: boolean) => Promise<void>;
   saveFlatPair?: (block: FlatSourceUpdate, page: FlatSourceUpdate) => Promise<void>;
-  saveBinary: (relative: string, content: Buffer) => Promise<void>;
+  saveBinary: (relative: string, content: Buffer, webpScale?: 2 | 3) => Promise<void>;
   remove: (relative: string) => Promise<void>;
   assertLease: () => Promise<void>;
   onFigmaRoot?: (name: string) => Promise<void>;
@@ -653,7 +653,7 @@ export async function createGenerationTools(input: {
    * 缓存保存为内部 UTF-8 文本，已列出的图片/字体扩展名走二进制上传，其余按源码保存。
    * 同步不跨文件原子提交，也不镜像删除；中途失败保留先前已提交文件并向上抛错。
    */
-  async function syncFiles() {
+  async function syncFiles(slicePath?: string, scale?: number) {
     for (const relative of await list()) {
       const filename = await resolveWorkspacePath(restored.workspace, relative);
       let content: Buffer = await fs.readFile(filename);
@@ -699,7 +699,11 @@ export async function createGenerationTools(input: {
       else {
         validate(() => assertArtifactPath(relative));
         if (/\.(?:png|jpe?g|svg|webp|gif|ico|woff2?|ttf)$/i.test(relative)) {
-          await input.saveBinary(relative, content);
+          await input.saveBinary(
+            relative,
+            content,
+            relative === slicePath && (scale === 2 || scale === 3) ? scale : undefined,
+          );
           assetFiles.set(relative, {
             path: relative,
             sha256: digest,
@@ -784,8 +788,8 @@ export async function createGenerationTools(input: {
     ];
   }
   /** 并行工具产生的同步按顺序核对摘要；先前同步失败时不再追加未知副作用。 */
-  function sync() {
-    syncQueue = syncQueue.then(syncFiles);
+  function sync(slicePath?: string, scale?: number) {
+    syncQueue = syncQueue.then(() => syncFiles(slicePath, scale));
     return syncQueue;
   }
   /**
@@ -1694,7 +1698,7 @@ export async function createGenerationTools(input: {
           },
         });
       }
-      await sync();
+      await sync(exportPath, exportScale);
       await publishAssetUrls(true, fileKey);
       if (command === 'fetch-node' && nodeId && payload.data?.node?.id === nodeId) {
         const fetched = referenceKey(target, nodeId);
@@ -2423,11 +2427,11 @@ export async function createGenerationTools(input: {
               sessionNameRead = true;
             }
           },
-          async saveBinary(relative, content) {
+          async saveBinary(relative, content, webpScale) {
             await input.assertLease();
             input.signal.throwIfAborted();
             const filename = await resolveWorkspacePath(restored.workspace, relative);
-            await input.saveBinary(relative, content);
+            await input.saveBinary(relative, content, webpScale);
             await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
             await fs.writeFile(filename, content, { mode: 0o600 });
             const digest = sliceHash(content);

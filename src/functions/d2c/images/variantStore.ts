@@ -6,9 +6,10 @@ export type VariantJob = {
   fileName: string;
   attempts: number;
   required?: boolean;
+  webpScale?: 2 | 3;
 };
 export type VariantClaim = { id: string; token: string; job: VariantJob };
-export type VariantResult = { sourceSha: string; locator: StorageFileObject };
+export type VariantResult = { webpScale?: 2 | 3; sourceSha: string; locator: StorageFileObject };
 export interface ImageVariantStore {
   enqueue(id: string, job: VariantJob): Promise<void>;
   claim(token: string): Promise<VariantClaim | null>;

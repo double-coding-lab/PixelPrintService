@@ -1,3 +1,4 @@
+import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { editImageResources, type EditImageResource } from './imageResources';
 import { createEditBuildRevision, editBuildKey, editBuildUnit } from './buildKey';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -99,6 +100,7 @@ export function createEditService(
   options: {
     store: EditStore;
     detached?: DetachedEditOptions;
+    imageVariants?: WebpLookup;
     binary: () => Pick<StorageFileClient, 'downloadFile'>;
     run?: typeof runPreviewBuild;
     readLimits: () => Limits;
@@ -317,7 +319,7 @@ export function createEditService(
       output.push({ path: file.path, content });
     }
     const input: Parameters<typeof runPreviewBuild>[0] = {
-      files: output,
+      files: await preferWebpInputs(output, record.snapshot, options.imageVariants),
       target: record.target,
       entryPath: record.entryPath!,
       unit: editBuildUnit(record),
