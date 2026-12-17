@@ -13,7 +13,7 @@ import React, {
   type ReactNode,
 } from 'react';
 import { Alert, App, Button, Modal, Select } from 'antd';
-import { data, errorMessage, id, page } from './api';
+import { data, errorMessage, id, page, loadFailure, type LoadFailure } from './api';
 import { useConfirm } from '../components/useConfirm';
 import Icon from '../components/Icon';
 import { useCloseHeaderPanels } from '../components/HeaderPanels';
@@ -124,35 +124,35 @@ export function useWorkspaceList() {
   const number = pagination.scope === scope ? pagination.number : 1;
   const [refresh, setRefresh] = useState(0);
   const path = workspaceListPath(scope, number);
-  const [state, setState] = useState({
-    path: '',
-    rows: [] as Workspace[],
-    total: 0,
-    loading: true,
-    error: '',
-  });
+  const [state, setState] = useState<{
+    path: string;
+    rows: Workspace[];
+    total: number;
+    loading: boolean;
+    failure?: LoadFailure;
+  }>({ path: '', rows: [], total: 0, loading: true });
   useEffect(() => {
     const controller = new AbortController();
     setPagination((value) => (value.scope === scope ? value : { scope, number: 1 }));
-    setState({ path, rows: [], total: 0, loading: true, error: '' });
+    setState({ path, rows: [], total: 0, loading: true });
     page<Workspace>(path, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         const last = Math.max(1, Math.ceil(result.total / 20));
         if (number > last) setPagination({ scope, number: last });
-        else setState({ path, ...result, loading: false, error: '' });
+        else setState({ path, ...result, loading: false });
       },
       (reason) => {
         if (!controller.signal.aborted)
-          setState({ path, rows: [], total: 0, loading: false, error: errorMessage(reason) });
+          setState({ path, rows: [], total: 0, loading: false, failure: loadFailure(reason) });
       },
     );
     return () => controller.abort();
   }, [path, scope, number, refresh, workspaceRevision, revision]);
   return {
-    ...(state.path === path
-      ? state
-      : { rows: [] as Workspace[], total: 0, loading: true, error: '' }),
+    ...(state.path === path ? state : { rows: [] as Workspace[], total: 0, loading: true }),
+    error: state.path === path ? (state.failure?.message ?? '') : '',
+    errorStatus: state.path === path ? state.failure?.status : undefined,
     number,
     setNumber: (value: number) => setPagination({ scope, number: value }),
     reload: () => {

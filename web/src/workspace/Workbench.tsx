@@ -1,3 +1,4 @@
+import PandaErrorState, { PandaErrorIcon } from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import React, { useState, useEffect, useRef } from 'react';
 import { Alert, Empty, Pagination } from 'antd';
@@ -13,7 +14,7 @@ import ActiveSessions from './ActiveSessions';
 import RecentSessions from './RecentSessions';
 import WorkspaceHome from './WorkspaceHome';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
-import { data, page, id, errorMessage, type ApiError } from './api';
+import { data, page, id, type ApiError, loadFailure, type LoadFailure } from './api';
 import { useSessionCover } from './useSessionCover';
 import {
   useRecentSessions,
@@ -132,11 +133,11 @@ function SessionTable({
   const [number, setNumber] = useState(1);
   const [retry, setRetry] = useState(0);
   const [list, setList] = useState<{ rows: Row[]; total: number }>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   useEffect(() => {
     const controller = new AbortController();
     setList(undefined);
-    setError('');
+    setError(undefined);
     const timer = window.setTimeout(
       () => {
         void page<Row>(
@@ -150,7 +151,7 @@ function SessionTable({
             else setList(result);
           },
           (reason) => {
-            if (!controller.signal.aborted) setError(errorMessage(reason));
+            if (!controller.signal.aborted) setError(loadFailure(reason));
           },
         );
       },
@@ -170,7 +171,11 @@ function SessionTable({
         </button>
       </div>
       {error ? (
-        <Alert type="error" title={error} />
+        <PandaErrorState
+          {...error}
+          title="会话列表加载失败"
+          onRetry={() => setRetry((n) => n + 1)}
+        />
       ) : !list ? (
         <PandaSkeleton active />
       ) : !list.rows.length ? (
@@ -243,7 +248,7 @@ export default function Workbench({
   const [folders, setFolders] = useState(false);
   const [query, setQuery] = useState('');
 
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   const [opening, setOpening] = useState(false);
   const keyword = query.trim();
   const {
@@ -305,7 +310,7 @@ export default function Workbench({
     const controller = new AbortController();
     entry.current = controller;
     setOpening(true);
-    setError('');
+    setError(undefined);
     try {
       const fresh = await data<Session>('/sessions/' + id(row.sessionId), {
         signal: controller.signal,
@@ -314,7 +319,7 @@ export default function Workbench({
     } catch (reason) {
       if (controller.signal.aborted) return;
       if ([403, 404].includes((reason as ApiError).status ?? 0)) refreshRecentSessions();
-      setError(errorMessage(reason));
+      setError(loadFailure(reason));
     } finally {
       entry.current = null;
       if (!controller.signal.aborted) setOpening(false);
@@ -323,7 +328,7 @@ export default function Workbench({
   async function show(scope?: WorkspaceScope) {
     if (page !== 'home' && !(await onSelect(''))) return;
     setQuery('');
-    setError('');
+    setError(undefined);
     setFolders(scope !== undefined);
     directory.setWorkspaceScope(scope ?? 'all');
   }
@@ -452,7 +457,16 @@ export default function Workbench({
             <ActiveSessions {...shortcuts} />
             <AccountMenu />
           </header>
-          {error && <Alert type="error" title={error} closable onClose={() => setError('')} />}
+          {error && (
+            <Alert
+              type="error"
+              showIcon
+              icon={<PandaErrorIcon status={error.status} />}
+              title={error.message}
+              closable
+              onClose={() => setError(undefined)}
+            />
+          )}
           <div className="wb-heading">
             <h1>{folders ? '我的工作区' : keyword ? '查找会话' : '最近打开'}</h1>
             {!folders && !keyword && <RecentSessions {...shortcuts} />}
@@ -466,22 +480,30 @@ export default function Workbench({
                 </button>
               </div>
             )}
-            <WorkspaceSwitcher
-              selected=""
-              startSession
-              blocked={blocked}
-              onSelect={onCreate}
-              onBusy={onBusy}
-              onDeleted={() => {}}
-            />
+            <div className="wb-create-actions">
+              {folders && (
+                <button
+                  type="button"
+                  className="wb-new wb-new-workspace"
+                  disabled={blocked}
+                  onClick={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
+                >
+                  <Icon name="folder" />
+                  新建工作区
+                </button>
+              )}
+              <WorkspaceSwitcher
+                selected=""
+                startSession
+                blocked={blocked}
+                onSelect={onCreate}
+                onBusy={onBusy}
+                onDeleted={() => {}}
+              />
+            </div>
           </div>
           {folders ? (
-            <WorkspaceHome
-              disabled={blocked}
-              onBusy={onBusy}
-              onSelect={(w) => void onSelect(w)}
-              onCreate={() => window.dispatchEvent(new Event('pixelprint:create-workspace'))}
-            />
+            <WorkspaceHome disabled={blocked} onBusy={onBusy} onSelect={(w) => void onSelect(w)} />
           ) : (
             <>
               {!keyword && (

@@ -1,3 +1,4 @@
+import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading from '../components/PandaLoading';
 import { RepositoryDelivery } from './Repository';
 import { useSessionTitle, type SessionTitle } from './useSessionTitle';
@@ -21,7 +22,7 @@ import React, {
   type CSSProperties,
 } from 'react';
 import { Alert, Button, Input, Skeleton } from 'antd';
-import { data, errorMessage, id } from './api';
+import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import {
   applySessionEvent,
   diagnosticsRevision,
@@ -128,6 +129,7 @@ export default function SessionPanel({
   onDirty,
   onBusy,
   blocked,
+  onBack,
   onOpenSession,
   onNameChange,
 }: {
@@ -136,6 +138,7 @@ export default function SessionPanel({
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
   blocked?: boolean;
+  onBack?: () => void;
   onOpenSession?: (workspaceId: string, sessionId: string) => void;
   onNameChange?: (title: SessionTitle) => void;
 }) {
@@ -157,7 +160,7 @@ export default function SessionPanel({
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [diagnosticsSeq, setDiagnosticsSeq] = useState(0);
   const [connection, setConnection] = useState('正在读取会话');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -239,7 +242,7 @@ export default function SessionPanel({
     if (!mounted.current || currentSessionId.current !== sessionId) return;
     if (latest.workspaceId !== workspaceId) {
       setLoadedSessionId('');
-      setError('会话已迁移到其他工作区，请进入新位置；未提交内容仍保留。');
+      setError({ message: '会话已迁移到其他工作区，请进入新位置；未提交内容仍保留。' });
       followMigration.current?.(latest);
       return;
     }
@@ -399,7 +402,7 @@ export default function SessionPanel({
     const controller = new AbortController();
     let source: EventSource | undefined;
     let checkingLogin = false;
-    setError('');
+    setError(undefined);
     setConnection('正在补读事件');
     setLoadingEarlier(false);
     setHistoryNotice('');
@@ -468,7 +471,7 @@ export default function SessionPanel({
             source?.close();
             setLoadedSessionId('');
             setSession(null);
-            setError(errorMessage(reason));
+            setError(loadFailure(reason));
           }
         } finally {
           checkingLogin = false;
@@ -509,7 +512,7 @@ export default function SessionPanel({
                 (reason) => {
                   if (!controller.signal.aborted) {
                     setSession(null);
-                    setError(errorMessage(reason));
+                    setError(loadFailure(reason));
                   }
                 },
               );
@@ -548,7 +551,7 @@ export default function SessionPanel({
     }
     connect().catch((reason) => {
       if (!controller.signal.aborted) {
-        setError(errorMessage(reason));
+        setError(loadFailure(reason));
         setConnection('连接失败');
       }
     });
@@ -606,10 +609,13 @@ export default function SessionPanel({
       <section className="session-main" aria-busy={!error}>
         <div className="session-loading" role={error ? undefined : 'status'}>
           {error ? (
-            <>
-              <Alert type="error" showIcon title="聊天记录加载失败" description={error} />
-              <Button onClick={() => setRetry((value) => value + 1)}>重新加载</Button>
-            </>
+            <PandaErrorState
+              {...error}
+              title="聊天记录加载失败"
+              missingTitle="会话不存在"
+              onBack={onBack}
+              onRetry={() => setRetry((value) => value + 1)}
+            />
           ) : (
             <div className="chat-skeleton" aria-label="正在加载聊天记录">
               <div className="chat-skeleton-heading" aria-hidden="true">
@@ -799,7 +805,7 @@ export default function SessionPanel({
           </ActionMenu>
         </div>
       </div>
-      {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
+      {error && <Alert type="error" showIcon title={error.message} className="feedback-alert" />}
       <div
         className={`session-content${session ? ' resizable-content' : ''}${focused ? ' conversation-focused' : ''}`}
         style={

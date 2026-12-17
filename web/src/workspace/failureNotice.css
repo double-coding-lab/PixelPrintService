@@ -15,29 +15,22 @@
 }
 .failure-notice-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 7px;
 }
-.failure-notice-heading > .icon {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  margin-top: 3px;
-  color: #a56662;
-}
-.failure-notice-warning .failure-notice-heading > .icon {
-  color: #94743c;
+.failure-notice-heading > .panda-error-icon {
+  flex: none;
 }
 .failure-notice-heading strong {
   font-weight: 500;
 }
 .failure-notice-suggestion {
-  margin: 3px 0 0 23px;
+  margin: 3px 0 0 45px;
   color: #687281;
   font-size: 12px;
 }
 .failure-notice-details {
-  margin: 5px 0 0 23px;
+  margin: 5px 0 0 45px;
   font-size: 12px;
 }
 .failure-notice-details > summary {

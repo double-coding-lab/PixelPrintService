@@ -1,3 +1,4 @@
+import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { formatCreatorLabel } from './creatorLabel';
 import { mayDeleteWorkspace } from './managementPermissions';
@@ -43,7 +44,7 @@ export default function WorkspaceHome({
   onBusy,
 }: {
   onSelect: (workspaceId: string) => void;
-  onCreate: () => void;
+  onCreate?: () => void;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
 }) {
@@ -138,15 +139,17 @@ export default function WorkspaceHome({
 
   return (
     <section className="workspace-home" aria-label="工作区">
-      <div className="workspace-home-heading">
-        <div>
-          <h1>工作区</h1>
-          <p>个人项目与团队协作，各有空间。</p>
+      {onCreate && (
+        <div className="workspace-home-heading">
+          <div>
+            <h1>工作区</h1>
+            <p>个人项目与团队协作，各有空间。</p>
+          </div>
+          <Button type="primary" icon={<Icon name="plus" />} disabled={disabled} onClick={onCreate}>
+            新建工作区
+          </Button>
         </div>
-        <Button type="primary" icon={<Icon name="plus" />} disabled={disabled} onClick={onCreate}>
-          新建工作区
-        </Button>
-      </div>
+      )}
       <div className="workspace-home-layout">
         <aside className="workspace-spaces" aria-label="空间导航">
           <nav aria-label="工作区范围">
@@ -230,8 +233,8 @@ export default function WorkspaceHome({
               </Tooltip>
             </div>
           </div>
-          {(deleteError || list.error || directory.error) && (
-            <Alert type="error" showIcon title={deleteError || list.error || directory.error} />
+          {(deleteError || (!list.error && directory.error)) && (
+            <Alert type="error" showIcon title={deleteError || directory.error} />
           )}
           <div className="workspace-home-list" aria-busy={list.loading}>
             {list.loading ? (
@@ -239,16 +242,20 @@ export default function WorkspaceHome({
                 <PandaSkeleton active paragraph={{ rows: 3 }} title={false} />
               </div>
             ) : list.error ? (
-              <div className="workspace-home-empty">
-                <Button onClick={list.reload}>重新加载工作区</Button>
-              </div>
+              <PandaErrorState
+                title="工作区加载失败"
+                message={list.error}
+                status={list.errorStatus}
+                onRetry={list.reload}
+                retryLabel="重新加载工作区"
+              />
             ) : !rows.length ? (
               <div className="workspace-home-empty">
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={search ? '没有匹配的工作区' : '此空间还没有工作区'}
                 />
-                {!search && (
+                {!search && onCreate && (
                   <Button disabled={disabled} onClick={onCreate} icon={<Icon name="plus" />}>
                     新建工作区
                   </Button>

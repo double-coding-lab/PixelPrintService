@@ -1,3 +1,4 @@
+import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
 import { appPath } from './appRoutes';
@@ -18,7 +19,7 @@ import {
   Tree,
   Tabs,
 } from 'antd';
-import { data, errorMessage, id } from './api';
+import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import type { FileInfo, TextFile, VersionMetadata } from './types';
 import { buildFileTree, isPreviewImage } from './fileTree';
 import { versionValidationLabel } from './VersionsPanel';
@@ -153,14 +154,14 @@ export default function WorksPanel({
   const [detail, setDetail] = useState<WorkDetail | null>(null);
   const [fileId, setFileId] = useState('');
   const [search, setSearch] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   const [loading, setLoading] = useState(false);
   const { message } = App.useApp();
   const [previewLink, setPreviewLink] = useState<PreviewLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    setError('');
+    setError(undefined);
     setDetail(null);
     setList(null);
     setFileId('');
@@ -189,7 +190,7 @@ export default function WorksPanel({
       },
       (reason) => {
         if (!controller.signal.aborted) {
-          setError(errorMessage(reason));
+          setError(loadFailure(reason));
           setLoading(false);
         }
       },
@@ -276,7 +277,16 @@ export default function WorksPanel({
         </div>
       )}
       {(error || (!versionId && directory.error)) && (
-        <Alert type="error" title={error || directory.error} showIcon />
+        <PandaErrorState
+          title={versionId ? '版本加载失败' : '作品库加载失败'}
+          message={error?.message || directory.error}
+          status={error?.status}
+          missingTitle={versionId ? '版本不可用' : undefined}
+          onRetry={() => {
+            setReload((n) => n + 1);
+            if (!versionId) directory.reload();
+          }}
+        />
       )}
       {loading || (!versionId && directory.loading) ? (
         <div className="works-loading" role="status" aria-label="正在加载作品">

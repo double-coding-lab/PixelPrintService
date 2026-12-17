@@ -1,3 +1,4 @@
+import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { remote, RepositoryFields } from './Repository';
 import { refreshRecentSessions } from './recentSessionHistory';
@@ -10,7 +11,7 @@ import {
 } from './managementPermissions';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Radio } from 'antd';
-import { data, errorMessage, id } from './api';
+import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import { useSessionList } from './useSessionTitle';
 import { useConfirm } from '../components/useConfirm';
 import SessionPanel from './SessionPanel';
@@ -47,8 +48,9 @@ export default function WorkspacePanel({
   const { message } = App.useApp();
   const confirm = useConfirm();
   const path = `/workspaces/${id(workspaceId)}`;
-  const list = useSessionList(`${path}/sessions`);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const list = useSessionList(workspace ? `${path}/sessions` : null);
+  const [loadError, setLoadError] = useState<LoadFailure>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [teamId, setTeamId] = useState<string | null>(null);
@@ -182,11 +184,15 @@ export default function WorkspacePanel({
       (value) => {
         if (!controller.signal.aborted) {
           setWorkspace(value);
+          setLoadError(undefined);
           setError('');
         }
       },
       (reason) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
+        if (controller.signal.aborted) return;
+        const failure = loadFailure(reason);
+        if (failure.status === 404 || failure.status === 403) setWorkspace(null);
+        setLoadError(failure);
       },
     );
     return () => controller.abort();
@@ -229,6 +235,31 @@ export default function WorkspacePanel({
       onBusy(false);
     }
     if (createdSessionId) onSelect(createdSessionId);
+  }
+
+  if (!workspace) {
+    return (
+      <section className="workspace-body">
+        <div className="workspace-empty">
+          {loadError ? (
+            <PandaErrorState
+              {...loadError}
+              title="工作区加载失败"
+              missingTitle="此工作区不可用"
+              onBack={onBack}
+              onRetry={() => {
+                setLoadError(undefined);
+                setRefresh((value) => value + 1);
+              }}
+            />
+          ) : (
+            <div className="workspace-empty-content" role="status" aria-label="正在加载工作区">
+              <PandaSkeleton active paragraph={{ rows: 3 }} />
+            </div>
+          )}
+        </div>
+      </section>
+    );
   }
 
   return (
@@ -321,7 +352,14 @@ export default function WorkspacePanel({
           </div>
         </form>
       </Modal>
-      {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
+      {(error || loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title={error || loadError?.message}
+          className="feedback-alert"
+        />
+      )}
       <div className={navCollapsed ? 'session-layout nav-collapsed' : 'session-layout'}>
         <CollapsibleNav
           className="session-navigation"
@@ -471,7 +509,7 @@ export default function WorkspacePanel({
                 onChange={(event) => setSearch(event.target.value)}
               />
             </label>
-            {list.error && (
+            {sessionId && list.error && (
               <Alert type="error" showIcon title={list.error} className="feedback-alert" />
             )}
             {list.loading && (
@@ -536,6 +574,7 @@ export default function WorkspacePanel({
         </CollapsibleNav>
         {sessionId ? (
           <SessionPanel
+            onBack={onBack}
             key={sessionId}
             sessionId={sessionId}
             workspaceId={workspaceId}
@@ -555,7 +594,13 @@ export default function WorkspacePanel({
                 <PandaSkeleton active paragraph={{ rows: 3 }} />
               </div>
             ) : list.error ? (
-              <Button onClick={list.reload}>重新加载会话</Button>
+              <PandaErrorState
+                title="会话列表加载失败"
+                message={list.error}
+                status={list.errorStatus}
+                onRetry={list.reload}
+                retryLabel="重新加载会话"
+              />
             ) : (
               <div className="workspace-empty-content">
                 {!list.rows.length && (

@@ -58,3 +58,10 @@ export function id(value: string) {
 export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '操作失败，请稍后重试';
 }
+
+export type LoadFailure = { message: string; status?: number };
+
+/** 页面保留读取请求的状态码，展示时沿用统一的业务提示。 */
+export function loadFailure(reason: unknown): LoadFailure {
+  return { message: errorMessage(reason), status: (reason as ApiError | undefined)?.status };
+}

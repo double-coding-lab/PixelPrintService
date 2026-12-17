@@ -203,8 +203,17 @@
   width: 24px;
   height: 24px;
 }
-.wb .wb-new {
+.wb-heading:has(.wb-new-workspace) {
+  flex-wrap: wrap;
+  row-gap: 12px;
+  margin-bottom: 20px;
+}
+.wb-create-actions {
+  display: flex;
+  gap: 10px;
   margin-left: auto;
+}
+.wb .wb-new {
   background: var(--blue);
   padding: 0 16px;
   height: 36px;
@@ -215,6 +224,17 @@
 }
 .wb .wb-new:hover:not(:disabled) {
   background: #003be0;
+}
+.wb .wb-new-workspace {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid #d6ddeb;
+  font-weight: 500;
+}
+.wb .wb-new-workspace:hover:not(:disabled) {
+  color: var(--blue);
+  border-color: #a7bfff;
+  background: var(--hover);
 }
 .wb-recent {
   --space: 16px;
@@ -423,13 +443,8 @@ button.wb-row:focus-visible {
 .wb .workspace-home-layout {
   display: block;
 }
-.wb .workspace-spaces,
-.wb .workspace-home-heading > div {
+.wb .workspace-spaces {
   display: none;
-}
-.wb .workspace-home-heading {
-  justify-content: flex-end;
-  margin-bottom: 14px;
 }
 @media (max-width: 960px) {
   .wb-cover {

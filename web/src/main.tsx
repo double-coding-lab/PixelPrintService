@@ -1,3 +1,5 @@
+import { PandaErrorIcon } from './components/PandaErrorState';
+import './components/pandaError.css';
 import PandaLoading from './components/PandaLoading';
 import './workspace/ruleCenter.css';
 import Icon from './components/Icon';
@@ -398,6 +400,7 @@ createRoot(document.getElementById('root')!).render(
       locale={zhCN}
       button={{ autoInsertSpace: false, loadingIcon: <PandaLoading size={24} /> }}
       select={{ loadingIcon: <PandaLoading size={20} /> }}
+      alert={{ errorIcon: <PandaErrorIcon /> }}
       spin={{ indicator: <PandaLoading /> }}
       theme={{
         components: {

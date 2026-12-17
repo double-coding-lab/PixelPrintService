@@ -62,6 +62,7 @@ test(
     page.on('pageerror', (error: Error) => errors.push(error.stack || error.message));
     let recentName = sessions[0].name;
     let simulateRename = false;
+    let failure: { path: string; status: number } | undefined;
     await page.route(
       '**/*',
       async (route: {
@@ -76,6 +77,13 @@ test(
         if (url.pathname === '/auth/me')
           return route.fulfill({ json: { userId: 'tester', name: '小明', provider: 'local' } });
         const path = url.pathname.replace(/^\/api\/d2c/, '');
+        if (/^\/assets\/panda-(missing|locked|offline|error)\.svg$/.test(path))
+          return route.fulfill({ path: 'web/public' + path, contentType: 'image/svg+xml' });
+        if (failure && path === failure.path)
+          return route.fulfill({
+            status: failure.status,
+            json: { success: false, resultMessage: '请求未完成' },
+          });
         if (path === '/recent-sessions')
           return route.fulfill({
             json: {
@@ -234,6 +242,23 @@ test(
     await page.waitForURL('**/workbench/w/sessions/s0');
     await page.getByRole('button', { name: '返回工作区列表', exact: true }).click();
     await workspaceRow.waitFor();
+    const actions = page.locator('.wb-create-actions');
+    const createWorkspace = actions.getByRole('button', { name: '新建工作区' });
+    const createSession = actions.getByRole('button', { name: '新建会话' });
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 950 });
+      const left = await createWorkspace.boundingBox();
+      const right = await createSession.boundingBox();
+      assert.ok(left && right);
+      assert.equal(left.y, right.y);
+      assert.equal(left.height, right.height);
+      assert.ok(left.x >= 0 && left.x + left.width < right.x && right.x + right.width <= width);
+    }
+    await createWorkspace.click();
+    const createDialog = page.getByRole('dialog', { name: '新建工作区' });
+    await createDialog.waitFor();
+    await page.keyboard.press('Escape');
+    await createDialog.waitFor({ state: 'hidden' });
     assert.equal(await side.locator('.wb-spaces [aria-current="page"]').innerText(), '个人空间');
     assert.equal(await page.locator('.wb-recent').count(), 0);
     await page.getByRole('button', { name: '工作台', exact: true }).click();
@@ -352,6 +377,28 @@ test(
     assert.equal(new URL(page.url()).pathname, '/workbench');
     await page.locator('.wb-recent strong').filter({ hasText: '手动改名' }).waitFor();
     assert.ok(await side.isVisible());
+    const state = page.locator('.panda-error-state');
+    for (const [path, status, kind, heading] of [
+      ['/sessions/s0', 404, 'missing', '会话不存在'],
+      ['/workspaces/w', 403, 'locked', '没有访问权限'],
+      ['/workspaces/w', 503, 'offline', '工作区加载失败'],
+      ['/sessions/s0', 409, 'error', '聊天记录加载失败'],
+    ] as const) {
+      failure = { path, status };
+      await page.goto('http://localhost/workbench/w/sessions/s0');
+      await state.getByRole('heading', { name: heading }).waitFor();
+      const illustration = state.locator('img');
+      assert.equal(await illustration.getAttribute('src'), '/assets/panda-' + kind + '.svg');
+      await illustration.evaluate((img: HTMLImageElement) => img.decode());
+      failure = undefined;
+      if (status === 403 || status === 404) {
+        await state.getByRole('button', { name: '返回工作台' }).click();
+        await page.waitForURL('http://localhost/workbench');
+      } else {
+        await state.getByRole('button', { name: '重新加载' }).click();
+        await page.locator('.session-heading').waitFor();
+      }
+    }
     assert.deepEqual(errors, []);
   },
 );

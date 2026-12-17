@@ -1,3 +1,4 @@
+import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import DeleteSavedItem from './DeleteSavedItem';
 import WorkCover from './WorkCover';
@@ -8,7 +9,7 @@ import './editWorkspace.css';
 import './conversationRound.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Empty, Pagination } from 'antd';
-import { data, errorMessage, id } from './api';
+import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import {
   detachedEditOptions,
   publicTimelineEntry,
@@ -50,7 +51,7 @@ export function PublicSession({
 }) {
   const root = `/plaza/sessions/${id(shareId)}`;
   const [detail, setDetail] = useState<SharedSession | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   const [reload, setReload] = useState(0);
   const [panel, setPanel] = useState<'chat' | 'usage' | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -84,13 +85,13 @@ export function PublicSession({
       (session) => {
         if (!controller.signal.aborted) {
           setDetail(session);
-          setError('');
+          setError(undefined);
         }
       },
       (reason) => {
         if (!controller.signal.aborted) {
           setDetail(null);
-          setError(errorMessage(reason));
+          setError(loadFailure(reason));
         }
       },
     );
@@ -98,11 +99,14 @@ export function PublicSession({
   }, [root, reload]);
   if (error)
     return (
-      <Alert
-        type="error"
-        showIcon
-        title={error}
-        action={<Button onClick={() => setReload((n) => n + 1)}>重试</Button>}
+      <PandaErrorState
+        {...error}
+        title="广场作品加载失败"
+        missingTitle="作品不存在或已下线"
+        onBack={onBack}
+        backLabel="返回广场"
+        retryLabel="重试"
+        onRetry={() => setReload((n) => n + 1)}
       />
     );
   if (!detail) return <PandaSkeleton active />;
@@ -354,27 +358,30 @@ function PersonalWorkDetail({
     [onBusy],
   );
   const [work, setWork] = useState<PersonalWork | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   useEffect(() => {
     const controller = new AbortController();
-    setError('');
+    setError(undefined);
     data<PersonalWork>(`/my-works/${id(workId)}`, { signal: controller.signal }).then(
       (value) => {
         if (!controller.signal.aborted) setWork(value);
       },
       (reason) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
+        if (!controller.signal.aborted) setError(loadFailure(reason));
       },
     );
     return () => controller.abort();
   }, [workId, reload]);
   if (!work)
     return error ? (
-      <Alert
-        type="error"
-        showIcon
-        title={error}
-        action={<Button onClick={() => setReload((value) => value + 1)}>重试</Button>}
+      <PandaErrorState
+        {...error}
+        title="作品加载失败"
+        missingTitle="作品不可用"
+        onBack={onBack}
+        backLabel="返回已保存作品"
+        retryLabel="重试"
+        onRetry={() => setReload((n) => n + 1)}
       />
     ) : (
       <PandaSkeleton active />
@@ -385,7 +392,7 @@ function PersonalWorkDetail({
         <Alert
           type="error"
           showIcon
-          title={error}
+          title={error.message}
           action={<Button onClick={() => setReload((value) => value + 1)}>重试</Button>}
         />
       )}
@@ -476,13 +483,13 @@ export default function CommunityPanel({
   const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
   const [list, setList] = useState<CollectionPage<SharedSession | PersonalWork> | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LoadFailure>();
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (resourceId) return;
     const controller = new AbortController();
     setList(null);
-    setError('');
+    setError(undefined);
     setLoading(true);
     readCollection<SharedSession | PersonalWork>(
       `${kind === 'plaza' ? '/plaza/sessions' : '/my-works'}?page=${page}&pageSize=12${kind === 'plaza' && scope === 'mine' ? '&scope=mine' : ''}`,
@@ -498,7 +505,7 @@ export default function CommunityPanel({
       },
       (reason) => {
         if (!controller.signal.aborted) {
-          setError(errorMessage(reason));
+          setError(loadFailure(reason));
           setLoading(false);
         }
       },
@@ -590,7 +597,13 @@ export default function CommunityPanel({
         )
       ) : (
         <>
-          {error && <Alert type="error" title={error} />}
+          {error && (
+            <PandaErrorState
+              {...error}
+              title="作品列表加载失败"
+              onRetry={() => setReload((n) => n + 1)}
+            />
+          )}
           {loading && <PandaSkeleton active />}
           <div className="works-grid library-works-grid">
             {list?.items.map((item) => {

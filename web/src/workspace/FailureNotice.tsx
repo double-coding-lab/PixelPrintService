@@ -1,6 +1,6 @@
 import React from 'react';
 import { scriptFailureFacts } from '../../../src/shared/failureDetails';
-import Icon from '../components/Icon';
+import { PandaErrorIcon } from '../components/PandaErrorState';
 import { getEventFailure } from './timeline';
 
 /** 紧凑展示安全原因和建议，技术元数据按需展开，不隐藏失败状态。 */
@@ -21,7 +21,7 @@ export default function FailureNotice({
       aria-label={failure.requiresUser ? '需要处理' : '执行失败'}
     >
       <div className="failure-notice-heading">
-        <Icon name="info" />
+        <PandaErrorIcon status={failure.statusCode} />
         <strong>{title}</strong>
       </div>
       <p className="failure-notice-suggestion">{failure.suggestion}</p>

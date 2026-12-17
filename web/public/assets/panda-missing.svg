@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="174" viewBox="0 0 220 174" role="img" aria-label="会话不存在">
+<defs>
+  <linearGradient id="blue" x2=".35" y2="1"><stop stop-color="#187aff"/><stop offset=".48" stop-color="#0048fa"/><stop offset="1" stop-color="#002099"/></linearGradient>
+  <linearGradient id="white" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".7" stop-color="#fcfdff"/><stop offset="1" stop-color="#dce5ff"/></linearGradient>
+  <linearGradient id="mint" x2=".2" y2="1"><stop stop-color="#8affec"/><stop offset="1" stop-color="#14d7c0"/></linearGradient>
+  <linearGradient id="amber" x2="0" y2="1"><stop stop-color="#ffda83"/><stop offset="1" stop-color="#ff935e"/></linearGradient>
+  <path id="p" d="M-9 8 L-8 -6 Q-8 -12 -2 -12 L3 -12 A9 9 0 1 1 3 6 H-1 V8 Q-1 12 -5 12 Q-10 12 -9 8 M0 -5 V0 H3 A2.5 2.5 0 0 0 3 -5Z" fill-rule="evenodd"/>
+</defs>
+<style>
+.eye{animation:blink 5s ease-in-out infinite}
+.scan{transform-origin:132px 82px;animation:peek 5s ease-in-out infinite}
+.lock{transform-origin:113px 136px;animation:lock 5s ease-in-out infinite}
+.left,.right{animation:try 5s ease-in-out infinite}
+.right{animation-name:back}
+.note{transform-origin:179px 37px;animation:note 5s ease-in-out infinite}
+.drop{animation:drop 5s ease-in-out infinite}
+@keyframes blink{0%,69%,74%,100%{transform:scaleY(1)}71.5%{transform:scaleY(.06)}}
+@keyframes peek{0%,8%,49%,100%{transform:none}22%,33%{transform:translate(-3px,3px) rotate(-6deg)}}
+@keyframes lock{0%,30%,44%,100%{transform:none}34%,40%{transform:rotate(5deg)}37%{transform:rotate(-5deg)}}
+@keyframes try{0%,55%,80%,100%{transform:none}64%,70%{transform:translateX(6px)}}
+@keyframes back{0%,55%,80%,100%{transform:none}64%,70%{transform:translateX(-6px)}}
+@keyframes note{0%,5%,28%,100%{transform:none}15%{transform:translateY(-4px) rotate(7deg)}}
+@keyframes drop{0%,62%,100%{transform:none}75%{transform:translateY(5px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<ellipse cx="110" cy="153" rx="78" ry="7" fill="#e6edff"/>
+<g fill="#eff4ff"><path d="M42 138C8 84 70 26 111 34C175 23 210 116 172 138Z"/></g>
+<g fill="#7b9aff"><rect x="21" y="89" width="7" height="7" rx="2" transform="rotate(15 24 92)"/><rect x="187" y="93" width="6" height="6" rx="1.5" transform="rotate(-19 190 96)"/><path fill="#44dfc8" d="M30 46q1 9 9 10q-8 1 -9 10q-1 -9 -9 -10q8 -1 9 -10"/></g>
+<g stroke="#040933" stroke-width="4.7" stroke-linejoin="round" stroke-linecap="round" fill="none">
+ <path d="M69 147 Q64 98 108 97Q152 95 151 147 Q114 157 69 147Z" fill="url(#white)"/>
+ <g opacity="1" transform="translate(103 132) scale(.9)" fill="url(#mint)" stroke-width="3.9"><use href="#p" x="-10"/><use href="#p" x="11"/></g>
+ <g transform="translate(100 79) rotate(-10)">
+  <circle cx="-39" cy="-31" r="19" fill="url(#blue)"/><circle cx="38" cy="-32" r="19" fill="url(#blue)"/>
+  <path d="M-58 4 C-57 -23 -28 -44 3 -44 C36 -44 60 -23 60 5 C60 31 36 43 4 43 C-32 43 -59 31 -58 4Z" fill="url(#white)"/>
+  <g fill="#040933" stroke="none">
+   <g transform="translate(-21 0)"><ellipse rx="17" ry="13.5" transform="rotate(-31)"/><g class="eye" fill="white"><circle cx="4" cy="-3" r="4.8"/><circle cx="-1" cy="3" r="1.9"/></g></g><g transform="translate(25 0)"><ellipse rx="19" ry="13.5" transform="rotate(31)"/><g class="eye" fill="white"><circle cx="4" cy="-3" r="6"/><circle cx="-1" cy="3" r="1.9"/></g></g>
+   <g fill="#ff96a9"><ellipse cx="-40" cy="15" rx="7.5" ry="4.2"/><ellipse cx="41" cy="15" rx="7.5" ry="4.2"/></g>
+   <path transform="translate(-1 0)" d="M-7 3Q-7 -1 0 -1T7 3Q6 8 0 8T-7 3"/>
+  </g><ellipse cx="-1" cy="16" rx="3.8" ry="4.6" fill="#080c36"/>
+
+ </g>
+ <g class="note" stroke="#1c57f4" stroke-width="5.5"><path d="M172 30c1 -11 19 -10 17 1 -1 6 -9 5 -9 12M180 52v.3"/></g>
+ <g class="scan"><path d="M149 91L178 123" stroke-width="14"/><path d="M149 91L178 123" stroke="url(#mint)" stroke-width="7"/>
+ <circle cx="131" cy="74" r="24" fill="#a6edff" fill-opacity=".18" stroke-width="10"/><circle cx="131" cy="74" r="24" stroke="#57efdc" stroke-width="3.2"/>
+ <path d="M115 70Q116 63 124 59" stroke="#fff" stroke-width="3.2"/><g transform="translate(165 115) rotate(-29)"><ellipse rx="13" ry="11" fill="url(#blue)"/><path d="M-7 -2Q-5 -6 1 -6" stroke="#6aaaff" stroke-width="2.4"/></g></g>
+ <g transform="translate(61 132) rotate(18)"><ellipse rx="13" ry="11" fill="url(#blue)"/><path d="M-7 -2Q-5 -6 1 -6" stroke="#6aaaff" stroke-width="2.4"/></g>
+</g></svg>
