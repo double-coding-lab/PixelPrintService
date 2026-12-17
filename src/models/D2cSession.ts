@@ -22,6 +22,13 @@ export class D2cSession extends Model<
   declare creatorName: string | null;
   declare name: string | null;
   declare target: D2cTarget | null;
+  declare repository: CreationOptional<{
+    url: string;
+    branch: string;
+    sha: string;
+    newBranch?: string;
+    root: string;
+  } | null>;
   declare figmaUrl: string | null;
   declare credentialId: string | null;
   declare modelCredentialId: string | null;
@@ -61,6 +68,7 @@ export function initD2cSession(sequelize: Sequelize) {
       },
       name: { type: DataTypes.STRING(200), allowNull: true, comment: '显示名称' },
       target: { type: DataTypes.ENUM('h5', 'rn'), allowNull: true, comment: '生成目标 H5 或 RN' },
+      repository: { type: DataTypes.JSON, allowNull: true },
       figmaUrl: { type: DataTypes.TEXT, allowNull: true, comment: '设计稿链接' },
       credentialId: { type: DataTypes.STRING(64), allowNull: true, comment: '关联凭据业务 ID' },
       modelCredentialId: {

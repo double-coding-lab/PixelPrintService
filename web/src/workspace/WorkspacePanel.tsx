@@ -1,3 +1,4 @@
+import { remote, RepositoryFields } from './Repository';
 import { refreshRecentSessions } from './recentSessionHistory';
 import DesignToolIcon from '../components/DesignToolIcon';
 import { formatCreatorLabel } from './creatorLabel';
@@ -56,6 +57,7 @@ export default function WorkspacePanel({
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [name, setName] = useState('');
+  const [repo, setRepo] = useState(false);
   const [creating, setCreating] = useState(false);
   const defaultResolved = useRef(false);
   const [search, setSearch] = useState('');
@@ -190,7 +192,7 @@ export default function WorkspacePanel({
   }, [path, refresh]);
 
   /** 有设计稿时由服务端在入队时选择发起人的有效凭据。 */
-  async function create(event: FormEvent) {
+  async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || blocked) return;
     setPending(true);
@@ -198,14 +200,21 @@ export default function WorkspacePanel({
     setError('');
     let createdSessionId: string | undefined;
     try {
-      const session = await data<Session>(`${path}/sessions`, {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          target,
-          ...(figmaUrl.trim() ? { figmaUrl: figmaUrl.trim() } : {}),
-        }),
-      });
+      const session = await data<Session>(
+        repo ? path + '/repository-sessions' : path + '/sessions',
+        {
+          method: 'POST',
+          body: JSON.stringify(
+            repo
+              ? { name: name.trim(), remote: remote(event.currentTarget) }
+              : {
+                  name: name.trim(),
+                  target,
+                  ...(figmaUrl.trim() ? { figmaUrl: figmaUrl.trim() } : {}),
+                },
+          ),
+        },
+      );
       setName('');
       setCreating(false);
       setFigmaUrl('');
@@ -366,6 +375,7 @@ export default function WorkspacePanel({
             <Modal
               title="新建会话"
               open={creating}
+              destroyOnHidden
               onCancel={() => !pending && setCreating(false)}
               footer={null}
               width={540}
@@ -375,35 +385,54 @@ export default function WorkspacePanel({
               }}
             >
               <form className="compact-form new-session-form" onSubmit={create}>
-                <label htmlFor="session-figma" className="design-address-label">
-                  <DesignToolIcon kind="figma" /> Figma 地址（可选）
-                </label>
-                <input
-                  id="session-figma"
-                  type="url"
-                  value={figmaUrl}
-                  onChange={(event) => setFigmaUrl(event.target.value)}
-                  placeholder="https://www.figma.com/design/…"
-                />
-                <span id="session-target-label">开发平台</span>
                 <Radio.Group
-                  aria-labelledby="session-target-label"
-                  className="platform-options"
-                  name="session-target"
-                  value={target}
-                  disabled={pending || blocked}
-                  onChange={(event) => {
-                    if (event.target.value === 'h5' || event.target.value === 'rn')
-                      setTarget(event.target.value);
+                  disabled={pending}
+                  value={repo}
+                  onChange={(e) => {
+                    setRepo(e.target.value);
+                    setError('');
                   }}
-                >
-                  <Radio value="h5">H5 / React</Radio>
-                  <Radio value="rn">React Native</Radio>
-                </Radio.Group>
+                  optionType="button"
+                  options={[
+                    { value: false, label: '设计稿生成' },
+                    { value: true, label: '仓库开发' },
+                  ]}
+                />
+                {repo ? (
+                  <RepositoryFields />
+                ) : (
+                  <>
+                    <label htmlFor="session-figma" className="design-address-label">
+                      <DesignToolIcon kind="figma" /> Figma 地址（可选）
+                    </label>
+                    <input
+                      id="session-figma"
+                      type="url"
+                      value={figmaUrl}
+                      onChange={(event) => setFigmaUrl(event.target.value)}
+                      placeholder="https://www.figma.com/design/…"
+                    />
+                    <span id="session-target-label">开发平台</span>
+                    <Radio.Group
+                      aria-labelledby="session-target-label"
+                      className="platform-options"
+                      name="session-target"
+                      value={target}
+                      disabled={pending || blocked}
+                      onChange={(event) => {
+                        if (event.target.value === 'h5' || event.target.value === 'rn')
+                          setTarget(event.target.value);
+                      }}
+                    >
+                      <Radio value="h5">H5 / React</Radio>
+                      <Radio value="rn">React Native</Radio>
+                    </Radio.Group>
+                  </>
+                )}
                 <label htmlFor="session-name">会话名称（可选）</label>
                 <input
                   id="session-name"
-                  placeholder="留空使用设计稿名称"
+                  placeholder={repo ? '留空使用仓库名称' : '留空使用设计稿名称'}
                   maxLength={200}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -418,7 +447,7 @@ export default function WorkspacePanel({
                     aria-busy={pending}
                     disabled={pending || blocked || workspace?.status !== 'ready'}
                   >
-                    {pending ? '创建中…' : '创建会话'}
+                    {pending ? '创建中…' : repo ? '创建并运行' : '创建会话'}
                   </button>
                 </div>
               </form>

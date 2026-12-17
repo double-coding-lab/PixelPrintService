@@ -47,6 +47,7 @@ export type Session = {
   createdUserId?: string | null;
   creatorName?: string | null;
   target: Target;
+  repository?: { url: string; root: string; branch: string; sha: string; newBranch?: string };
   figmaUrl?: string | null;
   fileRevision: number;
   timelineSeq: number;

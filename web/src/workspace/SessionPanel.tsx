@@ -1,3 +1,4 @@
+import { RepositoryDelivery } from './Repository';
 import { useSessionTitle, type SessionTitle } from './useSessionTitle';
 import SessionPeople from './SessionPeople';
 import DesignToolIcon from '../components/DesignToolIcon';
@@ -724,6 +725,18 @@ export default function SessionPanel({
           </span>
         </div>
         <div className="session-heading-actions">
+          {session && (
+            <RepositoryDelivery
+              onPushed={(repository) =>
+                setSession((current) =>
+                  current?.sessionId === sessionId ? { ...current, repository } : current,
+                )
+              }
+              key={sessionId}
+              session={session}
+              busy={!!session.activeRunId || !!blocked}
+            />
+          )}
           {session?.figmaUrl && (
             <a
               className="session-design-link"
@@ -1124,6 +1137,7 @@ export default function SessionPanel({
             }
           >
             <FilesPanel
+              repository={session.repository}
               key={sessionId}
               sessionId={sessionId}
               refresh={fileRefresh}

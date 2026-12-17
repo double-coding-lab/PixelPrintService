@@ -24,4 +24,4 @@ COPY --from=builder --chown=node:node /app/dist ./dist
 RUN mkdir -p .runtime .data && chown node:node .runtime .data
 ENTRYPOINT ["sh", "/app/scripts/docker-entrypoint.sh"]
 EXPOSE 8080
-CMD ["npm", "start"]
+CMD ["sh", "-c", "npm run db:init && exec npm start"]

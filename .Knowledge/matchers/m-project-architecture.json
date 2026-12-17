@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "db:init",
+    "数据库增量迁移",
     "项目架构",
     "Fastify",
     "前后端一体",

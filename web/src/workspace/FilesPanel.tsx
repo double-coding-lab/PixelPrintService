@@ -17,6 +17,7 @@ import { regenerateDesignReferenceCommand } from '../../../src/shared/designRefe
 
 /** 文件列表均可选择查看；文本内容只读，元数据修订驱动预览刷新。 */
 export default function FilesPanel({
+  repository,
   sessionId,
   refresh,
   versionRefresh = 0,
@@ -24,6 +25,7 @@ export default function FilesPanel({
   busy = false,
   validationState,
 }: {
+  repository?: import('./types').Session['repository'];
   sessionId: string;
   refresh: number;
   versionRefresh?: number;
@@ -32,7 +34,7 @@ export default function FilesPanel({
   validationState?: Record<string, unknown> | null;
 }) {
   const [resourceView, setResourceView] = useState<string | number>('files');
-  const [view, setView] = useState<string | number>('preview');
+  const [view, setView] = useState<string | number>(repository ? 'source' : 'preview');
   const [sourceSearch, setSourceSearch] = useState<
     (InspectorSourceRequest & { requestId: string }) | undefined
   >();
@@ -93,6 +95,13 @@ export default function FilesPanel({
   }, [sessionId, refresh, reload]);
   return (
     <section className="files-panel">
+      {repository && (
+        <small style={{ padding: '6px 12px', overflowWrap: 'anywhere' }}>
+          {repository.url} · {repository.branch}
+          {repository.newBranch ? ' → ' + repository.newBranch + '（待创建）' : ''} /{' '}
+          {repository.root}
+        </small>
+      )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <SessionPreviewPanel
         tabs={
@@ -105,7 +114,7 @@ export default function FilesPanel({
               onChange={setView}
               options={[
                 { label: '运行预览', value: 'preview' },
-                { label: '源码与资源', value: 'source' },
+                { label: repository ? '代码仓库' : '源码与资源', value: 'source' },
                 { label: '设计稿截图', value: 'design' },
               ]}
             />

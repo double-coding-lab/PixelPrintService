@@ -11,7 +11,7 @@ WHERE TABLE_SCHEMA = DATABASE()
       AND COLUMN_NAME IN ('checkpointRef', 'metadataRef'))
     OR (TABLE_NAME = 'd2c_agent_write' AND COLUMN_NAME = 'writeRef')
     OR (TABLE_NAME = 'd2c_credential' AND COLUMN_NAME = 'kind')
-    OR (TABLE_NAME = 'd2c_session' AND COLUMN_NAME = 'modelCredentialId')
+    OR (TABLE_NAME = 'd2c_session' AND COLUMN_NAME IN ('modelCredentialId','repository'))
   )
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 

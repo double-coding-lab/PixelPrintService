@@ -45,6 +45,8 @@ jobs:
         run: node scripts/clean-ci-cache.mjs
       - run: npm run typecheck
       - run: node --import tsx --test --test-concurrency=2 test/*.test.ts
+        env:
+          PP_TEST_MYSQL_IMAGE: mysql:8.4
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096

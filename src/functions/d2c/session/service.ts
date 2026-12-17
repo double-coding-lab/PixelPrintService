@@ -265,6 +265,7 @@ function summary(
     workspaceId: row.workspaceId,
     name: row.name,
     target: row.target,
+    ...(row.repository ? { repository: row.repository } : {}),
     figmaUrl: row.figmaUrl,
     credentialId: row.credentialId,
     createdUserId: row.createdUserId ?? null,
@@ -460,6 +461,11 @@ export function createSessionService(mysql: Sequelize) {
       },
       creatorName?: string,
       startGeneration?: (session: D2cSession, transaction: Transaction) => Promise<void>,
+      seed?: {
+        sessionId: string;
+        binding: NonNullable<D2cSession['repository']>;
+        insert: (transaction: Transaction) => Promise<void>;
+      },
     ) {
       const name = sessionName(
           input.name === undefined || (typeof input.name === 'string' && !input.name.trim())
@@ -496,7 +502,8 @@ export function createSessionService(mysql: Sequelize) {
         });
         const session = await sessions.create(
           {
-            sessionId: randomUUID(),
+            sessionId: seed?.sessionId ?? randomUUID(),
+            ...(seed ? { repository: seed.binding } : {}),
             workspaceId,
             createdUserId: userId,
             creatorName: creatorName?.trim().slice(0, 100) || null,
@@ -505,7 +512,7 @@ export function createSessionService(mysql: Sequelize) {
             figmaUrl,
             credentialId: input.credentialId ?? null,
             modelCredentialId: personalModel?.credentialId ?? null,
-            fileRevision: 0,
+            fileRevision: seed ? 1 : 0,
             timelineSeq: 0,
             activeRunId: null,
             contextSummary: null,
@@ -514,6 +521,7 @@ export function createSessionService(mysql: Sequelize) {
           },
           { transaction },
         );
+        if (seed) await seed.insert(transaction);
         if ((figmaUrl || input.initialMessage) && startGeneration) {
           await startGeneration(session, transaction);
           const started = await sessions.findOne({

@@ -52,7 +52,7 @@ docker compose up --build -d
 docker compose logs --tail=100 app
 ```
 
-访问自己配置的地址，默认端口为 `8080`。首次构建会下载系统依赖、npm/Python 包和 Chromium，耗时取决于网络；后续构建复用缓存。新库启动时创建缺失表，已有库升级请按[SQL 说明](docs/sql/README.md)执行迁移。
+访问自己配置的地址，默认端口为 `8080`。首次构建会下载系统依赖、npm/Python 包和 Chromium，耗时取决于网络；后续构建复用缓存。启动时自动建表并执行[增量升级](docs/sql/README.md)。升级前请备份数据库。
 
 **公网使用请配置域名和 HTTPS**，再提交个人 API Key。完整步骤、GitHub OAuth 配置、备份和故障排查见[部署指南](docs/deployment/部署与配置.md)。
 

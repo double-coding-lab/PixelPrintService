@@ -1,6 +1,6 @@
 ---
 id: project-config
-revision: 14
+revision: 15
 summary: "本地配置字段、模型预算、存储与生效时机"
 primary: config
 confidence: inferred
@@ -53,7 +53,7 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 - 个人工作区的新会话自动绑定创建者当前active模型凭据；空会话可在首条消息前配置个人连接，首条入队时补绑定。后续保存新修订用于新会话，已绑定会话及恢复轮次固定原凭据；主模型、子模型与摘要沿该地址、名称和Token执行，共用管理员的预算及超时配置。
 - 团队工作区的新轮次按实际发起人选择最新active个人连接，不改创建者的session绑定；缺少本人连接则拒绝。回答、引导和恢复按原run固定身份及凭据，Worker加载再次核对归属，详见[公开团队与协作](d2c-team-collaboration.md#默认公开团队)。
 - 个人连接可独立于管理员默认模型，执行先核对当前发起人、凭据ID、状态及快照连接；错误或失效明确拒绝，不能回退平台Key。旧的仅Token修订继续绑定原管理员连接，旧空绑定历史仍沿平台模型；当前默认连接改变时旧Token修订须重配。
-- POST /credentials/model兼容旧token单字段调用，个人完整配置须同时提交baseUrl、modelName及token；新能力复用既有密文列和modelCredentialId，无新增迁移。已有旧库仍先完成docs/sql/personal-model-credentials-migration.sql，新库按模型建表。回归见modelCredentials：真实HTTP密钥归属、跨用户、修订及连接校验。
+- POST /credentials/model兼容旧token单字段调用，个人完整配置须同时提交baseUrl、modelName及token；新能力复用既有密文列和modelCredentialId，无新增迁移。旧版个人模型字段由 db:init 自动升级。回归见modelCredentials：真实HTTP密钥归属、跨用户、修订及连接校验。
 
 ## 自主部署配置
 
@@ -64,7 +64,7 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 
 - Actions的DEPLOY_HOST/USER/PORT为部署变量，DEPLOY_SSH_KEY与DEPLOY_KNOWN_HOSTS保存在Secrets。服务器deploy.env选择Compose、实际Dockerfile和额外构建文件，git/build代理与应用运行代理分离。
 - DEPLOY_BUILD_NO_PROXY为已验证可直连的软件源配置构建代理绕过，脚本传入大小写参数；默认镜像更新索引有限重试且失败即停，私有构建配方需同步遵守。额外普通构建输入保留原权限，公开CA证书须允许低权限下载用户读取；暂存目录保持私有，证书与签名校验保持启用。
-- 未配置部署主机时仅检查，PR不部署；历史数据库迁移仍先按SQL说明处理。详见[自动部署](../../docs/deployment/自动部署.md)。
+- 未配置部署主机时仅检查，PR不部署；CI 用临时 MySQL 验证增量迁移，实际部署由应用容器先执行 db:init，升级前备份，回滚镜像保留已执行的结构变更。详见[自动部署](../../docs/deployment/自动部署.md)。
 
 - CI浏览器依赖准备仅在临时Runner中停用未使用的packages.microsoft.com软件源，保留Ubuntu源和签名校验；服务端Git fetch按原DEPLOY_GIT_PROXY设置执行，明确的临时TLS/DNS/连接错误最多尝试三次，认证及其他错误立即停止。源码拉取全部失败时保留原应用，更新部署脚本须同步服务器受控安装副本。
 

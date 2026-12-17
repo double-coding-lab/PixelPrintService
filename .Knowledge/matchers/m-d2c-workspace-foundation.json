@@ -3,6 +3,11 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "仓库开发",
+    "仓库会话",
+    "设计稿推送",
+    "Gitee",
+    "GitHub",
     "工作区",
     "会话",
     "删除会话",

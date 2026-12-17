@@ -1,6 +1,6 @@
 # 数据库 SQL 入口
 
-所有可执行建表、升级和结构检查 SQL 集中在本目录。运行应用只连接数据库和注册模型；`npm run db:init` 创建缺失表，**不会 ALTER 已存在的表**。
+Docker、Compose 和 CI 发布的应用容器在启动前执行 `npm run db:init`。源码方式部署时在启动前执行同一命令。数据库账号需要建表、修改表、建索引及正常读写权限。
 
 ## 新建空库
 
@@ -16,15 +16,16 @@ npm run db:init
 
 ## 已有数据库升级
 
-规则中心上线前，已有库执行 [rule-center.sql](rule-center.sql) 创建三张规则表。每张表的 `datachange_lasttime` 由 MySQL 自动维护。已有同名表不会自动修改，请先核对字段。
+升级前备份数据库。初始化进程按库获取 MySQL 命名锁，最长等待 90 秒。根据实际列和索引逐项补齐缺失表、可空列、带默认值的普通列和索引，并将已知单值凭据枚举扩展为 figma、model。不会自动删列、重建已有表或搬迁正文。新增主键、外键、无默认值的必填列等需要显式迁移。
 
-先执行 [check-schema.sql](check-schema.sql)，它只读 information_schema，不扫描聊天正文或检查点大字段。按当前库的实际缺失项选择升级，不能将全部 SQL 拼接后无差别执行。DDL 可能隐式提交，脚本不是一个可整体回滚的事务。
+DDL 可能隐式提交。遇到权限不足、唯一键冲突或不兼容的凭据枚举时会阻止启动，已完成的变更保留。排查后重启即可续做。发布回滚仅回退代码。以下 SQL 用于人工审核或受限环境，自动升级成功后请勿重复执行。可先运行 [check-schema.sql](check-schema.sql) 查看结构。
 
 | 升级能力 | SQL | 使用条件 |
 | --- | --- | --- |
 | 会话广场、个人作品与冻结文件 | [session-plaza-migration.sql](session-plaza-migration.sql) | 三张表不存在时创建；已存在的表与索引先检查再跳过，不重复建索引 |
 | 文件正文外置（第一阶段） | [content-storage-migration.sql](content-storage-migration.sql) | `d2c_file`、`d2c_version_file`、`d2c_saved_work_file` 各自缺少 `contentRef` 时执行对应语句 |
 | 检查点/中间写外置（第二阶段） | [checkpoint-storage-migration.sql](checkpoint-storage-migration.sql) | 补 `checkpointRef`、`metadataRef`、`writeRef`；按缺失列选择语句 |
+| 仓库开发 | [repository-session-migration.sql](repository-session-migration.sql) | 部署新服务前，仅在 `d2c_session` 缺少 `repository` 时补列，保存仓库、分支、子目录和基线提交，不含令牌 |
 | 个人模型凭据 | [personal-model-credentials-migration.sql](personal-model-credentials-migration.sql) | 凭据 kind 枚举需支持 model；会话表缺少 modelCredentialId 时补列 |
 
 **广场脚本创建的作品文件表已含 `contentRef`。** 之后执行第一阶段脚本时跳过该表的 ADD COLUMN；其余两张表仍按检查结果补齐。第二阶段 checkpoint 的同一 ALTER 包含两列；只缺其中一列时拆出缺失列执行，不重复添加已有列。`CREATE TABLE IF NOT EXISTS` 只跳过建表，不补旧表字段，也不让后续 ADD INDEX 自动幂等。

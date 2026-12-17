@@ -65,7 +65,7 @@ node scripts/setup.mjs --config new-user.private.json --user alice
 
 ## 数据库初始化与历史升级
 
-建表、引用列与个人模型凭据升级统一见[SQL 入口](../sql/README.md)。新库初始化与已有库迁移分开执行；程序不自动 ALTER 旧表。
+建表、引用列与个人模型凭据升级统一见[SQL 入口](../sql/README.md)。容器启动时自动执行 db:init 升级旧表，历史正文搬迁仍需单独安排。
 
 ## GitHub 登录和访客
 

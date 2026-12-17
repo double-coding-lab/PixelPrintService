@@ -140,6 +140,22 @@ test(
       const path = new URL(req.url()).pathname.slice('/api/d2c'.length);
       if (req.method() !== 'GET' && /^\/workspaces\/[^/]+\/sessions$/.test(path)) writes++;
       const send = (data: unknown) => route.fulfill({ json: { success: true, data } });
+      if (req.method() === 'POST' && /^\/recent-sessions\/[^/]+$/.test(path)) return send({});
+
+      if (req.method() === 'POST' && path === '/workspaces/one/repository-sessions') {
+        const input = req.postDataJSON();
+        assert.equal((input.remote as { branch: string }).branch, 'dev');
+        assert.equal(input.figmaUrl, undefined);
+        return send({ sessionId: 'one-repo' });
+      }
+      if (path === '/sessions/one-old/repository-delivery') {
+        const { plan } = req.postDataJSON();
+        return send(
+          plan === 'verified'
+            ? { commit: 'delivered', binding: { branch: 'main' } }
+            : { changes: ['src/App.tsx'], plan: 'verified', target: 'main', diff: '+edited' },
+        );
+      }
       if (req.method() === 'POST' && path === '/sessions/one-old/fork') {
         forkRequests.push(req.postDataJSON());
         if (forkRequests.length === 1) {
@@ -313,6 +329,29 @@ test(
       assert.equal(await destination.inputValue(), 'two');
       await dialog.getByRole('button', { name: /取\s*消/ }).click();
       assert.equal(forkRequests.length, 3);
+    });
+    await t.test('设计稿会话先审阅再确认推送', async () => {
+      await page.goto(base + '/workbench/one/sessions/one-old');
+      await page.getByText('推送代码', { exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '推送到代码仓库' });
+      await dialog.locator('input[name=url]').fill('https://github.com/example/demo');
+      await dialog.locator('input[name=token]').fill('test');
+      await dialog.getByText('审阅变更').click();
+      await dialog.getByText('+edited').waitFor();
+      await dialog.getByText('确认推送').click();
+      await dialog.getByText('delivered').waitFor();
+    });
+    await t.test('仓库开发无需设计稿即可进入会话', async () => {
+      currentWorkspaceReady = true;
+      await page.goto(base + '/workbench/one/sessions/one-old');
+      await page.locator('.session-create').click();
+      const form = page.locator('.new-session-form');
+      await form.getByText('仓库开发').click();
+      await form.locator('input[type=url]').fill('https://github.com/example/demo');
+      await form.locator('input[name=branch]').fill('dev');
+      await form.getByText('创建并运行').click();
+      await page.waitForURL(base + '/workbench/one/sessions/one-repo');
+      await page.getByText('推送代码', { exact: true }).waitFor();
     });
   },
 );

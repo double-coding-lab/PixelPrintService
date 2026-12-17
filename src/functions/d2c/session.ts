@@ -1,3 +1,4 @@
+import { registerRepository } from './repository/routes';
 import { recentHistory } from './session/recent';
 import { createRedisCommand } from './edit/store';
 import { defaultFontFaces } from '@/config/fontFaces';
@@ -229,6 +230,7 @@ export default async function sessionRoutes(
       }),
     );
   });
+  registerRepository(app, service, readConfig);
   app.register(fileRoutes, { service: files });
   /** 临时编辑副本继承当前会话鉴权；保存副本与应用回原文件是两个独立接口。 */
   app.register(editRoutes, { service: () => app.getEditService(notifications.publish) });

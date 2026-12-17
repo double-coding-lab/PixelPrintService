@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS `d2c_session` (
   `creatorName` VARCHAR(100) COMMENT '会话创建者显示姓名，历史记录允许 NULL',
   `name` VARCHAR(200) COMMENT '显示名称',
   `target` ENUM('h5', 'rn') COMMENT '生成目标 H5 或 RN',
+  `repository` JSON NULL,
   `figmaUrl` TEXT COMMENT '设计稿链接',
   `credentialId` VARCHAR(64) COMMENT '关联凭据业务 ID',
   `modelCredentialId` VARCHAR(64) DEFAULT NULL COMMENT '本人固定模型 Token 修订，NULL 沿用平台模型',

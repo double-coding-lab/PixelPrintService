@@ -1,5 +1,5 @@
 -- 已有部署：备份数据库，停止旧服务后由部署方审核并执行一次，再启动新服务。
--- 程序及 db:init 不自动 ALTER 已有表；必须先完成下面两项变更。
+-- db:init 已覆盖已知旧版结构。以下供受限环境人工审核，自动升级完成后不要重复执行。
 -- 确认 SELECT COLUMN_TYPE FROM information_schema.COLUMNS
 --   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='d2c_credential' AND COLUMN_NAME='kind';
 -- 及 SHOW COLUMNS FROM d2c_session LIKE 'modelCredentialId'; 避免重复加列。
