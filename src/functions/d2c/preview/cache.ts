@@ -12,6 +12,16 @@ export type PreviewArtifactRecord = {
 };
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const HASH = /^[a-f0-9]{64}$/;
+/** 限制并发文件操作，失败时等同批句柄关闭再回收临时目录。 */
+async function batches<T>(items: readonly T[], action: (item: T, index: number) => Promise<void>) {
+  for (let start = 0; start < items.length; start += 4) {
+    const results = await Promise.allSettled(
+      items.slice(start, start + 4).map((item, i) => action(item, start + i)),
+    );
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+  }
+}
+
 const queues = new Map<string, Promise<unknown>>();
 
 /** 所有目录由服务端摘要生成；串行文件操作同时保护读取、发布及容量清理。 */
@@ -166,6 +176,8 @@ export function createPreviewCache(
       paths.add(record.path);
       total += record.size;
       if (total > Math.min(maxBytes, 30000000)) throw new Error('CACHE_LIMIT');
+    }
+    await batches(records, async (record, index) => {
       const filename = path.join(dir, hash(record.path));
       const info = await lstat(filename, { bigint: true });
       if (
@@ -187,11 +199,11 @@ export function createPreviewCache(
         const content = await bytes(filename, record.size);
         if (content.length !== record.size || hash(content) !== record.sha256)
           throw new Error('CACHE_CORRUPT');
-        if (withContent) files.push({ path: record.path, mimeType: record.mimeType, content });
+        if (withContent) files[index] = { path: record.path, mimeType: record.mimeType, content };
         verified.set(filename, stamp);
         if (verified.size > 10000) verified.delete(verified.keys().next().value!);
       }
-    }
+    });
     if (requireIndex && !paths.has('index.html')) throw new Error('CACHE_MANIFEST');
     await utimes(dir, now() / 1000, now() / 1000);
     return { files, records };
@@ -225,10 +237,10 @@ export function createPreviewCache(
           continue;
         }
         let size = 0;
-        for (const file of await readdir(dir)) {
+        await batches(await readdir(dir), async (file) => {
           const item = await lstat(path.join(dir, file));
           if (item.isFile() && !item.isSymbolicLink()) size += item.size;
-        }
+        });
         entries.push({ name: key, time: info.mtimeMs, size });
       }
     }
@@ -309,10 +321,11 @@ export function createPreviewCache(
         const temporary = path.join(root, `.tmp-${randomUUID()}`);
         await mkdir(temporary, { mode: 0o700 });
         try {
-          for (const file of [
+          const pending = [
             ...files.map((file) => ({ name: hash(file.path), content: file.content })),
             { name: 'manifest.json', content: manifest },
-          ]) {
+          ];
+          await batches(pending, async (file) => {
             const handle = await open(
               path.join(temporary, file.name),
               constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -324,7 +337,7 @@ export function createPreviewCache(
             } finally {
               await handle.close();
             }
-          }
+          });
           await rm(destination, { recursive: true, force: true });
           await rename(temporary, destination);
           await utimes(destination, now() / 1000, now() / 1000);

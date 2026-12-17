@@ -777,3 +777,103 @@ for (const prefix of ['plazaedit-', 'workedit-', 'versionedit-']) {
     );
   });
 }
+
+test('H5 缓存首屏先发布，后台预热与新改动共用副本，预热失败不覆盖预览', async (t) => {
+  const calls: string[] = [];
+  let rejectHeat!: (e: Error) => void;
+  const blocked = new Promise<never>((_, reject) => {
+    rejectHeat = reject;
+  });
+  let markStarted!: (value: void) => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const f = await fixture(t, 'edit-', {
+    run: undefined,
+    warmRunner: {
+      async run(key, input) {
+        calls.push(key);
+        if (calls.length === 2) {
+          markStarted();
+          return blocked;
+        }
+        return [{ path: 'index.html', mimeType: 'text/html', content: input.files[0].content }];
+      },
+      async release() {},
+      async close() {},
+    },
+  });
+  const open = async () => f.ready('alice', await f.service.create('alice', 'source-1'));
+  const initial = await open();
+  assert.deepEqual(calls, [initial.editId]);
+  const next = await open();
+  await started;
+  assert.deepEqual(calls, [initial.editId, next.editId]);
+  assert.equal(next.preview.status, 'ready');
+  rejectHeat(new Error('preheat failed'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await f.service.get('alice', 'source-1', next.editId)).preview.status, 'ready');
+  const saved = await f.service.save('alice', 'source-1', next.editId, {
+    baseRevision: next.revision,
+    files: [{ path: 'src/App.tsx', content: 'new' }],
+  });
+  await f.ready('alice', saved);
+  assert.deepEqual(calls, [initial.editId, next.editId, next.editId]);
+  const restored = await f.service.save('alice', 'source-1', next.editId, {
+    baseRevision: saved.revision,
+    files: [{ path: 'src/App.tsx', content: 'original' }],
+  });
+  await f.ready('alice', restored);
+  assert.equal(calls.length, 3);
+});
+test('移除缓存命中的副本会取消后台预热', async (t) => {
+  let markStarted!: (value: AbortSignal) => void;
+  const started = new Promise<AbortSignal>((resolve) => {
+    markStarted = resolve;
+  });
+  let first = true;
+  const f = await fixture(t, 'edit-', {
+    run: undefined,
+    warmRunner: {
+      async run(_key, input) {
+        if (first) {
+          first = false;
+          return [{ path: 'index.html', mimeType: 'text/html', content: Buffer.from('page') }];
+        }
+        markStarted(input.signal);
+        return new Promise<never>((_, reject) =>
+          input.signal.addEventListener('abort', () => reject(Error()), { once: true }),
+        );
+      },
+      async release() {},
+      async close() {},
+    },
+  });
+  await f.ready('alice', await f.service.create('alice', 'source-1'));
+  const next = await f.ready('alice', await f.service.create('alice', 'source-1'));
+  const signal = await started;
+  await f.service.remove('alice', 'source-1', next.editId);
+  assert.equal(signal.aborted, true);
+});
+
+test('同实例查询正在编译的保存任务时直接返回完成结果', async (t) => {
+  let unblock!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  let calls = 0;
+  const f = await fixture(t, 'edit-', {
+    async run() {
+      if (++calls > 1) await gate;
+      return [{ path: 'index.html', mimeType: 'text/html', content: Buffer.from('ok') }];
+    },
+  });
+  const initial = await f.ready('alice', await f.service.create('alice', 'source-1'));
+  const saved = await f.service.save('alice', 'source-1', initial.editId, {
+    baseRevision: initial.revision,
+    files: [{ path: 'src/App.tsx', content: 'changed' }],
+  });
+  const result = f.service.get('alice', 'source-1', saved.editId);
+  setImmediate(unblock);
+  assert.equal((await result).preview.status, 'ready');
+});

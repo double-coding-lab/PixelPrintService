@@ -103,6 +103,7 @@ export function createEditService(
     imageVariants?: WebpLookup;
     binary: () => Pick<StorageFileClient, 'downloadFile'>;
     run?: typeof runPreviewBuild;
+    warmRunner?: Pick<ReturnType<typeof createWarmPreviewRunner>, 'run' | 'close' | 'release'>;
     readLimits: () => Limits;
     notify?: (sessionId: string, seq?: number) => void;
     cache?: PreviewCache;
@@ -135,10 +136,19 @@ export function createEditService(
   const cache =
     options.cache ?? createPreviewCache('.runtime/edit-previews', { ttlMs: EDIT_TTL_MS });
   const buildRevision = options.buildRevision ?? createEditBuildRevision();
-  const warm = options.run ? undefined : createWarmPreviewRunner();
+  const warm = options.run ? undefined : (options.warmRunner ?? createWarmPreviewRunner());
+  const preheating = new Map<string, { controller: AbortController; queued: boolean }>();
+  /** 已入队的预热与首次保存复用同一编译器，退出时一起取消。 */
+  async function releaseCompiler(editId: string) {
+    preheating.get(editId)?.controller.abort();
+    await warm?.release(editId);
+  }
   const assetCache = options.assetCache ?? (options.run ? undefined : createEditAssetCache());
   const files = detached ? undefined : createFileService(mysql, options.readLimits, options.notify);
-  const jobs = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const jobs = new Map<
+    string,
+    { controller: AbortController; opening: boolean; done: Promise<void> }
+  >();
   let closed = false;
 
   /** 每次请求/构建读取限额，不以缺失配置放宽输入。 */
@@ -248,7 +258,7 @@ export function createEditService(
         return;
       if (await store.cas(recordKey(record), current, { ...current, preview })) {
         notify(record.sessionId);
-        return;
+        return true;
       }
     }
   }
@@ -341,6 +351,7 @@ export function createEditService(
       unit: editBuildUnit(record),
       signal,
     };
+    signal.throwIfAborted();
     progress('build');
     return options.run ? options.run(input) : warm!.run(record.editId, input);
   }
@@ -373,7 +384,10 @@ export function createEditService(
     }
   }
   /** 后台错误仅返回固定说明；过期/取消任务的输出绝不发布到新稿。 */
-  function schedule(record: EditRecord) {
+  function schedule(record: EditRecord, opening = false) {
+    // 若真实改动先到达，取消尚在准备输入的预热，避免旧快照排在新改动之后。
+    const pending = preheating.get(record.editId);
+    if (pending && !pending.queued) pending.controller.abort();
     if (closed || record.preview.status !== 'building' || !record.preview.job || !record.entryPath)
       return;
     const jobId = record.preview.job;
@@ -428,8 +442,44 @@ export function createEditService(
         if (await cache.has(cacheKey)) {
           signal.throwIfAborted();
           progress('publish');
-          await settle(record, { status: 'ready', key: cacheKey });
+          const published = await settle(record, { status: 'ready', key: cacheKey });
           timing(true);
+          // 缓存命中只提供首屏。复用后台任务的超时和关闭机制，预热结果绝不发布。
+          if (
+            published &&
+            opening &&
+            record.target === 'h5' &&
+            warm &&
+            !closed &&
+            !signal.aborted &&
+            preheating.size < 2
+          ) {
+            const state = { controller, queued: false };
+            preheating.set(record.editId, state);
+            const start = performance.now();
+            let success = false;
+            try {
+              await build(record, signal, (phase) => {
+                if (phase === 'build') state.queued = true;
+              });
+              success = true;
+            } catch {
+              // 预热失败保留现有预览，下次保存仍走正常编译。
+            } finally {
+              preheating.delete(record.editId);
+              void Promise.resolve()
+                .then(() =>
+                  options.timing?.({
+                    editId: record.editId,
+                    revision: record.revision,
+                    preheat: true,
+                    success,
+                    totalMs: Math.round(performance.now() - start),
+                  }),
+                )
+                .catch(() => undefined);
+            }
+          }
           return;
         }
         const built = await build(record, signal, progress);
@@ -501,7 +551,7 @@ export function createEditService(
       .finally(() => {
         jobs.delete(jobId);
       });
-    jobs.set(jobId, { controller, done });
+    jobs.set(jobId, { controller, opening, done });
   }
   /** 公开结果只含源码、只读图片摘要和 UI 状态，存储回执、配置及令牌保持私有。 */
   async function visible(record: EditRecord): Promise<EditDraft> {
@@ -688,14 +738,30 @@ export function createEditService(
       if (result.type !== 'created') conflict();
       const { record, priorJob, priorEditId } = result;
       abortJob(priorJob);
-      if (priorEditId) await warm?.release(priorEditId);
-      schedule(record);
+      if (priorEditId) await releaseCompiler(priorEditId);
+      schedule(record, true);
       notify(sessionId);
       return visible(record);
     },
     /** ready 查询续五分钟票据；重启/跨实例缓存缺失或超时任务通过 CAS 恢复重建。 */
     async get(userId: string, sessionId: string, editId: string) {
       let record = await load(userId, sessionId, editId);
+      // 仅等待本实例的保存任务。首屏任务可能仍在后台预热，不能等待它结束。
+      const job = record.preview.job ? jobs.get(record.preview.job) : undefined;
+      if (record.preview.status === 'building' && job && !job.opening) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const finished = await Promise.race([
+            job.done.then(() => true),
+            new Promise<boolean>((resolve) => {
+              timer = setTimeout(() => resolve(false), 1200);
+            }),
+          ]);
+          if (finished) record = await load(userId, sessionId, editId);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       let acquired = false;
       if (
         !closed &&
@@ -905,7 +971,7 @@ export function createEditService(
       writable(record);
       if (!(await store.cas(storeKey(userId, sessionId), record, null))) conflict();
       abortJob(record.preview.job);
-      await warm?.release(record.editId);
+      await releaseCompiler(record.editId);
       notify(sessionId);
       return { editId, discarded: true };
     },
