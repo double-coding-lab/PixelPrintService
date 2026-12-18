@@ -1,0 +1,43 @@
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_425501adbb8177 3,128-130
+.Knowledge/topics/deep-agents-execution.md
+  s_cf05011a651109::t_0f7d1acce01f8c 3,313,381-382
+preview-browser/capture.mjs
+  s_cf05011a651109::t_951063c083c75b 1,149-150,655-661,672,674,687,696-697,717
+preview-browser/comparison.mjs
+  s_cf05011a651109::t_f01566e8586eb4 1-151
+src/functions/d2c/preview/capture.ts
+  s_cf05011a651109::t_60621295f3dd12 305,329,353-370,374,383,390,402,479-519
+src/functions/d2c/preview/editRegion.ts
+  s_cf05011a651109::t_5405ad74e83cd4 1-295
+src/functions/d2c/preview/inspection.ts
+  s_cf05011a651109::t_bf9b97c0c95c6b 35,283-284,321-324,336-345,420,456-458
+src/functions/d2c/preview/interaction.ts
+  s_cf05011a651109::t_8837642d2d52d6 172,290-295,300-318
+src/functions/d2c/run/agent/agent.ts
+  s_cf05011a651109::t_63dfdff2a7f1de 1890
+src/functions/d2c/run/agent/images.ts
+  s_cf05011a651109::t_71c7b408ac7053 186
+src/functions/d2c/run/execute.ts
+  s_cf05011a651109::t_c3fcbb28d1e773 5,267-269,284-285,390,403-404,446,468
+src/functions/d2c/run/screenshots.ts
+  s_cf05011a651109::t_47d4f933ca282a 110
+test/previewEditRegion.test.ts
+  s_cf05011a651109::t_5c6e17216886ab 1-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "5412451785cb24cd4c81741a10a93179f9275210",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
