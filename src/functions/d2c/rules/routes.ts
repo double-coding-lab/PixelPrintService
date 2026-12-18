@@ -102,17 +102,22 @@ async function directory(
       canManage: shared
         ? publicReviewer
         : r.scopeKey === personal || managed.has(r.scopeKey.slice(2)),
-      descriptions: {
-        h5: draft
-          ? draft.guidance
-          : !k
-            ? '用户纠错内容与 ' + soft!.id + ' 的语义命中相关，需人工核实。' + soft!.descriptions.h5
-            : '用户反馈涉及' +
-              metrics[k] +
-              '，同一节点曾测量失败，修订后通过。启用后在已有页面编辑的整页预览中，复用设计缓存复查该项。没有明确设计约束的节点跳过。',
-      },
+      descriptions: draft
+        ? draft.target === 'all'
+          ? { h5: draft.guidance, rn: draft.guidance }
+          : { [draft.target ?? 'h5']: draft.guidance }
+        : {
+            h5: !k
+              ? '用户纠错内容与 ' +
+                soft!.id +
+                ' 的语义命中相关，需人工核实。' +
+                soft!.descriptions.h5
+              : '用户反馈涉及' +
+                metrics[k] +
+                '，同一节点曾测量失败，修订后通过。启用后在已有页面编辑的整页预览中，复用设计缓存复查该项。没有明确设计约束的节点跳过。',
+          },
       action: draft
-        ? '启用后作为 H5 生成和修改的检查建议，按最近更新取 10 条。'
+        ? '启用后作为适用平台生成和修改的检查建议，按最近更新取 10 条。'
         : !k
           ? '启用后在本次规则中标记需要关注的语义命中，不阻断交付。'
           : '限 H5 编辑预览，复用现有测量，不修改平台内置规则。',

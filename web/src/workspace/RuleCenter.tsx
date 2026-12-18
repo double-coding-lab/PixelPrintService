@@ -91,7 +91,7 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
         </>
       )}
       <h3>{r.source === 'learned' ? '何时生效' : '平台如何处理'}</h3>
-      {r.source === 'learned' && <p>{r.descriptions.h5}</p>}
+      {r.source === 'learned' && <p>{Object.values(r.descriptions)[0]}</p>}
       <p>{r.action}</p>
       {r.source === 'builtin' && (
         <details className="rc-conditions" open={!guide}>
@@ -274,7 +274,7 @@ function RejectionActions({
         <strong>
           {rule.scopeName} · {rule.name}
         </strong>
-        <p>{rule.descriptions.h5}</p>
+        <p>{Object.values(rule.descriptions)[0]}</p>
         <Alert
           type={enable ? 'warning' : 'info'}
           title={

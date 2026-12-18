@@ -217,3 +217,57 @@ test('direct approval requires the exact rejected vote, current revision and rev
   assert.equal(await review(), 200);
   assert.equal(history.length, 3);
 });
+
+test('native spacing feedback learns a shared suggestion, platform details stay isolated', async (t) => {
+  const tracker = changeTracker([
+    { path: 'styles.ts', content: "{padding: 10, marginRight: rpx(4), position: 'absolute'}" },
+  ]);
+  tracker.track('styles.ts', "{padding: 10, marginRight: rpx(12), position: 'relative'}");
+  assert.deepEqual(tracker.summary(), ['margin-right', 'position']);
+  assert.ok(tracker.details().includes('margin-right 新增 rpx(12)'));
+  const model = { baseURL: 'https://example.invalid/v1', name: 'model', apiKey: 'key' };
+  const name = '相邻元素间距';
+  const guidance = '检查相邻元素之间的间距，保留各元素内部边距。';
+  let response = { name, guidance, sharedLayout: true };
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] }),
+  );
+  const text = '请修正卡片之间的间距，保持卡片内部边距不变';
+  const rows: { ruleId: string; history: string; status: string }[] = [];
+  const db = {
+    query: async (sql: string, { replacements: r }: { replacements: Record<string, string> }) => {
+      if (sql.startsWith('INSERT INTO d2c_rule_candidate'))
+        rows.push({ ruleId: r.id, history: r.history, status: 'enabled' });
+      if (sql.startsWith('SELECT ruleId,revision')) return rows;
+      return [];
+    },
+  } as unknown as Sequelize;
+  for (const target of ['rn', 'h5'] as const) {
+    for (const detail of [guidance, '检查' + target + '专属组件的相邻元素间距设置。']) {
+      response = { name, guidance: detail, sharedLayout: true };
+      await ruleRecorder({ ...run, target }).save(db, text, 'actor', true, {
+        changes: tracker.summary(),
+        distill: (hits, names) =>
+          distill(model, text, tracker.summary(), hits, names, tracker.details(), target),
+      });
+    }
+  }
+  assert.equal(rows.length, 4);
+  assert.equal(new Set(rows.map((r) => r.ruleId)).size, 3);
+  assert.equal(rows[0].ruleId, rows[2].ruleId);
+  assert.equal(rows[3].ruleId, draftId({ name, guidance }));
+  for (const target of ['rn', 'h5'] as const) {
+    const rec = ruleRecorder({ ...run, target });
+    await rec.load(db);
+    assert.ok(rec.guidance().includes(guidance));
+    for (const other of ['rn', 'h5'])
+      assert.equal(rec.guidance().includes(other + '专属组件'), target === other);
+  }
+});
+
+test('style evidence preserves commas inside CSS functions', () => {
+  const tracker = changeTracker([{ path: 'style.scss', content: '.box{color:rgba(0,0,0,0.5)}' }]);
+  tracker.track('style.scss', '.box{color:rgba(0,0,0,1)}');
+  assert.deepEqual(tracker.summary(), ['color']);
+  assert.deepEqual(tracker.details(), []);
+});

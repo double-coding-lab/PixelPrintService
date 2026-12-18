@@ -1,6 +1,6 @@
 import { QueryTypes, type Sequelize } from 'sequelize';
 import { PUBLIC_TEAM_ID } from '../../../shared/publicTeam';
-import type { RuleStatus } from '../../../shared/ruleCenter';
+import type { RuleStatus, RuleTarget } from '../../../shared/ruleCenter';
 import { metricKeys, semantic } from './catalog';
 
 type Totals = { samples: number; checks: number; hits: number; designs: number; reports: number };
@@ -42,6 +42,7 @@ export function reportedCandidate(rule: string, rows: { ruleId: string }[]) {
 }
 
 type Vote = {
+  target?: RuleTarget;
   runId: string;
   sessionId: string;
   resource: string;
@@ -96,12 +97,13 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
       ]);
       await db.query(
         `INSERT INTO d2c_rule_event (runId,sessionId,scopeKey,ruleId,target,resource,design,checks,hits,evidence)
- VALUES (:runId,:sessionId,:scope,:auditId,'h5',:resource,:design,1,:approved,:evidence)
+ VALUES (:runId,:sessionId,:scope,:auditId,:target,:resource,:design,1,:approved,:evidence)
  ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)`,
         {
           transaction,
           replacements: {
             ...vote,
+            target: vote.target ?? 'h5',
             ...replacements,
             design: vote.design ?? '',
             approved: Number(vote.approved),
@@ -138,7 +140,7 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
  COUNT(DISTINCT IF(e.hits>0 AND e.ruleId=:rule,e.fileKey,NULL)) designs,
  COUNT(DISTINCT IF(EXISTS(SELECT 1 FROM d2c_rule_feedback f WHERE f.scopeKey=e.scopeKey AND f.ruleId IN (:rule,:base,:auditId) AND f.runId=e.runId AND f.kind='report'),e.runId,NULL)) reports
  FROM (SELECT ev.scopeKey,ev.runId,ev.ruleId,ev.checks,ev.hits,JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].fileDigest')) fileKey
- FROM d2c_rule_event ev WHERE ev.scopeKey=:scope AND ev.ruleId IN (:rule,:auditId) AND ev.target='h5'
+ FROM d2c_rule_event ev WHERE ev.scopeKey=:scope AND ev.ruleId IN (:rule,:auditId)
  AND JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].revision'))=:revision) e`,
         select,
       );
@@ -149,7 +151,7 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
           `SELECT COUNT(DISTINCT IF(hits=1 AND JSON_EXTRACT(evidence,'$[0].fileDigest') IS NOT NULL,runId,NULL)) samples,
  COUNT(DISTINCT IF(hits=1,JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].fileDigest')),NULL)) designs,
  SUM(hits=0) disputes FROM d2c_rule_event
- WHERE scopeKey=:scope AND ruleId=:auditId AND target='h5'
+ WHERE scopeKey=:scope AND ruleId=:auditId
  AND JSON_UNQUOTE(JSON_EXTRACT(evidence,'$[0].revision'))=:revision`,
           select,
         );

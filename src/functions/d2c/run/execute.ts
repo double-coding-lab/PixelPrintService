@@ -264,13 +264,9 @@ export async function executeGenerationRun(input: {
       : undefined,
   });
   const changes = changeTracker(snapshot.files);
-  const learning = target === 'h5' && editing;
-  const loaded =
-    target === 'h5'
-      ? record
-          .load(input.mysql)
-          .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '规则加载失败' }))
-      : undefined;
+  const loaded = record
+    .load(input.mysql)
+    .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '规则加载失败' }));
   let feedback = '';
   let completed = false;
   const preview = input.preview
@@ -386,7 +382,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: relative, bytes: Buffer.byteLength(content) },
           );
           changed ||= !internal;
-          if (learning && !internal) changes.track(relative, content);
+          if (editing && !internal) changes.track(relative, content);
           if (!internal) preview?.changed({ path: relative, kind: 'source' });
         },
         saveFlatPair: async (block, page) => {
@@ -397,7 +393,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: page.path, bytes: Buffer.byteLength(page.content) },
           );
           changed = true;
-          if (learning) {
+          if (editing) {
             changes.track(block.path, block.content);
             changes.track(page.path, page.content);
           }
@@ -460,7 +456,7 @@ export async function executeGenerationRun(input: {
             }
           });
           changed = true;
-          if (learning) changes.track(relative, '');
+          if (editing) changes.track(relative, '');
           preview?.changed({ path: relative, kind: 'source' });
         },
       }),
@@ -629,14 +625,18 @@ export async function executeGenerationRun(input: {
       apiKey: modelApiKey,
     };
     const catalogFile =
-      learning && completed && changed
-        ? restored.bundle.files.find((f) => f.path === 'templates/skills/pp-d2c/rules/README.md')
+      editing && completed && changed
+        ? restored.bundle.files.find(
+            (f) =>
+              f.path ===
+              `templates/skills/${target === 'h5' ? 'pp-d2c' : 'pp-d2c-rn'}/rules/README.md`,
+          )
         : undefined;
     const catalog = catalogFile
       ? Buffer.from(catalogFile.content, 'base64')
           .toString('utf8')
           .split('\n')
-          .filter((line) => /^\|\s*R\d+\s*\|/.test(line))
+          .filter((line) => /^\|\s*RN?\d+\s*\|/.test(line))
           .join('\n')
           .slice(0, 8000)
       : '';
@@ -660,7 +660,7 @@ export async function executeGenerationRun(input: {
           distill: input.testModel
             ? undefined
             : (hits, names) =>
-                distill(learningModel, redact(feedback), summary, hits, names, evidence),
+                distill(learningModel, redact(feedback), summary, hits, names, evidence, target),
           audit:
             input.testModel || !selected
               ? undefined
