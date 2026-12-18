@@ -1887,7 +1887,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             {
               name: 'inspect_preview',
               description:
-                '字色存疑时，用layoutChecks的color指定目标元素的设计色，同一次截图返回实际计算颜色及匹配结果；匹配后复用该修订结论，不通过改绿、改红试探或仅凭截图反复判色。需要区分文字节点与含烘焙文字的图片，不能用图片容器的color证明图片文字颜色。 在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；合并后在最新修订完成一次整体截图验收，复用有效局部证据，不新增全量扫描。截图和动作结果不等于整页规则或视觉通过。',
+                '字色存疑时，用layoutChecks的color指定目标元素的设计色，同一次截图返回实际计算颜色及匹配结果；匹配后复用该修订结论，不通过改绿、改红试探或仅凭截图反复判色。需要区分文字节点与含烘焙文字的图片，不能用图片容器的color证明图片文字颜色。 在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；二次局部修改默认省略 focusSelector 和 fullPage，平台按改动节点生成左设计稿、右运行效果的高清对比图。比较尺寸、对齐及间距，局部通过后不要再截全图。无法定位自动回退整页。首次生成、全局修改和明确整页验收使用 fullPage=true。截图和动作结果不等于整页规则或视觉通过。',
               schema: previewInspectionOptionsSchema.extend({
                 entryPath: z.string().max(512).nullish(),
               }),

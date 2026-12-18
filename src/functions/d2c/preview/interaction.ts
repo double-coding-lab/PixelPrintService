@@ -169,6 +169,7 @@ export type PreviewLayoutResult = z.infer<typeof previewLayoutResultSchema>;
 export const previewInspectionOptionsSchema = z
   .object({
     focusSelector: selector.optional(),
+    fullPage: z.boolean().optional(),
     layoutChecks: z.array(previewLayoutCheckSchema).max(32).optional(),
     actions: z
       .array(
@@ -286,10 +287,35 @@ export const previewInteractionResultSchema = z
   );
 export type PreviewInteractionResult = z.infer<typeof previewInteractionResultSchema>;
 
+const regionBox = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().positive().finite(),
+  height: z.number().positive().finite(),
+});
 /** Document coordinates describe precisely which portion of a page was rasterized. */
 export const previewCoverageSchema = z
   .object({
     mode: z.enum(['page', 'focused']),
+    comparison: z
+      .object({
+        nodeId: z.string().regex(/^[\w:;/-]{1,200}$/),
+        scale: z.literal(2),
+        expected: regionBox.strict(),
+        actual: regionBox
+          .extend({
+            gaps: z
+              .array(
+                z
+                  .object({ axis: z.enum(['x', 'y']), px: z.number().finite().nonnegative() })
+                  .strict(),
+              )
+              .max(11),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
     reason: z.enum(['height_limit', 'byte_limit', 'nested_scroll']).optional(),
     documentHeight: z.number().finite().min(0).max(1e9),
     x: z.number().finite().min(0).max(1e9),

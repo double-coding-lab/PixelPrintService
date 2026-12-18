@@ -2,6 +2,7 @@ import { createAuditor, changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
 import { consumeRunGuidance } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
+import { editRegionTracker } from '../preview/editRegion';
 import { createPreviewInspection } from '../preview/inspection';
 import { cachedLayoutChecks } from '../preview/layoutBaseline';
 import type { PreviewService } from '../preview/service';
@@ -263,6 +264,9 @@ export async function executeGenerationRun(input: {
       ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
       : undefined,
   });
+  const regions = editing
+    ? editRegionTracker(restored.workspace, snapshot.figmaUrl, snapshot.files)
+    : undefined;
   const changes = changeTracker(snapshot.files);
   const loaded = record
     .load(input.mysql)
@@ -277,7 +281,8 @@ export async function executeGenerationRun(input: {
         sessionId: lease.sessionId,
         signal,
         assertLease,
-        requireWholePage: !snapshot.files.some((file) => /\.[jt]sx?$/.test(file.path)),
+        requireWholePage: !editing,
+        editRegion: regions ? (entry) => regions.resolve(feedback, entry) : undefined,
         onLayout: record.layout,
         layoutChecks:
           target !== 'h5'
@@ -382,6 +387,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: relative, bytes: Buffer.byteLength(content) },
           );
           changed ||= !internal;
+          if (!internal) regions?.track(relative, content);
           if (editing && !internal) changes.track(relative, content);
           if (!internal) preview?.changed({ path: relative, kind: 'source' });
         },
@@ -394,6 +400,8 @@ export async function executeGenerationRun(input: {
           );
           changed = true;
           if (editing) {
+            regions?.track(block.path, block.content);
+            regions?.track(page.path, page.content);
             changes.track(block.path, block.content);
             changes.track(page.path, page.content);
           }
@@ -435,6 +443,7 @@ export async function executeGenerationRun(input: {
           const url = assetUrl(locator);
           if (url) assetUrls[relative] = url;
           missingImages.delete(relative);
+          regions?.track(relative, '');
           preview?.changed({ path: relative, kind: 'asset' });
         },
         remove: async (relative) => {
@@ -456,6 +465,7 @@ export async function executeGenerationRun(input: {
             }
           });
           changed = true;
+          regions?.track(relative, '');
           if (editing) changes.track(relative, '');
           preview?.changed({ path: relative, kind: 'source' });
         },

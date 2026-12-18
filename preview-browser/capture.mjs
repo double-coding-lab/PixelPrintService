@@ -1,3 +1,4 @@
+import { compareRegion } from './comparison.mjs';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -145,6 +146,8 @@ try {
   if (!browserExecutable || !existsSync(browserExecutable))
     throw new Error('PREVIEW_CAPTURE_BROWSER_NOT_INSTALLED');
   const input = await readInput();
+  const comparison = input.inspection?.comparison;
+  if (comparison) delete input.inspection.comparison;
   if (input.inspection !== undefined && !validInspection(input.inspection))
     throw new Error('PREVIEW_CAPTURE_INVALID_INPUT');
   const assetBase = new URL(input.assetBase);
@@ -649,7 +652,13 @@ try {
       }))
     : { x: 0, y: 0 };
   height = focused ? 900 : Math.min(12000, Math.max(900, Math.ceil(dimensions.height)));
-  const heightLimited = !focused && dimensions.height > height;
+  const pair =
+    comparison && !input.inspection.focusSelector && input.width === 375
+      ? await compareRegion(browser, frame, cdp, comparison, dimensions.height).catch(
+          () => undefined,
+        )
+      : undefined;
+  const heightLimited = !pair && !focused && dimensions.height > height;
   truncated = heightLimited || dimensions.nested;
   if (dimensions.nested) errors.add('NESTED_SCROLL_CONTAINER_CLIPPED');
   if (heightLimited) errors.add('SCREENSHOT_HEIGHT_LIMIT');
@@ -660,9 +669,9 @@ try {
   );
   for (const url of broken) asset(url);
   const layout = await collectLayout(frame, input.inspection?.layoutChecks ?? []);
-  let image;
+  let image = pair ? Buffer.from(pair.image, 'base64') : undefined;
   /** Crop height instead of recompressing/rescaling PNGs that exceed the byte budget. */
-  for (;;) {
+  while (!image) {
     /**
      * Capture beyond the viewport without Emulation.setDeviceMetricsOverride or layout
      * resizing. Clip bounds limit raster size while CSS vh retains its 900px reference.
@@ -675,6 +684,7 @@ try {
     });
     image = Buffer.from(result.data, 'base64');
     if (image.length <= 10 * 1024 * 1024) break;
+    image = undefined;
     if (height <= 1) throw new Error('output limit');
     height = Math.max(1, Math.floor(height / 2));
     truncated = true;
@@ -683,8 +693,8 @@ try {
   process.stdout.write(
     JSON.stringify({
       image: image.toString('base64'),
-      width: input.width,
-      height,
+      width: pair?.width ?? input.width,
+      height: pair?.height ?? height,
       truncated,
       layout,
       ...(interaction ? { interaction } : {}),
@@ -704,6 +714,7 @@ try {
         height,
         viewportHeight: 900,
         nestedScroll: dimensions.nested,
+        ...pair?.coverage,
       },
       errors: [...errors].slice(0, 100).map((code) => ({ code })),
       missingAssets: [...missing],

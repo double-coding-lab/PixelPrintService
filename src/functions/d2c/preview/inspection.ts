@@ -32,6 +32,7 @@ export function createPreviewInspection(input: {
     checks: PreviewLayoutCheck[],
   ) => void;
   requireWholePage?: boolean;
+  editRegion?: (entry: string) => Promise<import('./editRegion').EditRegion | undefined>;
   saveCapture?: (value: {
     previewId: string;
     fileRevision: number;
@@ -279,6 +280,8 @@ export function createPreviewInspection(input: {
       ) {
         lastPass = undefined;
         const explicit = previewInspectionOptionsSchema.parse(options);
+        // An explicit page check must not reuse a previous focused viewport.
+        if (explicit.fullPage) delete explicit.focusSelector;
         const baseline =
           !explicit.actions?.length && !explicit.focusSelector
             ? ((await input.layoutChecks?.()) ?? [])
@@ -315,6 +318,10 @@ export function createPreviewInspection(input: {
         const fontFaces = fontFacesSchema.parse(
           input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
         );
+        const region =
+          generation && !input.requireWholePage && !explicit.fullPage && !explicit.focusSelector
+            ? await input.editRegion?.(preview.entryPath)
+            : undefined;
         const revision = await previewCaptureRevision();
         async function readInputs(mode: 'files' | 'manifest') {
           const bundle = await input.service.captureInputs(input.userId, preview.previewId, mode);
@@ -326,7 +333,16 @@ export function createPreviewInspection(input: {
             width: 375,
             fontFaces,
             inspection,
-            revision,
+            revision: region
+              ? JSON.stringify([
+                  revision,
+                  region.nodeId,
+                  region.digest,
+                  region.box,
+                  region.designWidth,
+                  region.designHeight,
+                ])
+              : revision,
           });
           return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
         }
@@ -401,6 +417,7 @@ export function createPreviewInspection(input: {
             signal: input.signal,
             width: 375,
             inspection,
+            ...(region ? { region } : {}),
           });
           await input.assertLease();
           input.signal.throwIfAborted();
@@ -436,8 +453,9 @@ export function createPreviewInspection(input: {
             ...(capture.layout ? { layout: capture.layout } : {}),
             errors: capture.errors,
             missingAssets: capture.missingAssets,
-            message:
-              '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
+            message: capture.coverage?.comparison
+              ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
+              : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
           checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);

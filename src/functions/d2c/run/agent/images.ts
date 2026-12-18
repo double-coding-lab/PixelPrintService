@@ -183,7 +183,7 @@ export async function prepareImageMessages(
         content: [
           {
             type: 'text',
-            text: `以下是 inspect_preview 对应修订的实际运行截图。结合工具诊断与用户反馈检查，发现问题请修改源码再检查；不是 Figma 原图，不表示规则已通过。本条消息第 2 个及后续内容块依次对应图片引用：${screenshots.join('、')}。`,
+            text: `以下是 inspect_preview 对应修订的截图。含 coverage.comparison 的图片左侧为设计稿，右侧为实际运行效果；其余为实际运行截图。结合工具诊断与用户反馈检查，发现问题请修改源码再检查；仅凭截图不能判定规则已通过。本条消息第 2 个及后续内容块依次对应图片引用：${screenshots.join('、')}。`,
           },
           ...screenshots.map((ref, index) => imageContent(ref, view.length + 1, index + 2)),
         ],

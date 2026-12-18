@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 51
+revision: 52
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -125,6 +125,9 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 
 - inspect_preview除entryPath外接受actions和focusSelector；最多12个声明式click/swipe/scroll/expect操作。CSS选择器唯一定位，expect支持visible/hidden、text、attribute、value、checked、scrollLeft范围及水平居中；触摸走真实浏览器输入，鼠标走按下/移动/松开，不开放任意脚本。结果逐步返回固定原因与有界观测。
 - focusSelector滚动到目标并截取该位置视口，适合长页面下方交互；截图仍受12000px、10MiB及现有网络、进程和时限保护。coverage记录page/focused、实际文档坐标及范围，区分height_limit、byte_limit和nested_scroll，覆盖限制与真实运行异常分别判断；截图局部覆盖不能作为整页验收。
+- 二次修改默认按本轮源码差异定位局部。JSX/TSX 和可追溯到组件的样式改动取共同的 data-node-id，单项外间距变化优先取父容器。只读当前设计绑定的可见节点及所属画板，校验版本、基准图摘要和宽高比例。截图复用键包含目标节点、设计框、画板尺寸和基准摘要。
+- 浏览器按 375 CSS px 视口换算坐标，对唯一可见且未被裁切的目标四周预留 24 CSS px，在页面边缘收窄。以 2 倍分辨率截取运行区域，在独立空白页等比例拼接左侧设计稿与右侧运行效果。coverage.mode 为 focused，coverage.comparison 提供节点、设计与实测坐标和尺寸、运行子项间距和倍率。仅供当前区域验收。
+- 首次生成、全局或共享修改、无法唯一定位、基准缺失或不匹配、局部高度超过 900 CSS px、截图或拼图失败时沿用整页验证及原覆盖限制。显式 fullPage 可请求整页，单独指定 focusSelector 保持原定点视口行为。
 - 同一次执行中的同一预览按已校验的构建产物清单、目标、视口、字体声明、浏览器运行版本和动作/布局/聚焦参数复用截图。命中时复核权限、租约、有效期和文件状态；文件状态变化时重验内容摘要。无关报告修订可复用原预览；新检查实例或新预览首次截图。相同远程资源地址的服务端内容变化，需要重新截图验证。聊天分别说明定点、内部滚动、高度或字节限制，历史缺覆盖信息仅说明局部截图，不推断为高度超限。
 - 原有无动作截图像素与隔离边界保持；交互收敛见执行主题。真实本地Chromium测试覆盖点击、双向手势、循环边界、聚焦下方、断言失败及网络阻断；Docker仅验证既有协议，不表示真实容器浏览器联调。
 

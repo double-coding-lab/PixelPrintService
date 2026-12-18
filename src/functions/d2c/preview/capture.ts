@@ -302,7 +302,7 @@ async function prefetchCdn(
 }
 
 /** Validate the bounded, trusted browser protocol before exposing the original PNG bytes. */
-function decode(output: Buffer, width: number): PreviewCaptureResult {
+function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureResult {
   const fail = () => new PreviewCaptureError('PREVIEW_CAPTURE_INVALID_OUTPUT');
   let value;
   try {
@@ -326,7 +326,7 @@ function decode(output: Buffer, width: number): PreviewCaptureResult {
   if (
     !value ||
     typeof value.image !== 'string' ||
-    value.width !== width ||
+    !Number.isInteger(value.width) ||
     !Number.isInteger(value.height) ||
     value.height < 1 ||
     value.height > MAX_HEIGHT ||
@@ -350,11 +350,28 @@ function decode(output: Buffer, width: number): PreviewCaptureResult {
     value.layout === undefined ? undefined : previewLayoutResultSchema.safeParse(value.layout);
   const coverage =
     value.coverage === undefined ? undefined : previewCoverageSchema.safeParse(value.coverage);
+  const area = coverage?.success ? coverage.data : undefined;
+  if (area?.comparison) {
+    if (
+      width !== 375 ||
+      area.comparison.nodeId !== nodeId ||
+      area.mode !== 'focused' ||
+      area.x + area.width > width ||
+      area.height > 900 ||
+      area.y + area.height > 12000 ||
+      value.width !== area.width * 4 + 4 ||
+      value.height !== area.height * 2
+    )
+      throw fail();
+  } else if (
+    value.width !== width ||
+    (area && (area.width !== width || area.height !== value.height))
+  )
+    throw fail();
   if (
     (layout && !layout.success) ||
     (interaction && !interaction.success) ||
-    (coverage &&
-      (!coverage.success || coverage.data.width !== width || coverage.data.height !== value.height))
+    (coverage && !coverage.success)
   )
     throw fail();
   const image = Buffer.from(value.image, 'base64');
@@ -363,14 +380,14 @@ function decode(output: Buffer, width: number): PreviewCaptureResult {
     image.length < 33 ||
     image.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
     image.toString('ascii', 12, 16) !== 'IHDR' ||
-    image.readUInt32BE(16) !== width ||
+    image.readUInt32BE(16) !== value.width ||
     image.readUInt32BE(20) !== value.height
   )
     throw fail();
   return {
     image,
     mimeType: 'image/png',
-    width,
+    width: value.width,
     height: value.height,
     truncated: value.truncated,
     ...(layout?.success ? { layout: layout.data } : {}),
@@ -382,6 +399,7 @@ function decode(output: Buffer, width: number): PreviewCaptureResult {
 }
 
 export interface PreviewCaptureInput {
+  region?: import('./editRegion').EditRegion;
   fontFaces?: readonly FontFace[];
   files: Array<{ path: string; content: Buffer; mimeType: string }>;
   target: 'h5' | 'rn';
@@ -458,22 +476,48 @@ async function runCapture(
     cdn.missingAssets.push(...fonts.missingAssets);
     for (const error of fonts.errors) cdn.errors.add(error);
     if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
-    const payload = JSON.stringify({
-      assets: cdn.assets,
-      fontUrls: fonts.assets.map((asset) => asset.url),
-      ...(input.inspection === undefined ? {} : { inspection: inspection.data }),
-      assetBase: previewAssetBase(),
-      width,
-      target: input.target,
-      files: input.files.map((file) => ({
-        path: file.path,
-        mimeType: file.mimeType,
-        content: file.content.toString('base64'),
-      })),
+    const region = input.region;
+    const { fullPage, ...options } = inspection.data;
+    const attempt = async (local: boolean) => {
+      const payload = JSON.stringify({
+        assets: cdn.assets,
+        fontUrls: fonts.assets.map((asset) => asset.url),
+        ...(input.inspection === undefined && !local
+          ? {}
+          : {
+              inspection: {
+                ...options,
+                ...(local && region
+                  ? { comparison: { ...region, image: region.image.toString('base64') } }
+                  : {}),
+              },
+            }),
+        assetBase: previewAssetBase(),
+        width,
+        target: input.target,
+        files: input.files.map((file) => ({
+          path: file.path,
+          mimeType: file.mimeType,
+          content: file.content.toString('base64'),
+        })),
+      });
+      const output = await transport(payload, controller.signal);
+      if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
+      return decode(output, width, local ? region?.nodeId : undefined);
+    };
+    const local = !!region && !fullPage && !options.focusSelector && width === 375;
+    const result = await attempt(local).catch((error) => {
+      // Old isolated renderers reject the optional comparison field.
+      if (
+        !local ||
+        controller.signal.aborted ||
+        !(error instanceof PreviewCaptureError) ||
+        error.cleanupFailed ||
+        !['PREVIEW_CAPTURE_INVALID_INPUT', 'PREVIEW_CAPTURE_FAILED'].includes(error.reason)
+      )
+        throw error;
+      return attempt(false);
     });
-    const output = await transport(payload, controller.signal);
-    if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
-    const result = decode(output, width);
     if (input.inspection !== undefined) {
       const actions = inspection.data.actions ?? [];
       if (

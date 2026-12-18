@@ -507,7 +507,12 @@ export function createIncrementalVerificationMiddleware(input: {
                   ...report,
                   focusSelector: call.args.focusSelector,
                 });
-                if (report.ok && !report.missingAssets?.length && snapshot.success) {
+                if (
+                  report.ok &&
+                  !report.coverage?.comparison &&
+                  !report.missingAssets?.length &&
+                  snapshot.success
+                ) {
                   if (!current.sourceChanged && !current.visualBaseline)
                     current.visualBaseline = snapshot.data;
                   else if (
@@ -614,6 +619,7 @@ export function createIncrementalVerificationMiddleware(input: {
             current.pendingInspection = {
               entryPath: current.visualBaseline.entryPath,
               focusSelector: current.visualBaseline.focusSelector,
+              ...(!current.visualBaseline.focusSelector ? { fullPage: true } : {}),
             };
             return { _pixelprintIncrementalVerification: current };
           }
