@@ -1,3 +1,4 @@
+import { ContentDownloadError } from './checkpointVerification';
 import type { TextContentBackend } from './store';
 import { TextContentError } from './store';
 
@@ -69,9 +70,9 @@ export function createBinaryTextBackend(
           signal,
           maxBytes: Math.min(maxBytes, maxObjectBytes),
         });
-      } catch {
+      } catch (error) {
         checkAbort(signal);
-        throw new TextContentError('DOWNLOAD_FAILED');
+        throw new ContentDownloadError(error);
       }
       checkAbort(signal);
       if (!(bytes instanceof Uint8Array) || bytes.byteLength !== locator.size)

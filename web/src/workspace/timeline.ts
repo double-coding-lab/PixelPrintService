@@ -87,6 +87,10 @@ const failureReasons = {
   CREDENTIAL_UNAVAILABLE: ['Figma 凭据不可用', '请检查本人凭据配置及服务端加密材料。'],
   VALIDATION_FAILED: ['生成产物未通过规则检查', '请检查源码、前置切图证据和规则报告。'],
   CONFIRMATION_REQUIRED: ['生成流程需要人工确认', '请核对切图或业务问题；完整确认恢复仍待接入。'],
+  CHECKPOINT_VERIFY_UNAVAILABLE: [
+    '检查点上传后暂时无法回读',
+    '系统将在剩余额度内尝试恢复。如未自动恢复，请稍后继续任务。',
+  ],
   STORAGE_FAILED: ['执行数据保存或读取失败', '请检查数据库、对象存储及文件修订状态。'],
   LEASE_LOST: ['本轮执行资格已失效', '请检查租约、服务重启或并发状态。'],
   RUN_TIMEOUT: ['任务超过执行时间限制', '请检查模型及工具耗时，再核对任务超时配置。'],

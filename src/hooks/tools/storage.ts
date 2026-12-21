@@ -56,10 +56,26 @@ export class StorageError extends Error {
     public readonly stage: 'config' | 'upload' | 'download' | 'delete',
     public readonly reason: StorageFailure,
     public readonly statusCode: number,
+    public readonly upstreamStatusCode?: number,
+    transportCode?: string,
   ) {
     super(`Storage ${reason.toLowerCase()}`);
     this.name = 'StorageError';
     if (reason === 'TIMEOUT') this.networkCode = 'ETIMEDOUT';
+    else if (
+      transportCode &&
+      [
+        'ECONNRESET',
+        'ECONNREFUSED',
+        'EAI_AGAIN',
+        'EHOSTUNREACH',
+        'UND_ERR_SOCKET',
+        'UND_ERR_CONNECT_TIMEOUT',
+        'UND_ERR_HEADERS_TIMEOUT',
+        'UND_ERR_BODY_TIMEOUT',
+      ].includes(transportCode)
+    )
+      this.networkCode = transportCode;
   }
 }
 
@@ -97,7 +113,13 @@ function failure(error: unknown, stage: 'upload' | 'download' | 'delete'): Stora
     return new StorageError(stage, 'CONFLICT', 409);
   if (['ELOOP', 'ENOTDIR'].includes(value?.code ?? ''))
     return new StorageError(stage, 'INVALID_INPUT', 400);
-  return new StorageError(stage, 'UNAVAILABLE', 503);
+  return new StorageError(
+    stage,
+    'UNAVAILABLE',
+    503,
+    Number.isInteger(status) && status! >= 100 && status! <= 599 ? status : undefined,
+    value?.code,
+  );
 }
 
 /** 创建通用存储边界；第二参数仅保留调用兼容，不再参与环境或通道选择。 */

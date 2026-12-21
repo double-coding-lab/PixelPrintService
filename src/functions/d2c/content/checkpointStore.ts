@@ -77,6 +77,7 @@ export function createCheckpointContentStore(
   )
     throw new TextContentError('INVALID_CONFIG');
   const legacy = createBinaryContentStore(backend, {
+    checkpointVerification: true,
     maxBytes: Math.min(options.maxBytes, backend.maxObjectBytes - overhead),
     concurrency: options.concurrency,
     readKeys: options.readKeys,

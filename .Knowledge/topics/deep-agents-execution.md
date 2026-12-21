@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 78
+revision: 79
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -116,6 +116,8 @@ Deep Agents、Worker、检查点、LangGraph、自动摘要、子Agent、暂停�
 - `d2c.checkpointStorage`独立配置引用列就绪状态和独立密钥；社区版配置位于project.config.json的runtime.d2c。新检查点、metadata和pending writes正文全部文件化，未就绪时拒绝写入；旧mode/thresholdBytes取值保留解析兼容，实际写策略统一external。
 - 两表保留历史typed BLOB与checkpointRef/metadataRef/writeRef（模型valueRef）兼容读取；数据库新写入只含引用、摘要和控制字段。已有BLOB优先读取，已有pixelprint.blob.v1单文件引用继续解密恢复；历史迁移仍按空闲会话分批/CAS执行，旧程序回滚须先显式restore。
 - `content/checkpointStore.ts`按实际单文件上传上限分块，使用pixelprint.checkpoint.v2小引用指向加密清单；每块沿用gzip获益压缩、AES-256-GCM、上传回读核验和独立范围绑定。清单校验完整行身份、顺序、总字节及原文SHA-256后重组，当前单正文上限128MiB、最多256块，清单上限4MiB；超限或对象失败明确报错，自动路径禁止回退数据库。
+- 仅对新上传的检查点、元数据、中间写、分块及清单回读时的 404、5xx 和明确的短暂网络异常，按 250/500ms 退避重读同一对象，最多共 3 次。存储适配器的兜底 503 不视为真实上游响应。取消立即停止。历史读取、权限、配置、内容校验失败和未知异常不走此重试，不重传或提交未核验的引用。
+- 临时故障耗尽后，Worker 将 CHECKPOINT_VERIFY_UNAVAILABLE 结算为 interrupted，复用现有自动恢复、停止检查与剩余额度。普通 STORAGE_FAILED 与历史 failed 不自动重排。后台 checkpointVerification 仅记录回读阶段、总尝试次数、耗时、可重试标记及可用的状态码和白名单网络码，禁止记录对象地址和异常原文。
 - 序列化/上传及还原/反序列化在租约事务外。提交仍经原leases.commit；失租、取消或提交失败保留旧状态。普通write重复first-wins，特殊负idx last-wins，整批提交原子；重复普通写预检跳过无用上传，最后仍重验租约。
 - getTuple在单个一致读内冻结状态/元数据及所需pending描述，再事务外还原；list按最多50个候选分页、逐个还原/yield并复核filter，保留namespace/before/order/limit。每个tuple一致，跨页可见并发变化；不在长事务中下载对象或累积全部历史正文。
 - `checkpoint:migrate`提供checkpoints/writes固定表组、dry-run、BIGINT上界/分页、逐行CAS、0600游标续迁和精确BLOB回填。预演无对象IO或更新锁；apply按父会话→载荷行锁定，活动会话及并发变化停在安全游标，不改图状态或删除历史。DDL及实际迁移由部署方执行。

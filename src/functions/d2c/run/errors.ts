@@ -12,6 +12,11 @@ import {
   scriptPhaseSchema,
 } from '../../../shared/failureDetails';
 import { TextContentError } from '../content/store';
+import {
+  CheckpointVerificationError,
+  verificationSchema,
+  type VerificationDiagnostic,
+} from '../content/checkpointVerification';
 import { databaseDiagnostics } from '@/common/databaseDiagnostics';
 import {
   SliceDiagnosticError,
@@ -103,6 +108,10 @@ const reasons = {
     '已在原上下文尝试补齐缺失文件；可继续当前任务，已保存的扫描、切图和源码仍会保留。',
   ],
   CONFIRMATION_REQUIRED: ['生成流程需要人工确认', '请核对切图或业务问题；完整确认恢复仍待接入。'],
+  CHECKPOINT_VERIFY_UNAVAILABLE: [
+    '检查点上传后暂时无法回读',
+    '系统将在剩余额度内尝试恢复。如未自动恢复，请稍后继续任务。',
+  ],
   STORAGE_FAILED: ['执行数据保存或读取失败', '请检查数据库、对象存储及文件修订状态。'],
   LEASE_LOST: ['本轮执行资格已失效', '请检查租约、服务重启或并发状态。'],
   RUN_TIMEOUT: ['任务达到执行时间限制，已中断', '已保存文件仍会保留，可继续当前任务。'],
@@ -323,6 +332,7 @@ export type RunFailureReport = {
       artifactPath?: string;
       bytes?: number;
       contentCode?: TextContentError['code'];
+      checkpointVerification?: VerificationDiagnostic;
       storageStage?: string;
       storageReason?: string;
       storageCode?: number;
@@ -532,6 +542,10 @@ export function diagnoseRunFailure(
       if (parsed.success) Object.assign(diagnostics, parsed.data);
     }
     if (current instanceof TextContentError) diagnostics.contentCode ??= current.code;
+    if (trustedChain && current instanceof CheckpointVerificationError) {
+      const parsed = verificationSchema.safeParse(current.verification);
+      if (parsed.success) diagnostics.checkpointVerification ??= parsed.data;
+    }
     if (current instanceof StorageOperationError) {
       diagnostics.storageOperation ??= current.operation;
       const relative = current.artifactPath;
@@ -657,6 +671,14 @@ export function diagnoseRunFailure(
   ) {
     selectedCode = 'MODEL_REQUEST_ENCODING_FAILED';
     selectedContext.stage = 'model';
+  }
+  if (
+    selectedCode === 'STORAGE_FAILED' &&
+    diagnostics.contentCode === 'VERIFY_FAILED' &&
+    diagnostics.checkpointVerification?.retryable
+  ) {
+    selectedCode = 'CHECKPOINT_VERIFY_UNAVAILABLE';
+    selectedContext.stage = 'storage';
   }
   const failure = runFailureSchema.parse({
     errorId: failureOccurrenceId(error),

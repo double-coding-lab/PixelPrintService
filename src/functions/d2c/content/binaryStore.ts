@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { z } from 'zod';
+import { verifyCheckpointRead } from './checkpointVerification';
 import {
   checkAbort,
   keyFor,
@@ -99,7 +100,12 @@ function digest(bytes: Uint8Array): string {
  */
 export function createBinaryContentStore(
   backend: TextContentBackend,
-  options: { maxBytes: number; concurrency?: number; readKeys: () => TextContentKeys },
+  options: {
+    maxBytes: number;
+    concurrency?: number;
+    readKeys: () => TextContentKeys;
+    checkpointVerification?: boolean;
+  },
 ) {
   const maxBytes = options.maxBytes;
   const concurrency = options.concurrency ?? 2;
@@ -188,15 +194,21 @@ export function createBinaryContentStore(
         }
         checkAbort(operation.signal);
         const locator = safeLocator(uploaded);
-        let saved: Uint8Array;
-        try {
-          saved = await backend.get(locator, {
+        const read = () =>
+          backend.get(locator, {
             maxBytes: reference.storedSize,
             signal: operation.signal,
           });
-        } catch {
-          checkAbort(operation.signal);
-          throw new TextContentError('VERIFY_FAILED');
+        let saved: Uint8Array;
+        if (options.checkpointVerification) {
+          saved = await verifyCheckpointRead(read, operation.signal);
+        } else {
+          try {
+            saved = await read();
+          } catch {
+            checkAbort(operation.signal);
+            throw new TextContentError('VERIFY_FAILED');
+          }
         }
         checkAbort(operation.signal);
         const verified = snapshotBytes(saved, reference.storedSize, 'INTEGRITY_FAILED');

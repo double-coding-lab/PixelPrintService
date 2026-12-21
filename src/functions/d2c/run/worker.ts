@@ -170,6 +170,7 @@ export function createGenerationWorker(options: {
             const timedOut = original.failure.code === 'RUN_TIMEOUT';
             const interrupted =
               timedOut ||
+              original.failure.code === 'CHECKPOINT_VERIFY_UNAVAILABLE' ||
               original.failure.code === 'MODEL_REQUEST_LIMIT' ||
               original.failure.code === 'DELIVERY_INCOMPLETE' ||
               controller.signal.aborted ||
@@ -188,6 +189,8 @@ export function createGenerationWorker(options: {
             if (timedOut) log('D2C 后台执行超时中断', details);
             if (original.failure.code === 'MODEL_REQUEST_LIMIT')
               log('D2C 本轮模型请求达到上限', details);
+            if (details.failure.code === 'CHECKPOINT_VERIFY_UNAVAILABLE')
+              log('D2C 检查点回读重试耗尽', details);
             if (!interrupted) log('D2C 后台执行失败', details);
             try {
               await leases.settle(lease, interrupted ? 'interrupted' : 'failed', details.failure);

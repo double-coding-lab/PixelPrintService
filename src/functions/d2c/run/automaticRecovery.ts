@@ -32,6 +32,7 @@ export function automaticRecoveryPlan(
             'NETWORK_TIMEOUT',
             'NETWORK_UNAVAILABLE',
             'MODEL_RATE_LIMITED',
+            'CHECKPOINT_VERIFY_UNAVAILABLE',
           ].includes(code)))
     )
   )
