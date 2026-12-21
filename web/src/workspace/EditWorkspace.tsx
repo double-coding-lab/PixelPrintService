@@ -1,3 +1,4 @@
+import { usePreviewHandoff } from './previewRecovery';
 import PandaLoading from '../components/PandaLoading';
 import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
 import React, {
@@ -140,18 +141,34 @@ export function EditWorkspacePreviewFrames({
   width,
   inspectorRef,
   onShown,
+  onTimeout,
+  stopped,
 }: {
   url: string | null;
   revision: number;
   width: string | number;
   inspectorRef: Ref<HTMLIFrameElement>;
   onShown?: (url: string) => void;
+  onTimeout?: (url: string) => void;
+  stopped?: boolean;
 }) {
   const [shown, setShown] = useState<{ url: string; revision: number } | null>(null);
   const currentUrl = useRef(url);
   currentUrl.current = url;
   const frames = shown ? [shown] : [];
   if (url && url !== shown?.url) frames.push({ url, revision });
+  const next = frames.find((frame) => frame.url !== shown?.url);
+  const handoff = usePreviewHandoff(
+    next?.url,
+    () => {
+      if (!next || next.url !== currentUrl.current) return;
+      setShown(next);
+      onShown?.(next.url);
+    },
+    () => {
+      if (next) onTimeout?.(next.url);
+    },
+  );
   return (
     <>
       {frames.map((frame) => (
@@ -161,16 +178,11 @@ export function EditWorkspacePreviewFrames({
           url={frame.url}
           width={width}
           active={frame.url === shown?.url}
-          inspectorRef={frame.url === shown?.url ? inspectorRef : null}
-          onLoad={() => {
-            if (frame.url === currentUrl.current) {
-              setShown(frame);
-              onShown?.(frame.url);
-            }
-          }}
+          inspectorRef={frame.url === shown?.url ? inspectorRef : handoff.frame}
+          onLoad={frame.url === next?.url ? handoff.onLoad : undefined}
         />
       ))}
-      {!shown && (
+      {!shown && !stopped && (
         <p className="edit-workspace-empty">
           {url ? (
             '正在加载所选页面…'
@@ -287,9 +299,15 @@ export function EditWorkspaceSurface({
     },
     [onDirty, onBusy],
   );
-  const url = copy ? editPreviewUrl(copy) : null;
+  const url = copy && !state.previewError && !state.recovering ? editPreviewUrl(copy) : null;
   const [displayedUrl, setDisplayedUrl] = useState<string | null>(null);
-  const onPreviewShown = useCallback((value: string) => setDisplayedUrl(value), []);
+  const onPreviewShown = useCallback(
+    (value: string) => {
+      controller.previewShown(value);
+      setDisplayedUrl(value);
+    },
+    [controller],
+  );
   const phone = usePhonePreview(!!displayedUrl);
   const inspector = usePreviewInspector(`${sessionId}:${copy?.editId}:${displayedUrl}:${width}`);
   const entryOptions = useMemo(
@@ -578,18 +596,38 @@ export function EditWorkspaceSurface({
               <PhonePreviewButton preview={phone} />
             </div>
             <div className="edit-workspace-preview-status" role="status" aria-live="polite">
-              {pending === 'saving'
-                ? '正在保存副本并切换预览…'
-                : copy.preview.status === 'building'
-                  ? `正在构建 ${copy.entryPath ?? '所选入口'}…`
-                  : copy.preview.status === 'failed'
-                    ? '预览构建失败'
-                    : url
-                      ? displayedUrl !== url
-                        ? `正在加载 ${copy.entryPath}…`
-                        : `当前预览：${copy.entryPath}`
-                      : '保存后生成预览'}
+              {state.previewError
+                ? '预览暂停'
+                : state.recovering
+                  ? '正在恢复预览…'
+                  : pending === 'saving'
+                    ? '正在保存副本并切换预览…'
+                    : copy.preview.status === 'building'
+                      ? `正在构建 ${copy.entryPath ?? '所选入口'}…`
+                      : copy.preview.status === 'failed'
+                        ? '预览构建失败'
+                        : url
+                          ? displayedUrl !== url
+                            ? `正在加载 ${copy.entryPath}…`
+                            : `当前预览：${copy.entryPath}`
+                          : '保存后生成预览'}
             </div>
+            {state.previewError && (
+              <Alert
+                type="error"
+                showIcon
+                title={state.previewError}
+                action={
+                  <Button
+                    size="small"
+                    onClick={() => controller.retryPreview()}
+                    disabled={!!pending}
+                  >
+                    重试预览
+                  </Button>
+                }
+              />
+            )}
             {copy.preview.status === 'failed' && copy.preview.error && (
               <Alert type="error" showIcon title={copy.preview.error} />
             )}
@@ -597,8 +635,10 @@ export function EditWorkspaceSurface({
               preview={phone}
               loading={
                 !state.error &&
+                !state.previewError &&
                 copy.preview.status !== 'failed' &&
-                (pending === 'saving' ||
+                (state.recovering ||
+                  pending === 'saving' ||
                   copy.preview.status === 'building' ||
                   (!!url && displayedUrl !== url))
                   ? {
@@ -620,6 +660,12 @@ export function EditWorkspaceSurface({
                   width={width}
                   inspectorRef={inspector.frameRef}
                   onShown={onPreviewShown}
+                  onTimeout={(value) => controller.retryPreview(value)}
+                  stopped={
+                    !!state.previewError ||
+                    copy.preview.status === 'failed' ||
+                    copy.preview.status === 'idle'
+                  }
                 />
               </div>
             </PhonePreview>

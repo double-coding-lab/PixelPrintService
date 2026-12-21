@@ -1,3 +1,4 @@
+import { canRetryPreview, PREVIEW_BUILD_MS, PREVIEW_RETRIES, previewRead } from './previewRecovery';
 import { data, errorMessage, id } from './api';
 import type { FileInfo, Target } from './types';
 
@@ -9,6 +10,7 @@ export type SessionPreviewSummary = {
   fileRevision: number;
   validatedFileRevision?: number;
   waitingForFile?: string;
+  localRebuildRequired?: boolean;
   error?: { message: string; code?: string; file?: string; module?: string } | null;
 };
 export type SessionPreviewState = {
@@ -54,7 +56,7 @@ function preferredPreviewEntry(entries: string[]) {
   return conventional.length === 1 ? conventional[0] : entries.length === 1 ? entries[0] : '';
 }
 
-/** 文件变更合并 ensure，SSE 只读刷新；所有旧请求均隔离，不回写过期响应。 */
+/** 文件变更合并 ensure，SSE 先查状态，仅在本机缺缓存时补建；所有旧请求均隔离，不回写过期响应。 */
 export function watchSessionPreview({
   sessionId,
   entryPath,
@@ -81,6 +83,10 @@ export function watchSessionPreview({
   let revision = -1;
   let latestState: SessionPreviewState | null = null;
   let lookupEntry = entryPath;
+  let failures = 0;
+  let buildingSince = 0;
+  let rebuilding: string | undefined;
+  let stopped = false;
 
   /** 清理待执行查询并取消网络请求，服务端幂等构建不受客户端取消影响。 */
   function cancel() {
@@ -94,6 +100,13 @@ export function watchSessionPreview({
   /** 仅接受当前文件修订，保留已有成功结果直到新页面可用。 */
   function publish(state: SessionPreviewState) {
     if (state.fileRevision < revision) return;
+    if (
+      !previewBuilding(state) ||
+      state.current?.status === 'waiting_files' ||
+      latestState?.current?.previewId !== state.current?.previewId
+    )
+      buildingSince = 0;
+    if (!state.current?.localRebuildRequired) rebuilding = undefined;
     revision = state.fileRevision;
     latestState = state;
     onState(state);
@@ -105,90 +118,105 @@ export function watchSessionPreview({
     timer = undefined;
     const active = new AbortController();
     controller = active;
+    let retryDelay = 0;
+    const query = (url: string, init?: RequestInit) =>
+      previewRead(active.signal, (signal) =>
+        request<SessionPreviewState>(url, { ...init, signal }),
+      );
     try {
-      if (ensure) {
-        /** 先纯查入口：已有选择或唯一推荐页面自动构建，真实页面歧义留给用户。 */
-        const discovered = await request<SessionPreviewState>(
-          `${path}${entryPath ? `?entryPath=${encodeURIComponent(entryPath)}` : ''}`,
-          { signal: active.signal },
-        );
-        if (disposed || active.signal.aborted) return;
-        publish(discovered);
+      const entry = ensure ? entryPath : lookupEntry;
+      const discovered = await query(
+        path + (entry ? '?entryPath=' + encodeURIComponent(entry) : ''),
+      );
+      if (disposed || active.signal.aborted || discovered.fileRevision < revision) return;
+      publish(discovered);
+      const current = discovered.current;
+      // GET 只报告本机缓存缺失。每次缺失只补发一次幂等创建，后续通知仍只查询。
+      const missing = current?.localRebuildRequired && current.previewId !== rebuilding;
+      if (ensure || missing) {
         const candidate =
           entryPath ||
-          discovered.current?.entryPath ||
+          current?.entryPath ||
           discovered.lastReady?.entryPath ||
           preferredPreviewEntry(discovered.entries);
         lookupEntry = discovered.entries.includes(candidate) ? candidate : '';
-        const ready = discovered.current;
-        if (
-          ready?.status === 'ready' &&
-          ready.entryPath === lookupEntry &&
-          (ready.validatedFileRevision ?? ready.fileRevision) === discovered.fileRevision
-        ) {
-          ensuring = false;
-          return;
-        }
-        if (!lookupEntry) {
-          ensuring = false;
-          return;
+        const valid =
+          current?.status === 'ready' &&
+          current.entryPath === lookupEntry &&
+          (current.validatedFileRevision ?? current.fileRevision) === discovered.fileRevision;
+        if (lookupEntry && !valid) {
+          const state = await query(path, {
+            method: 'POST',
+            body: JSON.stringify({ entryPath: lookupEntry, ...(retry ? { retry: true } : {}) }),
+          });
+          if (disposed || active.signal.aborted) return;
+          if (state.current?.localRebuildRequired) rebuilding = state.current.previewId;
+          publish(state);
         }
       }
-      const state = await request<SessionPreviewState>(
-        ensure
-          ? path
-          : `${path}${lookupEntry ? `?entryPath=${encodeURIComponent(lookupEntry)}` : ''}`,
-        ensure
-          ? {
-              method: 'POST',
-              body: JSON.stringify({
-                ...(lookupEntry ? { entryPath: lookupEntry } : {}),
-                ...(retry ? { retry: true } : {}),
-              }),
-              signal: active.signal,
-            }
-          : { signal: active.signal },
-      );
-      if (disposed || active.signal.aborted) return;
-      ensuring = false;
-      publish(state);
+      failures = 0;
     } catch (reason) {
-      if (!disposed && !active.signal.aborted) {
-        ensuring = false;
+      if (disposed || active.signal.aborted) return;
+      if (
+        (ensure || previewBuilding(latestState)) &&
+        canRetryPreview(reason) &&
+        failures < PREVIEW_RETRIES
+      )
+        retryDelay = 1000 * 2 ** failures++;
+      else {
+        stopped = true;
         onError(errorMessage(reason));
       }
     } finally {
       if (!disposed && !active.signal.aborted && controller === active) {
         controller = undefined;
         ensuring = false;
-        if (refreshPending) {
-          refreshPending = false;
-          void read(false);
-        } else if (previewBuilding(latestState)) {
-          timer = schedule(() => void read(false), 5000);
+        if (previewBuilding(latestState) && latestState?.current?.status !== 'waiting_files') {
+          buildingSince ||= Date.now();
+          if (Date.now() - buildingSince >= PREVIEW_BUILD_MS) {
+            stopped = true;
+            onError('预览构建等待超时，请点击刷新重试');
+          }
+        }
+        if (!stopped) {
+          if (retryDelay) {
+            ensuring = true;
+            timer = schedule(() => void read(ensure, retry), retryDelay);
+          } else if (refreshPending) {
+            refreshPending = false;
+            void read(false);
+          } else if (previewBuilding(latestState)) {
+            timer = schedule(() => void read(false), 5000);
+          }
         }
       }
     }
+  }
+
+  function restart() {
+    cancel();
+    stopped = false;
+    failures = buildingSince = 0;
+    rebuilding = undefined;
+    ensuring = true;
   }
 
   return {
     /** 新修订立即取消旧查询，稳定 800ms 后确保最新输入。 */
     ensure() {
       if (disposed) return;
-      cancel();
-      ensuring = true;
+      restart();
       timer = schedule(() => void read(true), 800);
     },
-    /** 只有用户显式刷新才重试失败记录；实时通知继续保持纯查询。 */
+    /** 只有用户显式刷新才重试失败记录；自动恢复不重排失败任务。 */
     retry() {
       if (disposed) return;
-      cancel();
-      ensuring = true;
+      restart();
       void read(true, true);
     },
     /** 通知合并为当前请求后的纯查询，慢请求与 ensure 均不被重复通知打断。 */
     refresh() {
-      if (disposed) return;
+      if (disposed || stopped) return;
       if (ensuring || controller) {
         refreshPending = true;
         return;

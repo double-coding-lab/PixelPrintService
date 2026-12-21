@@ -78,8 +78,7 @@ function state(status: string, revision = 2): SessionPreviewState {
 
 /** 冲刷异步请求的 promise continuation。 */
 async function flush() {
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 test('显式刷新携带 retry 标识，实时通知和普通 ensure 不重试失败轮次', async () => {

@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 52
+revision: 53
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -176,7 +176,10 @@ RN Web兼容说明图标位于工具栏最左侧，其余预览操作靠右排�
 
 ## 预览自动交接与颜色证据
 
-- 会话预览在查询未返回时合并新的刷新通知，完成后补查；轮询按构建状态继续，查询完成释放请求状态，自动取得就绪票据并交接 iframe。会话、入口和预览标识共同隔离迟到票据与旧 load 回调。
+- 会话预览合并查询期间的通知。GET 报告 `localRebuildRequired` 时，按当前入口补发一次幂等 POST，随后只查询进度。手动刷新才携带 `retry:true`。取票遇到 409 时复查缓存状态。
+- 在线编辑在取票后经过剩余有效期的 80% 时 GET 当前副本，缓存缺失交给服务端 CAS 重建。仅接收同副本、同修订的预览字段，保留未保存正文、入口和基线。副本固定到期时提示保留代码。
+- 会话和编辑预览的状态读取、取票与新 iframe 加载各限 15 秒，临时故障最多自动重试两次。新帧需同时收到 load 和对应沙箱的审查脚本就绪消息，错误页不替换旧画面。持续构建等待上限 3 分钟，等待生成文件单独提示。耗尽后显示原因和重试入口。
+- 回归见 `test/previewRecovery.test.ts`、`test/previewLoadingBrowser.test.ts` 和 `test/sessionPreviewLoadingBrowser.test.ts`。
 - inspect_preview 等待对应修订的构建就绪再截图，页面 loading 属于展示层状态，不能单独证明截图取到了旧代码。验收需核对入口、fileRevision、实际截图及断言结果。
 - layoutChecks 可对唯一可见文字元素声明严格六位十六进制 color；同次截图返回规范化计算颜色、匹配结果及有界失败信息。颜色不匹配保留交付缺口，后续相同入口、选择器、预期颜色的真实通过回执清除该缺口；几何检查、聚焦截图和真实交互合同保留。
 

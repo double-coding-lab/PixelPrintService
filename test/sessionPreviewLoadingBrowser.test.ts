@@ -1,3 +1,4 @@
+import { injectPreviewInspector } from '../src/functions/d2c/preview/inspector';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -69,6 +70,7 @@ test(
     let revision = 1;
     let status = 'building';
     let posts = 0;
+    let ticketAttempts = 0;
     let slow = false;
     let releaseTicket: (() => void) | undefined;
     let releaseFrame: (() => void) | undefined;
@@ -89,6 +91,13 @@ test(
       let value: unknown;
       if (url.pathname.endsWith('/ticket')) {
         const previewId = url.pathname.split('/').at(-2);
+        if (previewId === 'p6' && ++ticketAttempts === 1) {
+          await route.fulfill({
+            status: 409,
+            json: { success: false, resultMessage: '缓存重建中' },
+          });
+          return;
+        }
         if (previewId === 'p5')
           await new Promise<void>((resolve) => {
             releaseTicket = resolve;
@@ -116,7 +125,14 @@ test(
           releaseFrame = resolve;
         });
       await route
-        .fulfill({ contentType: 'text/html', body: '<h1>Preview loaded</h1>' })
+        .fulfill({
+          contentType: 'text/html',
+          body: injectPreviewInspector(
+            Buffer.from('<h1>Preview loaded</h1>'),
+            new URL(route.request().url()).origin,
+            'fixture',
+          ),
+        })
         .catch(() => {});
     });
     const address = server.address();
@@ -204,6 +220,7 @@ test(
     await page.waitForTimeout(100);
     assert.match((await page.locator('iframe').getAttribute('src')) ?? '', /\/p6\//);
     assert.equal(await page.locator('.session-preview-body').getAttribute('aria-busy'), 'false');
+    assert.equal(ticketAttempts, 2);
     assert.equal(posts, 2, '已就绪修订直接复用，不额外POST');
   },
 );

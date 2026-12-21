@@ -1,3 +1,4 @@
+import { injectPreviewInspector } from '../src/functions/d2c/preview/inspector';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
@@ -76,8 +77,13 @@ test(
               namespace: 'fixture',
             }));
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-              contents: 'export default function Editor(){return null}',
+              contents: `import React from 'react';
+                export default function Editor({files,path,onChange}) {
+                  return React.createElement('textarea',{value:files.find(f=>f.path===path).content,
+                    onChange:event=>onChange(path,event.target.value)});
+                }`,
               loader: 'js',
+              resolveDir: root,
             }));
           },
         },
@@ -119,6 +125,8 @@ test(
     });
     let editEntry = entries[0];
     let editBuilding = false;
+    let editorFrames = 0;
+    let editorWrites = 0;
     const preview = (entryPath: string, status = 'ready') => ({
       previewId: entryPath === entries[1] ? 'pB' : 'pA',
       versionId: 'version',
@@ -169,6 +177,7 @@ test(
         };
       } else if (url.pathname.includes('/edit')) {
         if (request.method() === 'PUT') {
+          editorWrites++;
           await phase.lookup.wait();
           editEntry = entry;
           editBuilding = true;
@@ -201,7 +210,18 @@ test(
     await page.route('**/H5_Preview/**', async (route: any) => {
       const next = route.request().url().includes('/pB/');
       if (next) await phase.frame.wait();
-      await route.fulfill({ contentType: 'text/html', body: `<h1>页面 ${next ? 'B' : 'A'}</h1>` });
+      if (next && mode === 'editor' && ++editorFrames === 1) {
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'cache miss' });
+        return;
+      }
+      await route.fulfill({
+        contentType: 'text/html',
+        body: injectPreviewInspector(
+          Buffer.from(`<h1>页面 ${next ? 'B' : 'A'}</h1>`),
+          new URL(route.request().url()).origin,
+          'fixture',
+        ),
+      });
     });
     await page.goto(`http://127.0.0.1:${address.port}`);
     for (const kind of ['session', 'version', 'editor']) {
@@ -281,7 +301,17 @@ test(
       if (kind === 'session') {
         assert.equal(await page.locator(`iframe[title="${currentFrame}"]`).count(), 1);
       }
+      if (kind === 'editor') await page.locator('textarea').fill('unsaved during recovery');
       phase.frame.release();
+      if (kind === 'editor') {
+        await page.waitForTimeout(250);
+        assert.equal(await overlay.isVisible(), true);
+        assert.equal(await page.locator('iframe[src*="/pA/"]').count(), 1);
+        await overlay.waitFor({ state: 'detached', timeout: 25000 });
+        assert.equal(editorFrames, 2);
+        assert.equal(editorWrites, 1);
+        assert.equal(await page.locator('textarea').inputValue(), 'unsaved during recovery');
+      }
       await overlay.waitFor({ state: 'detached' });
       assert.equal(await page.locator('.phone-preview-stage').getAttribute('inert'), null);
       assert.equal(await page.locator('iframe').count(), 1);

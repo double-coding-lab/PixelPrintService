@@ -1,3 +1,4 @@
+import { canRetryPreview, PREVIEW_BUILD_MS, PREVIEW_RETRIES, previewRead } from './previewRecovery';
 import type { EditImageResource } from '../../../src/functions/d2c/edit/imageResources';
 import { data, errorMessage, id } from './api';
 import type { PersonalWork } from './sharing';
@@ -31,6 +32,8 @@ export type EditState = {
   savedWork?: PersonalWork;
   librarySaved?: boolean;
   error: string;
+  previewError?: string;
+  recovering?: boolean;
   applyPhase?: 'pausing' | 'writing' | 'resuming';
   resumePending?: boolean;
 };
@@ -127,6 +130,8 @@ export class EditWorkspaceController {
   private readonly root: string;
   private resumeRun: { runId: string; clientRequestId: string } | null = null;
   private applied = false;
+  private frameRetries = 0;
+  private buildingSince = 0;
 
   constructor(
     sessionId: string,
@@ -162,19 +167,39 @@ export class EditWorkspaceController {
     void this.request(`${this.root}/${id(editId)}`, { method: 'DELETE' }).catch(() => {});
   }
 
-  /** 仅 building 时每半秒读取一次；poll 永远不接管本地 files 和 entryPath。 */
-  private poll(delay = 500) {
+  /** 构建中短轮询，完成后仅在票据到期前续签。副本本身的固定期限不延长。 */
+  private poll(delay = 500, failures = 0, force = false) {
     this.stopPolling();
     const copy = this.state.copy;
-    if (!this.active || !copy || copy.preview.status !== 'building') return;
+    if (!this.active || !copy || this.applied || this.state.pending) return;
+    const { preview } = copy;
+    if (preview.status === 'building') {
+      this.buildingSince ||= Date.now();
+      if (Date.now() - this.buildingSince >= PREVIEW_BUILD_MS) {
+        this.previewFailed('预览构建等待超时，请重试');
+        return;
+      }
+    } else if (!force) {
+      this.buildingSince = 0;
+      if (preview.status !== 'ready' || !preview.expiresAt) return;
+      const remaining = Date.parse(preview.expiresAt) - Date.now();
+      if (Date.parse(preview.expiresAt) >= Date.parse(copy.expiresAt)) {
+        this.timer = setTimeout(
+          () => this.previewFailed('编辑副本已过期，请先复制保留未保存的代码'),
+          Math.max(0, remaining),
+        );
+        return;
+      }
+      delay = Math.max(0, remaining * 0.8);
+    }
     const generation = this.generation;
     this.timer = setTimeout(async () => {
       const controller = new AbortController();
       this.read = controller;
       try {
-        const value = await this.request<EditCopy>(`${this.root}/${id(copy.editId)}`, {
-          signal: controller.signal,
-        });
+        const value = await previewRead(controller.signal, (signal) =>
+          this.request<EditCopy>(`${this.root}/${id(copy.editId)}`, { signal }),
+        );
         if (
           !this.active ||
           generation !== this.generation ||
@@ -182,13 +207,57 @@ export class EditWorkspaceController {
           this.state.copy?.revision !== copy.revision
         )
           return;
-        this.update({ copy: { ...this.state.copy, preview: value.preview } });
+        if (value.editId !== copy.editId || value.revision !== copy.revision) {
+          this.previewFailed('编辑副本已变更，请先保留本地修改');
+          return;
+        }
+        if (value.preview.status === 'ready' && value.preview.expiresAt && !editPreviewUrl(value))
+          throw new Error('预览票据无效或已到期');
+        // GET 只合并预览，编辑器内的正文、当前选择和保存基线完全由用户操作管理。
+        this.update({
+          copy: { ...this.state.copy, preview: value.preview },
+          previewError: '',
+          recovering: false,
+        });
         this.poll();
       } catch (reason) {
-        if (this.active && generation === this.generation && !controller.signal.aborted)
-          this.update({ error: errorMessage(reason) });
+        if (!this.active || generation !== this.generation || controller.signal.aborted) return;
+        if (canRetryPreview(reason) && failures < PREVIEW_RETRIES)
+          this.poll(1000 * 2 ** failures, failures + 1, true);
+        else this.previewFailed(errorMessage(reason));
       }
     }, delay);
+  }
+
+  private previewFailed(message: string) {
+    this.stopPolling();
+    this.update({ previewError: message, recovering: false });
+  }
+
+  /** 仅重读当前修订，服务端发现缓存丢失时通过 CAS 重建。 */
+  retryPreview(timedOutUrl?: string) {
+    const { copy, pending } = this.state;
+    if (!this.active || !copy || this.applied) return;
+    if (pending) {
+      if (timedOutUrl === copy.preview.url) this.previewFailed('预览页面加载超时，请稍后重试');
+      return;
+    }
+    if (timedOutUrl) {
+      if (copy.preview.url !== timedOutUrl) return;
+      if (++this.frameRetries > PREVIEW_RETRIES) {
+        this.previewFailed('预览页面加载超时，请检查网络后重试');
+        return;
+      }
+    } else {
+      this.frameRetries = 0;
+      this.buildingSince = 0;
+    }
+    this.update({ previewError: '', recovering: true });
+    this.poll(0, 0, true);
+  }
+
+  previewShown(url: string) {
+    if (this.state.copy?.preview.url === url) this.frameRetries = 0;
   }
 
   /** 每次进入新 POST；不取消创建请求，以便退出后收到 editId 时立即 DELETE。 */
@@ -197,6 +266,7 @@ export class EditWorkspaceController {
     this.active = true;
     this.resumeRun = null;
     this.applied = false;
+    this.frameRetries = this.buildingSince = 0;
     const generation = ++this.generation;
     this.update({
       copy: null,
@@ -204,6 +274,8 @@ export class EditWorkspaceController {
       files: [],
       entryPath: null,
       pending: 'opening',
+      previewError: '',
+      recovering: false,
       error: '',
       resumePending: false,
       applyPhase: undefined,
@@ -263,7 +335,8 @@ export class EditWorkspaceController {
     const generation = this.generation;
     const controller = new AbortController();
     this.write = controller;
-    this.update({ pending: 'saving', error: '' });
+    this.frameRetries = this.buildingSince = 0;
+    this.update({ pending: 'saving', error: '', previewError: '', recovering: false });
     try {
       const originals = new Map(copy.files.map((file) => [file.path, file.content]));
       const changed = files.filter((file) => originals.get(file.path) !== file.content);
@@ -280,6 +353,7 @@ export class EditWorkspaceController {
       if (!this.active || generation !== this.generation || controller.signal.aborted) return false;
       this.update({
         copy: value,
+        previewError: '',
         pending: null,
         files: this.state.files === files ? value.files : this.state.files,
         entryPath: this.state.entryPath === entryPath ? value.entryPath : this.state.entryPath,
@@ -316,7 +390,7 @@ export class EditWorkspaceController {
     const controller = new AbortController();
     this.write = controller;
     this.stopPolling();
-    this.update({ pending: 'library', error: '' });
+    this.update({ pending: 'library', error: '', recovering: false });
     try {
       const work = await this.request<PersonalWork>(`${this.root}/${id(copy.editId)}/save`, {
         method: 'POST',
@@ -362,7 +436,7 @@ export class EditWorkspaceController {
     const controller = new AbortController();
     this.write = controller;
     this.stopPolling();
-    this.update({ pending: 'applying', error: '' });
+    this.update({ pending: 'applying', error: '', recovering: false });
     try {
       if (!this.applied) {
         const runId = await pauseForEdit(

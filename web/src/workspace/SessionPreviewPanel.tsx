@@ -1,3 +1,9 @@
+import {
+  canRetryPreview,
+  PREVIEW_RETRIES,
+  previewRead,
+  usePreviewHandoff,
+} from './previewRecovery';
 import PandaLoading from '../components/PandaLoading';
 import PhonePreview, {
   PhonePreviewButton,
@@ -32,12 +38,14 @@ export function SessionPreviewFrames({
   width,
   onReady,
   inspectorRef,
+  incomingRef,
 }: {
   shown: Frame | null;
   incoming: Frame | null;
   width: string | number;
   onReady: (frame: Frame) => void;
   inspectorRef?: React.Ref<HTMLIFrameElement>;
+  incomingRef?: React.Ref<HTMLIFrameElement>;
 }) {
   return (
     <div className="session-preview-frames">
@@ -49,7 +57,7 @@ export function SessionPreviewFrames({
         .map((frame) => (
           <iframe
             key={frame.url}
-            ref={frame.url === shown?.url ? inspectorRef : undefined}
+            ref={frame.url === shown?.url ? inspectorRef : incomingRef}
             title={frame.url === shown?.url ? '当前会话浏览器预览' : '正在加载新版预览'}
             className={frame.url === shown?.url ? '' : 'session-preview-incoming'}
             aria-hidden={frame.url !== shown?.url}
@@ -90,7 +98,10 @@ export default function SessionPreviewPanel({
   const fileKey = files ? previewFileKey(files) : undefined;
   const [state, setState] = useState<SessionPreviewState | null>(null);
   const [observedEntry, setObservedEntry] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [queryError, setError] = useState('');
+  const [frameError, setFrameError] = useState('');
+  const error = queryError || frameError;
+  const frameFailures = useRef(0);
   const [retry, setRetry] = useState(0);
   const [ticketRetry, setTicketRetry] = useState(0);
   const [shownFrame, setShown] = useState<SessionFrame | null>(null);
@@ -153,7 +164,27 @@ export default function SessionPreviewPanel({
   }, [previewRevision]);
 
   useEffect(() => {
-    if (!ready) return;
+    frameFailures.current = 0;
+    setFrameError('');
+  }, [frameKey]);
+
+  const handoff = usePreviewHandoff(
+    incoming?.url,
+    () => {
+      if (!incoming || incoming !== latestFrame.current.incoming) return;
+      frameFailures.current = 0;
+      setShown(incoming);
+      setIncoming(null);
+    },
+    () => {
+      setIncoming(null);
+      if (++frameFailures.current <= PREVIEW_RETRIES) setTicketRetry((value) => value + 1);
+      else setFrameError('预览页面加载超时，请点击刷新重试');
+    },
+  );
+
+  useEffect(() => {
+    if (!ready || frameError) return;
     if (
       shown?.preview.entryPath === ready.entryPath &&
       shown.preview.fileRevision > ready.fileRevision
@@ -161,13 +192,18 @@ export default function SessionPreviewPanel({
       return;
     const controller = new AbortController();
     let renewal: ReturnType<typeof setTimeout>;
-    data<{ url: string; expiresAt: string }>(`/previews/${id(ready.previewId)}/ticket`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-      signal: controller.signal,
-    })
-      .then((ticket) => {
-        if (controller.signal.aborted || latestFrame.current.key !== frameKey) return;
+    let failures = 0;
+    const current = () => !controller.signal.aborted && latestFrame.current.key === frameKey;
+    const issue = async () => {
+      try {
+        const ticket = await previewRead(controller.signal, (signal) =>
+          data<{ url: string; expiresAt: string }>(`/previews/${id(ready.previewId)}/ticket`, {
+            method: 'POST',
+            body: '{}',
+            signal,
+          }),
+        );
+        if (!current()) return;
         if (!validPreviewTicket(ticket, ready.previewId, ready.target))
           throw new Error('预览票据无效或已到期');
         if (ticket.url === shown?.url) {
@@ -178,17 +214,22 @@ export default function SessionPreviewPanel({
           () => setTicketRetry((value) => value + 1),
           Math.max(1000, (Date.parse(ticket.expiresAt) - Date.now()) * 0.8),
         );
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted && latestFrame.current.key === frameKey)
-          setError(errorMessage(reason));
-      });
+      } catch (reason) {
+        if (!current()) return;
+        const miss = (reason as { status?: number })?.status === 409;
+        if (failures < PREVIEW_RETRIES && (miss || canRetryPreview(reason))) {
+          if (miss) watcher.current?.refresh();
+          renewal = setTimeout(issue, 1000 * 2 ** failures++);
+        } else setFrameError(errorMessage(reason));
+      }
+    };
+    void issue();
     return () => {
       controller.abort();
       clearTimeout(renewal);
       setIncoming(null);
     };
-  }, [sessionId, selectedEntry, ready?.previewId, ticketRetry]);
+  }, [frameKey, ticketRetry, frameError]);
 
   const entrySelector = !!state && (state.entries.length > 1 || !!selectedEntry) && (
     <label className="session-entry-select">
@@ -238,6 +279,9 @@ export default function SessionPreviewPanel({
               icon={<Icon name="refresh" />}
               size="small"
               onClick={() => {
+                frameFailures.current = 0;
+                setFrameError('');
+                setError('');
                 setRetry((value) => value + 1);
                 setTicketRetry((value) => value + 1);
               }}
@@ -311,11 +355,9 @@ export default function SessionPreviewPanel({
               shown={shown}
               incoming={incoming}
               width={width}
+              incomingRef={handoff.frame}
               onReady={(frame) => {
-                // 旧 DOM 的已排队 load 回调只能交接当前候选批次。
-                if (frame !== latestFrame.current.incoming) return;
-                setShown(latestFrame.current.incoming);
-                setIncoming(null);
+                if (frame === latestFrame.current.incoming) handoff.onLoad();
               }}
             />
           </PhonePreview>
