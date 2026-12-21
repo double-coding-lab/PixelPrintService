@@ -430,3 +430,30 @@ test(
     ]);
   },
 );
+
+test(
+  '真实 Chromium：坐席区域 320px 容器内触摸滑动 350px 内容',
+  { skip: !browser, timeout: 45000 },
+  async () => {
+    const { interactionStateEvidence, satisfiesInteractionPlan } = await import(
+      '../src/functions/d2c/run/agent/incrementalVerification'
+    );
+    const text = 'r-1o8lg7c 这个区域可以左右滑动';
+    const actions: PreviewInspectionOptions['actions'] = [
+      { type: 'expect', selector: '#seat', state: 'scrollLeft', max: 0 },
+      { type: 'swipe', selector: '#seat', deltaX: -110, deltaY: 0, pointer: 'touch' },
+      { type: 'expect', selector: '#seat', state: 'scrollLeft', min: 1, max: 30 },
+    ];
+    const result = await runLocalPreviewCapture(
+      fixture(
+        `
+ document.body.innerHTML='<div style="height:600px;overflow-y:auto"><div id="seat" style="width:320px;overflow-x:auto"><div style="width:350px;height:80px">席位</div></div><div style="height:900px"></div></div>';
+ `,
+        { focusSelector: '#seat', actions },
+      ),
+    );
+    assert.equal(result.interaction?.passed, true, JSON.stringify(result.interaction));
+    assert.equal(satisfiesInteractionPlan(text, actions), true);
+    assert.equal(interactionStateEvidence(text, actions, result.interaction?.steps), true);
+  },
+);

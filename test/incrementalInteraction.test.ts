@@ -43,6 +43,11 @@ test('已有源码交互修改单独分类，首次生成和解释不套用交�
 /** 使用原生图/持久检查点及合成模型，测试验收收敛而不访问网关。 */
 async function scenario(
   kind:
+    | 'horizontal-stalled'
+    | 'horizontal-pass'
+    | 'summary-after-failure'
+    | 'planner-timeout'
+    | 'planner-cutoff'
     | 'pass'
     | 'fail'
     | 'no-actions'
@@ -73,17 +78,61 @@ async function scenario(
   ];
   let editAttempts = 0;
   const editScenario = ['edit-baseline', 'edit-conflict', 'simple-edit'].includes(kind);
-  const requestText =
-    kind === 'visual' || (editScenario && kind !== 'simple-edit')
+  const requestText = kind.startsWith('horizontal-')
+    ? 'r-1o8lg7c 这个区域可以左右滑动'
+    : kind === 'visual' || (editScenario && kind !== 'simple-edit')
       ? '点击名字，保持原有样式不变'
       : '点击名字';
   const sha = () => createHash('sha256').update(sourceText).digest('hex');
   const model = new FakeToolCallingModel();
   model.bindTools = () => model;
-  model._generate = async () => {
+  model._generate = async (_messages, options) => {
     calls++;
     const tool = (name: string, args: Record<string, unknown>) =>
       new AIMessage({ content: '', tool_calls: [{ id: `tool-${calls}`, name, args }] });
+    if (kind === 'planner-timeout') {
+      if (calls === 2) {
+        const signal = options?.signal;
+        assert.ok(signal);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 500);
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+        assert.fail('补验截止信号没有到达模型');
+      }
+      const message = new AIMessage('完成');
+      return { generations: [{ text: message.text, message }] };
+    }
+    if (kind === 'planner-cutoff') {
+      assert.equal(
+        _messages.some((message) => message.text === '历史设计稿'),
+        calls === 1,
+      );
+      assert.ok(_messages.some((message) => message.text === requestText));
+      const message = new AIMessage({
+        content: '完成',
+        response_metadata: calls === 1 ? {} : { finish_reason: 'length' },
+      });
+      return { generations: [{ text: message.text, message }] };
+    }
+    if (kind === 'summary-after-failure' || kind.startsWith('horizontal-')) {
+      const message =
+        kind === 'summary-after-failure'
+          ? calls === 1
+            ? tool('inspect_preview', { actions })
+            : new AIMessage('已经完成')
+          : calls % 2
+            ? tool('write_file', { path: 'page.tsx', content: 'repair-' + calls })
+            : tool('inspect_preview', { actions: horizontal });
+      return { generations: [{ text: message.text, message }] };
+    }
     if (kind === 'entry-read' && [3, 5, 7].includes(calls)) {
       const message = tool('read_file', { path: 'page.tsx', offset: calls - 3, length: 1 });
       return { generations: [{ text: '', message }] };
@@ -219,7 +268,13 @@ async function scenario(
         inspections++;
         if (kind === 'edit-conflict' && inspections === 1) sourceText = 'concurrent-change';
         const passed =
-          !['fail', 'edit-conflict', 'alternating-reads', 'entry-read'].includes(kind) &&
+          ![
+            'summary-after-failure',
+            'fail',
+            'edit-conflict',
+            'alternating-reads',
+            'entry-read',
+          ].includes(kind) &&
           (!['repair-progress', 'assertion-progress'].includes(kind) || inspections >= 4);
         return JSON.stringify({
           ok: true,
@@ -235,7 +290,13 @@ async function scenario(
             steps: options?.actions?.map((action, index) => ({
               type: action.type,
               observed:
-                action.type === 'expect' && action.state === 'text' ? action.text : undefined,
+                action.type === 'expect' && action.state === 'scrollLeft'
+                  ? kind === 'horizontal-pass' && index === 2
+                    ? 30
+                    : 0
+                  : action.type === 'expect' && action.state === 'text'
+                    ? action.text
+                    : undefined,
               passed: passed || (kind === 'assertion-progress' && inspections === 3 && index === 0),
             })),
           },
@@ -252,6 +313,13 @@ async function scenario(
   const finalIds: string[] = [];
   const input: Parameters<typeof runAgent>[0] = {
     model,
+    bootstrapHistory:
+      kind === 'planner-cutoff'
+        ? [
+            new HumanMessage({ id: 'previous', content: '历史设计稿' }),
+            new AIMessage({ id: 'previous-answer', content: '上轮已完成' }),
+          ]
+        : [],
     messages: [new HumanMessage({ id: 'request', content: requestText })],
     instructions: '仅修改已有页面的交互',
     onMessage: async (message) => {
@@ -673,5 +741,66 @@ test('失败后读取实际入口的新版本允许复验，换页读取同一�
   const f = await scenario('entry-read');
   assert.equal(f.inspections, 5);
   assert.equal(f.calls, 8);
+  assert.match(f.result.output, /尚未通过/);
+});
+
+const horizontal = [
+  { type: 'expect', selector: '#seat', state: 'scrollLeft', max: 0 },
+  { type: 'swipe', selector: '#seat', deltaX: -80, deltaY: 0 },
+  { type: 'expect', selector: '#seat', state: 'scrollLeft', min: 1 },
+];
+
+test('坐席区左右滑动只接受同一容器的横向手势与实际位移', async () => {
+  const text = 'r-1o8lg7c 这个区域可以左右滑动';
+  assert.equal(satisfiesInteractionPlan(text, horizontal), true);
+  assert.equal(
+    satisfiesInteractionPlan(text, [
+      horizontal[0],
+      { ...horizontal[1], deltaX: 0, deltaY: 80 },
+      horizontal[2],
+    ]),
+    false,
+  );
+  assert.equal(
+    satisfiesInteractionPlan(text, [
+      horizontal[0],
+      horizontal[1],
+      { ...horizontal[2], selector: '#other' },
+    ]),
+    false,
+  );
+  assert.equal(
+    satisfiesInteractionPlan(text, [
+      horizontal[0],
+      { type: 'scroll', selector: '#seat', x: 30, y: 0 },
+      horizontal[2],
+    ]),
+    false,
+  );
+  const ok = await scenario('horizontal-pass');
+  assert.equal(ok.inspections, 1);
+  assert.match(ok.result.output, /通过当前源码修订/);
+  const failed = await scenario('horizontal-stalled');
+  assert.equal(failed.inspections, 2);
+  assert.equal(failed.mutations, 2);
+  assert.equal(failed.calls, 4);
+  assert.match(failed.result.output, /尚未通过.*scrollLeft/s);
+});
+test('当前版本已有失败证据，输出总结后不再请求补验模型', async () => {
+  const f = await scenario('summary-after-failure');
+  assert.equal(f.calls, 2);
+  assert.match(f.result.output, /尚未通过/);
+});
+test('补验模型输出被截断时不重新规划', async () => {
+  const f = await scenario('planner-cutoff');
+  assert.equal(f.calls, 2);
+  assert.match(f.result.output, /尚未通过/);
+});
+
+test('独立补验超时会取消模型调用且保留未通过结论', async (t) => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms === 60_000 ? 50 : ms));
+  const f = await scenario('planner-timeout');
+  assert.equal(f.calls, 2);
   assert.match(f.result.output, /尚未通过/);
 });

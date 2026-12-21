@@ -5,6 +5,8 @@ import {
   incrementalVerificationStateSchema,
   interactionChange,
   interactionVerificationPrompt,
+  horizontalScrollPrompt,
+  plainHorizontalScroll,
   isInteractionSourceWrite,
 } from './incrementalVerification';
 import { previewInspectionOptionsSchema } from '../../preview/interaction';
@@ -1937,7 +1939,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       request = {
         ...request,
         systemMessage: request.systemMessage.concat(
-          `\n${followupExecutionPrompt}\n按需要选择验证：简单交互可直接修改后执行真实动作断言；用户明确要求保持外观时保存受影响区域的改前截图，改后同入口、视口、聚焦区域和初始状态对比。不要为获取基线重拉设计稿。历史参数省略和historical_source_reference/historical_resource_reference均是可回读视图，不能据此判断源码损坏。弹窗显隐用hidden/visible，表单用value/checked，页签或滚动用text/attribute/scrollLeft，断言同一对象的真实变化；body一直可见不能作为证据。点击居中和拖动途中切换仅在用户要求时验证，循环覆盖双向回环。工具成功或截图存在不表示视觉通过，缺少对比时明确说明。对相同输入重复失败及时交付未通过项，有实际进展时继续处理必要依赖，不按总工具次数机械终止。`,
+          `\n${followupExecutionPrompt}\n${plainHorizontalScroll(followup.text) ? horizontalScrollPrompt : ''}按需要选择验证：简单交互可直接修改后执行真实动作断言；用户明确要求保持外观时保存受影响区域的改前截图，改后同入口、视口、聚焦区域和初始状态对比。不要为获取基线重拉设计稿。历史参数省略和historical_source_reference/historical_resource_reference均是可回读视图，不能据此判断源码损坏。弹窗显隐用hidden/visible，表单用value/checked，页签或滚动用text/attribute/scrollLeft，断言同一对象的真实变化；body一直可见不能作为证据。点击居中和拖动途中切换仅在用户要求时验证，循环覆盖双向回环。工具成功或截图存在不表示视觉通过，缺少对比时明确说明。对相同输入重复失败及时交付未通过项，有实际进展时继续处理必要依赖，不按总工具次数机械终止。`,
         ),
       };
     }
@@ -2066,9 +2068,24 @@ export async function runAgent(input: AgentRunInput): Promise<{
         ],
       };
     }
-    if (interaction?.verificationOnly && !visualPair) {
+    const planningOnly = interaction?.verificationOnly && !visualPair;
+    if (planningOnly) {
+      // 补验只需要本轮需求、修改和工具回执。找不到完整轮次边界时保留原上下文。
+      const start = request.messages.findIndex(
+        (message) =>
+          HumanMessage.isInstance(message) &&
+          !!interaction.admissionId &&
+          message.id === interaction.admissionId,
+      );
       request = {
         ...request,
+        ...(start > 0
+          ? {
+              messages: request.messages.filter(
+                (message, index) => index >= start || SystemMessage.isInstance(message),
+              ),
+            }
+          : {}),
         tools: request.tools.filter((value) => 'name' in value && value.name === 'inspect_preview'),
         systemMessage: request.systemMessage.concat(`\n${interactionVerificationPrompt}`),
       };
@@ -2253,6 +2270,12 @@ export async function runAgent(input: AgentRunInput): Promise<{
     }
     let response: AIMessage;
     let retry: ModelRetryPlan | undefined;
+    // 补验只规划一次。独立截止信号传给模型，不中止整个会话或吞掉用户取消。
+    const planDeadline = planningOnly ? AbortSignal.timeout(60_000) : undefined;
+    const planIncomplete = async () => {
+      await closeStreams(true);
+      return new AIMessage('未能生成可执行的浏览器动作计划，本轮交互验收未完成。');
+    };
     let requestFailed = false;
     let requestError: unknown;
     try {
@@ -2260,15 +2283,17 @@ export async function runAgent(input: AgentRunInput): Promise<{
         input.specialist ?? 'generation',
         async () => {
           try {
-            return await handler(
-              streamId
-                ? {
-                    ...request,
-                    messages: modelMessages,
-                    model: selectedModel.withConfig({ metadata: { pixelprintStreamId: streamId } }),
-                  }
-                : { ...request, messages: modelMessages, model: selectedModel },
-            );
+            return await handler({
+              ...request,
+              messages: modelMessages,
+              model:
+                streamId || planDeadline
+                  ? selectedModel.withConfig({
+                      ...(streamId ? { metadata: { pixelprintStreamId: streamId } } : {}),
+                      ...(planDeadline ? { signal: AbortSignal.any([signal, planDeadline]) } : {}),
+                    })
+                  : selectedModel,
+            });
           } catch (error) {
             requestFailed = true;
             requestError = error;
@@ -2278,6 +2303,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         publishModelActivity,
         signal,
         (error) => {
+          if (planningOnly) return undefined;
           retry = turns < input.maxTurns ? modelRetryPlan(error, requestAttempts) : undefined;
           return retry;
         },
@@ -2291,9 +2317,16 @@ export async function runAgent(input: AgentRunInput): Promise<{
       );
     } catch (error) {
       await guard();
+      if (
+        planningOnly &&
+        requestFailed &&
+        (planDeadline?.aborted || modelRetryPlan(error, requestAttempts))
+      )
+        return planIncomplete();
       const status =
         error && typeof error === 'object' && 'status' in error ? error.status : undefined;
       if (
+        !planningOnly &&
         images.hasImages &&
         !visionRejected &&
         [400, 415, 422].includes(Number(status)) &&
@@ -2315,6 +2348,11 @@ export async function runAgent(input: AgentRunInput): Promise<{
     await guard();
     recordUsage(response);
     reasoningFinal = messageReasoningContent(response);
+    if (
+      planningOnly &&
+      (planDeadline?.aborted || response.response_metadata?.finish_reason === 'length')
+    )
+      return planIncomplete();
     if (response.response_metadata?.finish_reason === 'length') {
       await closeStreams(true);
       if (input.inspectDelivery && input.specialist) {
@@ -2372,6 +2410,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         )
       ) {
         await closeStreams(true);
+        if (planningOnly) return planIncomplete();
         if (repairAttempts >= 2) throw new Error('DEEP_MODEL_TOOL_ARGUMENTS_INVALID');
         return guardModelCall(
           {

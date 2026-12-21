@@ -25,6 +25,52 @@ export function isInteractionSourceWrite(call: { name: string; args: Record<stri
   );
 }
 
+/** 普通溢出滚动只验横向位移，复合手势继续使用完整交互规则。 */
+export function plainHorizontalScroll(text: string) {
+  return (
+    /(?:左右|横向|水平)(?:滑动|滚动)|(?:滑动|滚动).{0,5}(?:左右|横向|水平)/u.test(text) &&
+    !/循环|无限|轮播|回环|选中|切换|吸附|分页|居中|点击|拖动|拖拽|联动|弹窗|表单|纵向|上下|click|tap|loop|drag|infinite/iu.test(
+      text,
+    )
+  );
+}
+
+export const horizontalScrollPrompt =
+  '普通横向滚动只需一次 inspect_preview：对同一实际滚动容器依次 expect scrollLeft 初值、横向 touch swipe、expect scrollLeft 变化。不要用脚本设置初始偏移代替手势。未产生位移时针对原因修正一次，仍失败就说明缺口。';
+
+/** 每次滑动前后需要有同一容器的数值观测，静态初值、其他元素的变化均不算位移。 */
+function horizontalEvidence(actions: unknown[], steps?: unknown[]) {
+  const offsets = new Map<string, number>();
+  let target: string | undefined;
+  let moved = false;
+  for (const [index, item] of actions.entries()) {
+    const action = item as Record<string, unknown> | null;
+    if (!action || typeof action.selector !== 'string') return false;
+    const step = steps?.[index] as { type?: string; observed?: unknown } | undefined;
+    if (steps && step?.type !== action.type) return false;
+    if (action.type === 'swipe') {
+      if (
+        target ||
+        !offsets.has(action.selector) ||
+        !(Math.abs(Number(action.deltaX)) > Math.abs(Number(action.deltaY)))
+      )
+        return false;
+      target = action.selector;
+    } else if (action.type === 'expect') {
+      if (action.state !== 'scrollLeft') continue;
+      const value = steps ? step?.observed : index;
+      if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+      if (target === action.selector) {
+        if (offsets.get(target) === value) return false;
+        moved = true;
+        target = undefined;
+      }
+      offsets.set(action.selector, value);
+    } else return false;
+  }
+  return moved && !target;
+}
+
 export const interactionVerificationPrompt =
   '平台交互验收：按本次要求先用expect记录初始状态，再执行真实操作并断言同一对象发生预期变化。弹窗/面板打开关闭用hidden和visible，表单用value或checked，页签用text或attribute；不要用body可见或改默认值代替操作证据。点击居中用centered。拖动途中切换用同一swipe的during两处断言；循环覆盖双向及重复回环。本次单独调用inspect_preview验收最新修订。';
 
@@ -115,6 +161,7 @@ const checkpointSchema = z.object({
   seen: z.array(z.string()).default([]),
   inspections: z.number().int().nonnegative().default(0),
   repeatedFailures: z.number().int().nonnegative().optional(),
+  inspectedCurrentRevision: z.boolean().default(false),
   inspectedEntry: z.string().max(512).optional(),
   bestMatchedAssertions: z.number().int().nonnegative().default(0),
   reminders: z.number().int().nonnegative().default(0),
@@ -186,6 +233,7 @@ function midGestureEvidence(action: any, step: any) {
 /** 静态截图和未含断言的动作不能证明交互通过；循环任务需双向及重复边界操作。 */
 export function satisfiesInteractionPlan(text: string, actions: unknown) {
   if (!Array.isArray(actions) || !actions.length) return false;
+  if (plainHorizontalScroll(text)) return horizontalEvidence(actions);
   const records = actions.filter((value) => value && typeof value === 'object') as Record<
     string,
     unknown
@@ -231,6 +279,7 @@ export function satisfiesInteractionPlan(text: string, actions: unknown) {
 export function interactionStateEvidence(text: string, actions: unknown, steps: unknown) {
   if (!Array.isArray(actions) || !Array.isArray(steps) || actions.length !== steps.length)
     return false;
+  if (plainHorizontalScroll(text)) return horizontalEvidence(actions, steps);
   const histories = new Map<string, Array<string | number | boolean>>();
   let duringDrag = false;
   let moving = false,
@@ -398,6 +447,7 @@ export function createIncrementalVerificationMiddleware(input: {
             );
             if (changed) {
               current.sourceChanged = true;
+              current.inspectedCurrentRevision = false;
               current.passed = false;
               current.visualCandidate = undefined;
             }
@@ -443,6 +493,7 @@ export function createIncrementalVerificationMiddleware(input: {
           });
         if (mutated) {
           current.sourceChanged = true;
+          current.inspectedCurrentRevision = false;
           current.passed = false;
           current.visualCandidate = undefined;
         }
@@ -484,7 +535,7 @@ export function createIncrementalVerificationMiddleware(input: {
             );
             if (progress.length) {
               current.progress = [...current.progress, ...progress].slice(-256);
-              current.repeatedFailures = 0;
+              if (!plainHorizontalScroll(current.text)) current.repeatedFailures = 0;
               if (call.name !== 'read_file') current.bestMatchedAssertions = 0;
               current.sinceInspection = 0;
               current.verificationOnly = false;
@@ -529,6 +580,7 @@ export function createIncrementalVerificationMiddleware(input: {
               continue;
             }
             current.verificationOnly = false;
+            current.inspectedCurrentRevision = true;
             current.inspections++;
             current.sinceInspection = 0;
             current.inspectedEntry = undefined;
@@ -571,22 +623,33 @@ export function createIncrementalVerificationMiddleware(input: {
                 : [
                     report.ok !== true
                       ? '浏览器预览或动作执行不可用，请核对预览诊断。'
-                      : report.interaction?.passed !== true
-                        ? '实际浏览器动作或预期状态断言未通过，请核对工具返回的失败步骤。'
-                        : !validPlan ||
+                      : plainHorizontalScroll(current.text) &&
+                          (!validPlan ||
                             !interactionStateEvidence(
                               current.text,
                               call.args.actions,
-                              report.interaction.steps,
-                            )
-                          ? '缺少选中状态变化、点击居中、拖动途中切换或双向回环所要求的浏览器证据。'
-                          : '当前预览仍有运行错误、缺失图片或不完整的动作结果。',
+                              report.interaction?.steps,
+                            ))
+                        ? '未验证横向滑动前后同一滚动容器的 scrollLeft 变化。'
+                        : report.interaction?.passed !== true
+                          ? '实际浏览器动作或预期状态断言未通过，请核对工具返回的失败步骤。'
+                          : !validPlan ||
+                              !interactionStateEvidence(
+                                current.text,
+                                call.args.actions,
+                                report.interaction.steps,
+                              )
+                            ? '缺少选中状态变化、点击居中、拖动途中切换或双向回环所要求的浏览器证据。'
+                            : '当前预览仍有运行错误、缺失图片或不完整的动作结果。',
                   ];
             } catch {
               current.passed = false;
               current.problems = ['无法读取可信的浏览器动作验收结果。'];
             }
-            if (current.passed || matched > current.bestMatchedAssertions)
+            if (
+              current.passed ||
+              (!plainHorizontalScroll(current.text) && matched > current.bestMatchedAssertions)
+            )
               current.repeatedFailures = 0;
             if (!current.passed) current.repeatedFailures++;
             current.bestMatchedAssertions = Math.max(current.bestMatchedAssertions, matched);
@@ -625,8 +688,17 @@ export function createIncrementalVerificationMiddleware(input: {
           }
           return terminal(current);
         }
+        if (plainHorizontalScroll(current.text) && current.repeatedFailures >= 2)
+          return terminal({
+            ...current,
+            problems: [
+              ...current.problems,
+              '两次横向滑动检查均未通过，请在预览中确认实际滑动效果。',
+            ],
+          });
         if (current.repeatedFailures >= 3) return terminal(current);
         if (current.sinceInspection >= 8) {
+          if (current.inspectedCurrentRevision) return terminal(current);
           if (current.verificationOnly && !current.pendingInspection)
             return terminal({
               ...current,
@@ -680,7 +752,7 @@ export function createIncrementalVerificationMiddleware(input: {
           }
           return terminal(current);
         }
-        if (current.verificationOnly || current.reminders >= 1)
+        if (current.inspectedCurrentRevision || current.verificationOnly || current.reminders >= 1)
           return terminal({
             ...current,
             problems: current.problems.length
