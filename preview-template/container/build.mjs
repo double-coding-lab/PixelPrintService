@@ -1,3 +1,4 @@
+import { previewLinearGradient } from './linear-gradient.mjs';
 import { reactRuntime } from './reactRuntime.mjs';
 import { formatCompilerDiagnostic } from './diagnostics.mjs';
 import {
@@ -213,6 +214,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
             throw new Error('PREVIEW_MODULE_BOUNDARY');
         },
       },
+      previewLinearGradient(target),
       renderer,
       createPreviewSourceNodes(target, root),
       relativeStaticUrls(),

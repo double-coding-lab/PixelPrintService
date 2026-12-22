@@ -109,7 +109,7 @@ export interface GenerationTools {
       offset?: number;
       limit?: number;
     },
-    scope?: { figmaUrl: string | null },
+    scope?: { figmaUrl: string | null; blockOnly?: boolean },
   ): Promise<string>;
   /** scope仅由平台委派注入，模型工具不暴露此参数；merge始终完整验收。 */
   rules(

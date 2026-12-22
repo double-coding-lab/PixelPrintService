@@ -52,32 +52,7 @@ export async function persistDesignReference(input: {
   save: (relative: string, content: string, internal: boolean) => Promise<void>;
 }) {
   const paths = designReferencePaths(input.fileKey, input.nodeId);
-  const temporary = await resolveWorkspacePath(input.workspace, paths.temporary);
-  if (
-    typeof input.outputPath !== 'string' ||
-    ![temporary, path.resolve(input.workspace, paths.temporary)].includes(
-      path.resolve(input.outputPath),
-    )
-  )
-    throw new Error('DESIGN_REFERENCE_PATH_INVALID');
-  const handle = await fs.open(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let image: Buffer;
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 33 || stat.size > input.maxBytes)
-      throw new Error('DESIGN_REFERENCE_IMAGE_INVALID');
-    image = await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-  if (
-    image.length > input.maxBytes ||
-    !image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
-    image.toString('ascii', 12, 16) !== 'IHDR' ||
-    image.readUInt32BE(16) === 0 ||
-    image.readUInt32BE(20) === 0
-  )
-    throw new Error('DESIGN_REFERENCE_IMAGE_INVALID');
+  let image = await readDesignPng({ ...input, temporary: paths.temporary });
   let designLastModified: string | null = null;
   try {
     const cache = JSON.parse(
@@ -123,4 +98,40 @@ export async function persistDesignReference(input: {
     await fs.writeFile(destination, bytes, { mode: 0o600 });
   }
   return { ...metadata, metadataPath: paths.metadata };
+}
+
+/** Read only the exact PNG produced by the trusted screenshot command. */
+export async function readDesignPng(input: {
+  workspace: string;
+  temporary: string;
+  outputPath: unknown;
+  maxBytes: number;
+}) {
+  const temporary = await resolveWorkspacePath(input.workspace, input.temporary);
+  if (
+    typeof input.outputPath !== 'string' ||
+    ![temporary, path.resolve(input.workspace, input.temporary)].includes(
+      path.resolve(input.outputPath),
+    )
+  )
+    throw new Error('DESIGN_REFERENCE_PATH_INVALID');
+  const handle = await fs.open(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let image: Buffer;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 33 || stat.size > input.maxBytes)
+      throw new Error('DESIGN_REFERENCE_IMAGE_INVALID');
+    image = await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+  if (
+    image.length > input.maxBytes ||
+    !image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
+    image.toString('ascii', 12, 16) !== 'IHDR' ||
+    image.readUInt32BE(16) === 0 ||
+    image.readUInt32BE(20) === 0
+  )
+    throw new Error('DESIGN_REFERENCE_IMAGE_INVALID');
+  return image;
 }

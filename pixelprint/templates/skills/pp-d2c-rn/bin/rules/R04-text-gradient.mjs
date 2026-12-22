@@ -1,3 +1,4 @@
+import { findImageTagWithNodeId } from '../lib/rnTags.mjs';
 // R04 text-gradient(rn 版,语义变更——RN 无 background-clip:text,校验目标改为「退化正确性」)
 // 触发: TEXT 节点,fills 非空,末位可见 fill 是 GRADIENT_*/IMAGE
 // 期望(按 RN 特性退化表):
@@ -32,6 +33,7 @@ export function check({ cache, product, classMap }) {
     if (!lastVisible) continue;
     if (!GRADIENT_TYPES.has(lastVisible.type)) continue; // SOLID → R06
 
+    if ((product.jsx ?? []).some(({ content }) => findImageTagWithNodeId(content, ['Image', 'XImage', 'ImageBackground'], nodeId).length)) continue;
     const keys = classMap[nodeId] || [];
     if (keys.length === 0) continue; // 不可追溯 → R21
 

@@ -1,3 +1,4 @@
+import { planDesignPaint } from './designPaint';
 import {
   backgroundGeometry,
   backgroundGeometrySchema,
@@ -62,6 +63,7 @@ const checkpointSchema = z.object({
 
 /** 服务端切图直接调用入口；每张先保存资产再保存进度，失败不会把部分清单标记为完整缓存。 */
 export async function prepareSlices(options: {
+  target?: string;
   workspace: string;
   figmaUrl: string;
   baseUrl?: string;
@@ -192,6 +194,7 @@ export async function prepareSlices(options: {
     throw new ToolIssue(sliceNamesRequiredFeedback(needsNames), issue.failure);
   }
   const plan = planSlices(current.root, baseline, options.names);
+  const paint = planDesignPaint(current.root, options.target ?? 'h5', plan.items);
   total = plan.items.length + plan.missing.length;
   failed = plan.missing.length;
   const outDir = assertArtifactPath(
@@ -623,6 +626,7 @@ export async function prepareSlices(options: {
   ];
   const manifest = {
     design,
+    ...(paint.length ? { paint } : {}),
     currentEntriesVersion: 2,
     backgroundGeometryVersion: 1,
     history: { entries: history },

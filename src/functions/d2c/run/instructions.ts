@@ -1,3 +1,5 @@
+export const paintInstructions =
+  '逐块读取切图清单 paint，按 nodeId 核对原始 fills 和布局。渐变层及圆角容器保留 data-node-id。未标 bg/img 也须保留渐变蒙层、方向、色标位置和透明度，禁止取首色或删除蒙层。css 用 CSS 渐变，linear 在 RN 使用 react-native-linear-gradient 默认导出。slice 使用清单对应真实切图；isolate 仅分离装饰层，必要时单独导出，保留文字、按钮和交互。圆角 radii 顺序为左上、右上、右下、左下，按单位换算；背景与蒙层贴合四角，clip 时用内层 overflow:hidden，阴影和外悬角标留在外层。合并前对照区块截图核验底角。';
 import { platformImageInstructions } from './imagePolicy';
 import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
 
@@ -9,6 +11,8 @@ import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
  */
 export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl: string | null) {
   return [
+    paintInstructions,
+    '局部开发或修正时优先使用当前区块设计截图；未提供时用 figma(command=screenshot,nodeId=区块节点,scale=1) 查看，仅截相关区块，保留首次整页基准。',
     ...(target === 'h5'
       ? [
           'H5 背景定位：读取切图清单 background，x/y/width/height 已补偿裁透明边，按 unit.scale 换算一次。mount=parent 写父容器 background-position 和 background-size，保留实际尺寸及偏移。mount=overflow 用父容器 data-d2c-background-layer=背景节点ID 标记的绝对 ::before 装饰层，保留可见溢出。父容器尺寸由其自身设计盒确定。旧清单缺少背景几何时重新执行 prepare_slices。',

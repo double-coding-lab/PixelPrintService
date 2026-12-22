@@ -197,6 +197,21 @@ export function createSubagentTools(
     },
     async figma(command, args) {
       await assertDesign();
+      // UI may read only the delegated block at a fixed scale, never choose a file or replace the page baseline.
+      if (
+        role === 'ui' &&
+        command === 'screenshot' &&
+        nodeId &&
+        args.nodeId === nodeId &&
+        Object.keys(args).every((key) => key === 'nodeId' || key === 'scale') &&
+        (await design)
+      ) {
+        return tools.figma(
+          command,
+          { nodeId, scale: 1 },
+          { figmaUrl: (await design)!, blockOnly: true },
+        );
+      }
       if (
         !execution ||
         command !== 'inspect-node' ||

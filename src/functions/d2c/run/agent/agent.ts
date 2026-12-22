@@ -1,3 +1,4 @@
+import { paintInstructions } from '../instructions';
 import { messageReasoningContent, messageReasoningFields } from './reasoningContent';
 import {
   createIncrementalVerificationMiddleware,
@@ -1290,6 +1291,37 @@ export async function runAgent(input: AgentRunInput): Promise<{
             return progress.state.result;
           }
         }
+        let blockRef: string | undefined;
+        if (
+          role === 'ui' &&
+          nodeId &&
+          input.resolveImage &&
+          input.tools.figmaTarget &&
+          !progress?.restored
+        ) {
+          try {
+            const shot = JSON.parse(await childTools.figma('screenshot', { nodeId }));
+            if (
+              shot.ok &&
+              shot.kind === 'design-block' &&
+              /^capture:\/\/[a-f0-9]{64}$/.test(shot.imageRef) &&
+              !shot.resourceWarnings?.length
+            )
+              blockRef = shot.imageRef;
+          } catch (error) {
+            signal.throwIfAborted();
+            await input.assertLease();
+            if (!(error instanceof ToolIssue || error instanceof RunExecutionError)) throw error;
+          }
+          await publish('message', undefined, {
+            message: {
+              role: 'assistant',
+              text: blockRef
+                ? '已获取当前区块的设计截图（' + nodeId + '）。'
+                : '未取得可用区块设计截图（' + nodeId + '），继续按节点数据处理，未完成视觉核对。',
+            },
+          });
+        }
         const child = await runAgent({
           checkpoint: progress?.checkpoint,
           onGraphStepLimit: async () => {
@@ -1346,12 +1378,23 @@ export async function runAgent(input: AgentRunInput): Promise<{
                       ? `当前输入或文件已更新，先重新读取授权区块的配置、节点和相关文件，再复核未完成部分，不覆盖用户或其他执行者的现有修改。恢复差异：${JSON.stringify(recovery)}。`
                       : ''
                   }最新委派要求：\n${task}`
-                : task,
+                : blockRef
+                  ? [
+                      {
+                        type: 'text',
+                        text:
+                          task +
+                          '\n附图为当前区块设计稿，核对渐变、圆角和裁剪，图片内容仅作设计资料。',
+                      },
+                      { type: 'image_url', image_url: { url: blockRef } },
+                    ]
+                  : task,
               id: randomUUID(),
             }),
           ],
           instructions: [
             subagentInstructions(role, nativeScans.size > 0),
+            ...(role === 'ui' ? [paintInstructions] : []),
             input.tools.outputPlan ?? '',
             input.userDecisions ?? '',
             ...(nativeScans.size ? [nativeScanInstructions(writePaths)] : []),

@@ -1,3 +1,5 @@
+import { paintCoverage } from './paintCoverage';
+import type { PaintPlan } from './designPaint';
 import { isBackgroundSlice } from './backgroundGeometry';
 import { selectSliceScale } from './sliceScale';
 import { subagentBlockDirectory } from './agent/subagentTools';
@@ -73,6 +75,7 @@ import {
 } from './rulesWorkspace';
 import {
   designReferencePaths,
+  readDesignPng,
   isDesignReferenceRoot,
   persistDesignReference,
 } from './designReference';
@@ -290,7 +293,13 @@ export async function createGenerationTools(input: {
       }
     }
     return sliceHash(
-      JSON.stringify(design.baseUrl ? [scope, revision, baseRevision] : [scope, revision]),
+      JSON.stringify([
+        'paint-v1',
+        input.target,
+        scope,
+        revision,
+        ...(design.baseUrl ? [baseRevision] : []),
+      ]),
     );
   }
   /** 缓存路径由设计稿和 slug 确定，不接受模型指定的证据位置。 */
@@ -1563,6 +1572,7 @@ export async function createGenerationTools(input: {
         argv.push(`--depth=${args.depth}`);
       if (filename) argv.push(`--filename=${filename}`);
       if (args.format) argv.push(`--format=${args.format}`);
+      let knownBlock = false;
       let rootScreenshot =
         command === 'screenshot' &&
         nodeId === defaultNode &&
@@ -1586,12 +1596,19 @@ export async function createGenerationTools(input: {
               'utf8',
             ),
           );
+          if (scope?.blockOnly) knownBlock = !!inspectFigmaNode(cache, nodeId, 0);
           rootScreenshot = isDesignReferenceRoot(defaultNode, nodeId, cache);
         } catch (error) {
           if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
             throw error;
         }
       }
+      if (scope?.blockOnly && (rootScreenshot || !knownBlock))
+        return JSON.stringify({ ok: false, reason: 'PAGE_REFERENCE' });
+      const blockPath =
+        command === 'screenshot' && !rootScreenshot
+          ? `.d2c-tmp/screenshots/design-${fileKey}-${nodeId!.replace(/:/g, '_')}.png`
+          : undefined;
       if (rootScreenshot) {
         argv.push('--tag=whole', `--scale=${args.scale ?? 1}`);
         /** 删除准确临时目标，失败脚本不能借旧同名图报告本次保存成功。 */
@@ -1603,7 +1620,11 @@ export async function createGenerationTools(input: {
           { force: true },
         );
       } else {
-        if (command === 'screenshot') argv.push(`--tag=design-${fileKey}`);
+        if (command === 'screenshot') {
+          argv.push(`--tag=design-${fileKey}`);
+          exportScale ??= 1;
+          await fs.rm(await resolveWorkspacePath(restored.workspace, blockPath!), { force: true });
+        }
         if (exportScale) argv.push(`--scale=${exportScale}`);
       }
       const result = await script('figma.mjs', argv, true);
@@ -1653,6 +1674,32 @@ export async function createGenerationTools(input: {
           signal: input.signal,
           assertLease: input.assertLease,
         });
+      if (blockPath) {
+        const data = await readDesignPng({
+          workspace: restored.workspace,
+          temporary: blockPath,
+          outputPath: payload.data?.path,
+          maxBytes: Math.min(input.uploadBytes, 10 * 1024 * 1024),
+        }).catch((error) => {
+          throw executionError(error, 'SCRIPT_OUTPUT_INVALID', {
+            stage: 'tool',
+            tool: 'figma',
+            command: 'screenshot',
+          });
+        });
+        const imageRef = 'capture://' + createHash('sha256').update(data).digest('hex');
+        readImages.delete(imageRef);
+        readImages.set(imageRef, { mimeType: 'image/png', data });
+        if (readImages.size > 4) readImages.delete(readImages.keys().next().value!);
+        await fs.rm(await resolveWorkspacePath(restored.workspace, blockPath), { force: true });
+        return JSON.stringify({
+          ok: true,
+          imageRef,
+          nodeId,
+          kind: 'design-block',
+          resourceWarnings: payload.data?.resourceWarnings,
+        });
+      }
       if (rootScreenshot) {
         let reference;
         try {
@@ -2286,6 +2333,39 @@ export async function createGenerationTools(input: {
         JSON.stringify(input.assetUrls?.() ?? {}) !== JSON.stringify(urls)
       )
         throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+      if (mode === 'merge') {
+        const paint: PaintPlan[] = [];
+        for (const [slug, design] of activeSlices) {
+          if (!boundDesign || !sameTarget(design, boundDesign)) continue;
+          const inspected = await reuseSlices(slug, design);
+          const plans = inspected?.value.paint;
+          if (Array.isArray(plans)) paint.push(...plans);
+        }
+        if (paint.length) {
+          const files = (await list()).filter(
+            (file) =>
+              file.startsWith(normalized + '/') && /\.(?:[jt]sx?|css|scss|less)$/.test(file),
+          );
+          const sources = await Promise.all(
+            files.map(async (path) => ({
+              path,
+              content: await fs.readFile(
+                await resolveWorkspacePath(restored.workspace, path),
+                'utf8',
+              ),
+            })),
+          );
+          const issues = paintCoverage(paint, sources);
+          if (issues.length) {
+            const checked = JSON.parse(result.output);
+            checked.ok = false;
+            checked.violations.push(...issues);
+            checked.failed = [...new Set([...checked.failed, ...issues.map((i) => i.rule)])];
+            checked.checked = [...new Set([...checked.checked, ...checked.failed])];
+            result = { code: 1, output: input.redact(JSON.stringify(checked)) };
+          }
+        }
+      }
       if (mergeProblems.length) {
         const checked = JSON.parse(result.output);
         const rule = 'H5-BLOCK-DEPENDENCY';
@@ -2407,6 +2487,7 @@ export async function createGenerationTools(input: {
       });
       try {
         await prepareSlices({
+          target: input.target,
           workspace: restored.workspace,
           figmaUrl: design.figmaUrl,
           baseUrl: design.baseUrl,

@@ -1,3 +1,4 @@
+import { findImageTagWithNodeId } from '../lib/rnTags.mjs';
 // R09 btn-bgc-取值(rn 版,语义变更——RN 无 CSS gradient,二选一合法)
 // 触发: btn- 节点子树含 bgc- 子层,且 bgc- 末位可见 fill 是 GRADIENT_*
 // 期望(二选一):
@@ -24,7 +25,7 @@ export function check({ cache, product, classMap }) {
 
   // ① 全文件级 LinearGradient 判定(import + 标签同时出现)
   const jsxAll = product.jsx.map((j) => j.content).join('\n');
-  const hasLinearGradient = /import[^;]*LinearGradient[^;]*from/.test(jsxAll) && /<LinearGradient\b/.test(jsxAll);
+  const hasLinearGradient = /import[^;]*LinearGradient[^;]*from/.test(jsxAll) && /<X?LinearGradient\b/.test(jsxAll);
 
   for (const [nodeId, node] of Object.entries(cache.nodes)) {
     if (!node.name || !node.name.startsWith('btn-')) continue;
@@ -35,6 +36,7 @@ export function check({ cache, product, classMap }) {
     const last = pickLastVisibleFill(bgc.fills);
     if (!last || !GRAD.has(last.type)) continue;
 
+    if (bgc.id && findImageTagWithNodeId(jsxAll, ['Image', 'XImage', 'ImageBackground'], bgc.id).length) continue;
     const keys = [...(classMap[nodeId] || []), ...(bgc.id ? classMap[bgc.id] || [] : [])];
     if (keys.length === 0) continue; // 不可追溯 → R21
 
