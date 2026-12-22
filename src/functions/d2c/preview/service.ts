@@ -230,7 +230,10 @@ export function createPreviewService(
             status: 'failed' as const,
             error: {
               ...failure.diagnostic,
-              message: `本机预览重建失败。${failure.diagnostic.message} 可刷新重试，或在冷却结束后重新打开预览。`,
+              message:
+                failure.diagnostic.code === 'BUILD_TIMEOUT'
+                  ? '预览重建超时，请点击刷新重试。'
+                  : `本机预览重建失败。${failure.diagnostic.message}`,
             },
             retryAt: failure.retryAt,
             recoveryAvailable: !failure.recoveryAttempted,
@@ -452,21 +455,25 @@ export function createPreviewService(
       if (retry === 'recover' ? prior.recoveryAttempted : Date.now() < prior.retryAt) return;
     }
     rebuildErrors.delete(key);
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(120000)]);
-    let phase = 'cache_probe';
-    let artifactPath: string | undefined;
-    const task = Promise.resolve()
-      .then(async () => {
+    const started = performance.now();
+    const recovering = !!prior && retry === 'recover';
+
+    /** 同一缓存键只运行一个任务。每次重新读取同一冻结快照，不受会话后续修改影响。 */
+    async function attempt(timeoutMs: number, second = false): Promise<void> {
+      const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)]);
+      let phase = 'cache_probe';
+      let artifactPath: string | undefined;
+      let phaseStart = performance.now();
+      try {
         if (await cache.has(key)) return;
+        signal.throwIfAborted();
         phase = 'snapshot';
-        const built = await build(
-          await find(row.previewId!, undefined, true),
-          signal,
-          (next, file) => {
-            phase = next;
-            artifactPath = file;
-          },
-        );
+        const frozen = await find(row.previewId!, undefined, true);
+        const built = await build(frozen, signal, (next, file) => {
+          if (next !== phase) phaseStart = performance.now();
+          phase = next;
+          artifactPath = file;
+        });
         signal.throwIfAborted();
         phase = 'output';
         artifactPath = undefined;
@@ -474,33 +481,61 @@ export function createPreviewService(
         phase = 'cache';
         await cache.write(key, built);
         notify(row.sessionId!);
-      })
-      .catch((error) => {
-        rebuildErrors.set(key, {
-          diagnostic: previewFailureDiagnostic(
-            signal.aborted
-              ? { reason: shutdown.signal.aborted ? 'BUILD_INTERRUPTED' : 'BUILD_TIMEOUT' }
-              : {
-                  phase,
-                  diagnostic: error instanceof PreviewBuildError ? error.diagnostic : undefined,
-                },
-          ),
-          retryAt: Date.now() + 30_000,
-          recoveryAttempted: !!prior && (prior.recoveryAttempted || retry === 'recover'),
+      } catch (error) {
+        const failure = error instanceof PreviewBuildError ? error : undefined;
+        const diagnostic = previewFailureDiagnostic({
+          phase,
+          reason: shutdown.signal.aborted
+            ? 'BUILD_INTERRUPTED'
+            : signal.aborted
+              ? 'BUILD_TIMEOUT'
+              : failure?.reason,
+          diagnostic: failure?.diagnostic,
         });
-        if (rebuildErrors.size > 1000) rebuildErrors.delete(rebuildErrors.keys().next().value!);
-        notify(row.sessionId!);
+        const elapsedMs = Math.ceil(performance.now() - started);
+        // 保留原有首次 120 秒额度。预留进程清理、轮询和取票时间，避免两次完整超时。
+        const remaining = Math.min(30_000, 155_000 - elapsedMs);
+        const retryTimeout =
+          diagnostic.code === 'BUILD_TIMEOUT' &&
+          !second &&
+          !recovering &&
+          !failure?.cleanupFailed &&
+          (phase === 'input' || phase === 'build') &&
+          remaining > 0;
         try {
-          options.report?.(phase, 'PREVIEW_REBUILD_FAILED', {
-            previewId: row.previewId,
-            sessionId: row.sessionId,
-            ...(artifactPath ? { artifactPath } : {}),
-            ...previewFailureDetails(error),
-          });
+          options.report?.(
+            phase,
+            retryTimeout ? 'PREVIEW_REBUILD_RETRY' : 'PREVIEW_REBUILD_FAILED',
+            {
+              previewId: row.previewId,
+              sessionId: row.sessionId,
+              ...(artifactPath ? { artifactPath } : {}),
+              ...previewFailureDetails(error),
+              ...(diagnostic.code === 'BUILD_TIMEOUT'
+                ? {
+                    attempt: second ? 2 : 1,
+                    elapsedMs,
+                    phaseMs: Math.round(performance.now() - phaseStart),
+                  }
+                : {}),
+            },
+          );
         } catch {
           /* 日志不改变重建状态。 */
         }
-      })
+        if (retryTimeout && !shutdown.signal.aborted) return attempt(remaining, true);
+        rebuildErrors.set(key, {
+          diagnostic,
+          retryAt: Date.now() + 30_000,
+          recoveryAttempted: second || recovering || !!prior?.recoveryAttempted,
+        });
+        if (rebuildErrors.size > 1000) rebuildErrors.delete(rebuildErrors.keys().next().value!);
+        notify(row.sessionId!);
+      }
+    }
+
+    const task = Promise.resolve()
+      .then(() => attempt(120_000))
       .finally(() => {
         rebuilding.delete(key);
       });

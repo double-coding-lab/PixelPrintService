@@ -50,12 +50,17 @@ export function installPreview(
           readLimits: () => readConfig().d2c.limits,
           report: (phase, reason, details) => {
             const missingImage = reason === 'PREVIEW_IMAGE_MISSING';
+            const retry = reason === 'PREVIEW_REBUILD_RETRY';
             const entry = {
               title: 'D2C 预览构建',
-              message: missingImage ? '图片资源缺失，继续编译预览' : '预览构建失败',
+              message: missingImage
+                ? '图片资源缺失，继续编译预览'
+                : retry
+                  ? '预览重建超时，自动重试一次'
+                  : '预览构建失败',
               addInfo: { phase, reason, ...details },
             };
-            if (missingImage) app.logging.warn(entry);
+            if (missingImage || retry) app.logging.warn(entry);
             else app.logging.error(entry);
           },
         });

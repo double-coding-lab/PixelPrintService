@@ -28,6 +28,9 @@ async function fixture(t: test.TestContext) {
   const instances: PreviewService[] = [];
   const calls: { name: string; files: { path: string; content: Buffer }[] }[] = [];
   const failures = new Set<string>();
+  const timeouts = new Map<string, number>();
+  const signals: AbortSignal[] = [];
+  const reports: { phase: string; reason: string; details?: Record<string, unknown> }[] = [];
   const gates = new Map<string, Promise<void>>();
   function instance(name: string) {
     const api = createPreviewService(f.mysql, {
@@ -37,9 +40,16 @@ async function fixture(t: test.TestContext) {
         uploadFile: async () => assert.fail('no uploads'),
         downloadFile: async () => assert.fail('no remote inputs'),
       }),
+      report: (phase, reason, details) => reports.push({ phase, reason, details }),
       run: async (input) => {
+        signals.push(input.signal);
         calls.push({ name, files: input.files });
         await gates.get(name);
+        const remaining = timeouts.get(name) ?? 0;
+        if (remaining > 0) {
+          timeouts.set(name, remaining - 1);
+          throw new PreviewBuildError('PREVIEW_BUILD_TIMEOUT');
+        }
         if (failures.has(name))
           throw new PreviewBuildError('PREVIEW_BUILD_FAILED', { code: 'BUILD_FAILED' });
         return [{ path: 'index.html', mimeType: 'text/html', content: Buffer.from('<main/>') }];
@@ -68,7 +78,7 @@ async function fixture(t: test.TestContext) {
     for (const api of instances) await api.close();
     await rm(root, { recursive: true, force: true });
   });
-  return { ...f, instance, save, calls, failures, gates };
+  return { ...f, instance, save, calls, failures, gates, timeouts, signals, reports };
 }
 
 /** Wait only for disk publication, never for the inspection's 125-second timeout. */
@@ -171,6 +181,68 @@ test('one inspection handles queued -> remote ready/local miss without a second 
     f.calls.map((r) => r.name),
     ['origin', 'local'],
   );
+});
+
+test('本机重建超时自动重新执行一次，合并并发请求且仍使用冻结源码', async (t) => {
+  const f = await fixture(t);
+  const origin = f.instance('origin');
+  const local = f.instance('local');
+  f.save('original');
+  const id = (await origin.createSession('employee-a', f.id, entry)).current!.previewId;
+  await origin.work(signal());
+  const db = JSON.stringify(f.tables.D2cPreview);
+  const timeout = new AbortController();
+  const actual = AbortSignal.timeout;
+  const deadlines: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    deadlines.push(ms);
+    return deadlines.length === 1 ? timeout.signal : actual(ms);
+  });
+  let release!: () => void;
+  f.gates.set(
+    'local',
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  t.after(() => release());
+  await local.createSession('employee-a', f.id, entry);
+  for (let i = 0; i < 100 && f.calls.length < 2; i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(f.calls.length, 2);
+  f.save('changed');
+  await Promise.all([local.recoverLocal('employee-a', id), local.recoverLocal('employee-a', id)]);
+  timeout.abort();
+  release();
+  assert.equal((await published(local, 'employee-a', id)).status, 'ready');
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls[2].files[0].content.toString(), 'original');
+  assert.equal(f.signals[2].aborted, false);
+  assert.equal(deadlines[0], 120000);
+  assert.ok(deadlines[1] > 0 && deadlines[1] <= 30000);
+  assert.equal(JSON.stringify(f.tables.D2cPreview), db);
+  assert.equal(f.reports[0].reason, 'PREVIEW_REBUILD_RETRY');
+});
+
+test('构建器连续超时保留超时诊断，冷却期不重复恢复，仍允许手动刷新', async (t) => {
+  const f = await fixture(t);
+  const origin = f.instance('origin');
+  const local = f.instance('local');
+  f.save('source');
+  const id = (await origin.createSession('employee-a', f.id, entry)).current!.previewId;
+  await origin.work(signal());
+  f.timeouts.set('local', 2);
+  await local.createSession('employee-a', f.id, entry);
+  const failed = await published(local, 'employee-a', id);
+  assert.equal(failed.error?.code, 'BUILD_TIMEOUT');
+  assert.equal(failed.recoveryAvailable, false);
+  assert.equal(failed.error?.message.match(/刷新/g)?.length, 1);
+  assert.equal((await local.recoverLocal('employee-a', id)).localRebuild, false);
+  assert.equal((await local.createSession('employee-a', f.id, entry)).current?.status, 'failed');
+  assert.equal(f.calls.length, 3);
+  assert.equal((await origin.get('employee-a', id)).status, 'ready');
+  await local.createSession('employee-a', f.id, entry, true);
+  assert.equal((await published(local, 'employee-a', id)).status, 'ready');
 });
 
 test('local failure retains cooldown and the one-recovery policy without changing remote ready', async (t) => {
