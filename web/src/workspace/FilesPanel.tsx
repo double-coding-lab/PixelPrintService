@@ -164,6 +164,7 @@ export default function FilesPanel({
         key={sessionId}
         sessionId={sessionId}
         files={listSessionId === sessionId ? list?.files : undefined}
+        busy={busy}
         previewRevision={previewRevision}
         active={view === 'preview'}
         onLocateSource={

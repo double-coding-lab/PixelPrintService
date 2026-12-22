@@ -82,6 +82,7 @@ export default function SessionPreviewPanel({
   sessionId,
   files,
   previewRevision,
+  busy = false,
   active,
   tabs,
   onLocateSource,
@@ -89,6 +90,7 @@ export default function SessionPreviewPanel({
   sessionId: string;
   files?: FileInfo[];
   previewRevision: number;
+  busy?: boolean;
   active: boolean;
   tabs?: React.ReactNode;
   onLocateSource?: (request: InspectorSourceRequest) => void;
@@ -305,14 +307,25 @@ export default function SessionPreviewPanel({
               description={currentState?.current?.waitingForFile}
             />
           )}
-          {currentState?.current?.status === 'failed' && (
-            <Alert
-              type="error"
-              showIcon
-              title={currentState.current.error?.message || '预览构建失败，后续文件更新将自动重试'}
-              description={<PreviewErrorDetails error={currentState.current.error} />}
-            />
-          )}
+          {currentState?.current?.status === 'failed' &&
+            (currentState.current.error?.code === 'MODULE_NOT_FOUND' ? (
+              <details key={scope} className="session-preview-dependency">
+                <summary>
+                  {busy ? '预览暂缺依赖，文件更新后自动重试' : '预览缺少依赖，查看详情'}
+                </summary>
+                <div>{currentState.current.error.message}</div>
+                <PreviewErrorDetails error={currentState.current.error} />
+              </details>
+            ) : (
+              <Alert
+                type="error"
+                showIcon
+                title={
+                  currentState.current.error?.message || '预览构建失败，后续文件更新将自动重试'
+                }
+                description={<PreviewErrorDetails error={currentState.current.error} />}
+              />
+            ))}
           {!shown &&
             !error &&
             !waiting &&

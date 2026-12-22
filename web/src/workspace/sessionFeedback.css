@@ -41,6 +41,23 @@
   min-height: 0;
   overflow: auto;
 }
+.session-preview-dependency {
+  flex: none;
+  padding: 8px 12px;
+  color: #59667c;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.session-preview-dependency > summary {
+  cursor: pointer;
+}
+.session-preview-dependency > summary:hover {
+  color: #2455cc;
+}
+.session-preview-dependency[open] > summary {
+  margin-bottom: 6px;
+}
 .session-preview-body > .phone-preview-shell {
   flex: 1 0 0;
   min-height: 0;

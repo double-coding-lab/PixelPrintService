@@ -34,7 +34,7 @@ test(
       import './web/src/workspace/phonePreview.css';import './web/src/workspace/sessionFeedback.css';
       const root=createRoot(document.getElementById('root'));let revision=1,notice=0;
       window.update=(next)=>{revision=next;render()};window.notify=()=>{notice++;render()};
-      function render(){flushSync(()=>root.render(<SessionPreviewPanel sessionId="source" active
+      function render(){flushSync(()=>root.render(<SessionPreviewPanel sessionId="source" active busy={revision===7}
         files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/>))}
       render();`,
       },
@@ -84,6 +84,9 @@ test(
       entryPath: 'App.tsx',
       fileRevision: revision,
       status,
+      ...(status === 'failed'
+        ? { error: { code: 'MODULE_NOT_FOUND', message: '缺少模块', file: 'pages/home/index.tsx' } }
+        : {}),
     });
     await page.route('**/api/d2c/**', async (route: any) => {
       const request = route.request();
@@ -222,5 +225,24 @@ test(
     assert.equal(await page.locator('.session-preview-body').getAttribute('aria-busy'), 'false');
     assert.equal(ticketAttempts, 2);
     assert.equal(posts, 2, '已就绪修订直接复用，不额外POST');
+
+    status = 'failed';
+    revision = 7;
+    await page.evaluate(() => (window as any).update(7));
+    const note = page.locator('.session-preview-dependency');
+    await note.waitFor({ timeout: 5000 });
+    assert.match(await note.innerText(), /文件更新后自动重试/);
+    assert.equal(await note.locator('code').isVisible(), false);
+    assert.equal(await page.locator('.session-preview-body .ant-alert-error').count(), 0);
+    await note.locator('summary').click();
+    assert.match(await note.innerText(), /MODULE_NOT_FOUND/);
+    assert.equal(await note.locator('code').innerText(), 'pages/home/index.tsx');
+    revision = 8;
+    await page.evaluate(() => (window as any).update(8));
+    await page.getByText('预览缺少依赖，查看详情').waitFor({ timeout: 5000 });
+    revision = 9;
+    status = 'ready';
+    await page.evaluate(() => (window as any).update(9));
+    await note.waitFor({ state: 'detached', timeout: 5000 });
   },
 );
