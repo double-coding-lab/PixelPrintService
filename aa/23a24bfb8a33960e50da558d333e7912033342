@@ -1,0 +1,49 @@
+.Knowledge/index.md
+  s_cf05011a651109::t_a6e487f8efde7c 49,52
+.Knowledge/stock-docs/community-cli_终稿.md
+  s_cf05011a651109::t_6aaf605ca537ba 28-29
+.Knowledge/stock-docs/d2c-team-collaboration.md
+  s_cf05011a651109::t_febd57f6fa06e7 74-75
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_164ab2e2427a5f 144
+.Knowledge/topics/community-cli.md
+  s_cf05011a651109::t_c61158aa30f510 3,47
+.Knowledge/topics/d2c-team-collaboration.md
+  s_cf05011a651109::t_696177a5720419 3,81
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_03d6a166c27ca4 3,170
+docs/CLI与Figma插件.md
+  s_cf05011a651109::t_7992eef484cc89 69
+docs/使用指南.md
+  s_cf05011a651109::t_6d8f4b16fa4f14 91-94,223
+src/functions/d2c/session/access.ts
+  s_cf05011a651109::t_eb2913972d73b2 116
+src/functions/d2c/workspace/service.ts
+  s_cf05011a651109::t_1d5fa4d8bc63a2 318,325-340,342-348,376-380
+test/cliWorkspace.test.ts
+  s_cf05011a651109::t_895e12a3e5782a 2,234-239,247,324,334,343-345,355,359-395,460,467,516-517,534-541,592,606,608-613,621
+test/managementBrowser.test.ts
+  s_cf05011a651109::t_554f1009475f0b 54-55,100-102,104-105,107,112-115,120-123,151-152,156,170,240-250
+test/metadataPermissions.test.ts
+  s_cf05011a651109::t_5c400956bbc8a8 576-598,606
+test/teamWorkspaceUi.test.ts
+  s_cf05011a651109::t_54a51e605d4a30 708-709
+web/src/workspace/WorkspacePanel.tsx
+  s_cf05011a651109::t_744e9e2703af69 313-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "aa23a24bfb8a33960e50da558d333e7912033342",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
