@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { localScope, watchControl } from '../src/functions/d2c/run/runControl';
 import { createGenerationTools } from '../src/functions/d2c/run/tools';
 import {
   designTarget,
@@ -22,6 +23,7 @@ async function fixture(
   t: TestContext,
   bound: string | null = null,
   verifiedDesigns: string[] = [],
+  controls: { localScope?: () => boolean; pendingGuidance?: () => Promise<boolean> } = {},
 ) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'design-context-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -73,7 +75,12 @@ async function fixture(
         images: [],
         manifestHash: sliceHash(manifest),
         scope: sliceHash(
-          JSON.stringify([sliceScope(target.figmaUrl, 'h5', 'config', 'bundle'), null]),
+          JSON.stringify([
+            'paint-v1',
+            'h5',
+            sliceScope(target.figmaUrl, 'h5', 'config', 'bundle'),
+            null,
+          ]),
         ),
         design: { figmaUrl: target.figmaUrl },
       }),
@@ -83,6 +90,7 @@ async function fixture(
   const bindings: string[] = [];
   const controller = new AbortController();
   const runtime = await createGenerationTools({
+    ...controls,
     restored: {
       directory,
       workspace,
@@ -252,4 +260,57 @@ test('子任务冻结委派时设计；主稿绑定在队列前方时也不能�
       .name,
     'second',
   );
+});
+
+test('局部生成先指定节点，待注入引导阻止旧切图启动且不取消整轮', async (t) => {
+  const scoped = localScope('只实现火车票首页「学生出行·AI助手」入口的两种形态');
+  assert.equal(scoped, true);
+  assert.equal(localScope('按钮改为蓝色', scoped), true);
+  assert.equal(localScope('改成整个页面', scoped), false);
+  const f = await fixture(t, a, [], {
+    localScope: () => scoped,
+    pendingGuidance: async () => true,
+  });
+  await assert.rejects(f.tools.figma('screenshot', {}), ToolIssue);
+  assert.equal(JSON.parse(await f.tools.slices('page')).status, 'scope_required');
+  for (const [slug, rootNodeId] of [
+    ['card', '1:3'],
+    ['inline', '1:4'],
+    ['card', '1:5'],
+  ]) {
+    assert.equal(JSON.parse(await f.tools.slices(slug, { rootNodeId })).status, 'guidance_pending');
+  }
+  assert.equal(f.controller.signal.aborted, false);
+  assert.deepEqual(f.saved, []);
+});
+test('暂停探测读失败后重试，命中一次即退出，结束后忽略在途结果', async () => {
+  let calls = 0;
+  let stopped = 0;
+  const close = watchControl(
+    async () => {
+      if (++calls === 1) throw Error();
+      return true;
+    },
+    () => {
+      stopped++;
+    },
+    5,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  close();
+  assert.equal(stopped, 1);
+  const dispose = watchControl(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return true;
+    },
+    () => {
+      stopped++;
+    },
+    2,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  dispose();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(stopped, 1);
 });

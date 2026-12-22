@@ -103,6 +103,7 @@ export function createRunLeases(
 
   /** 已核对有效 owner 后，在当前短事务内记录执行进展，沿用原租期和数据库时间。 */
   async function renew(run: D2cRun, transaction: Transaction, time: number) {
+    if (run.status === 'stopping' || run.stopRequested || run.cancelRequested) return;
     /** 同一数据库毫秒内已完成续租时无需再更新该行，减少并行检查和短提交的写争用。 */
     if (
       run.heartbeatAt?.getTime() === time &&
@@ -346,6 +347,20 @@ export function createRunLeases(
         },
         true,
         { retryDeadlocks: true },
+      );
+    },
+
+    /** 轻量只读探测，不续租、不等待工具退出。结算仍在锁内校验 owner。 */
+    async shouldStop(lease: RunLease) {
+      const run = await runs.findOne({
+        where: { runId: lease.runId },
+        attributes: ['status', 'leaseOwner', 'stopRequested', 'cancelRequested'],
+        useMaster: true,
+      });
+      return (
+        !!run &&
+        run.leaseOwner === lease.owner &&
+        (run.status === 'stopping' || !!run.stopRequested || !!run.cancelRequested)
       );
     },
 

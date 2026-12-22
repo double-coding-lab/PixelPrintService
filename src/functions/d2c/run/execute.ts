@@ -1,6 +1,7 @@
 import { createAuditor, changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
-import { consumeRunGuidance } from '../session/queue';
+import { localScope } from './runControl';
+import { consumeRunGuidance, readMessageQueue } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
 import { editRegionTracker } from '../preview/editRegion';
 import { createPreviewInspection } from '../preview/inspection';
@@ -340,10 +341,16 @@ export async function executeGenerationRun(input: {
       typeof message === 'string'
         ? message
         : message.flatMap((block) => (block.type === 'input_text' ? [block.text] : [])).join('\n');
+    let scoped = localScope(editText);
     feedback = editing ? (snapshot.learningFeedback ?? editText).slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
         ruleRecord: record,
+        localScope: () => scoped,
+        pendingGuidance: async () =>
+          (
+            await readMessageQueue(input.mysql, lease.sessionId, undefined, { runId: lease.runId })
+          ).some((item) => item.status === 'guidance_pending'),
         restored,
         // 缺图不能沿用旧同步摘要，否则补切相同字节会被误判为已上传而继续保留死链。
         savedFiles: snapshot.files.filter((file) => !missingImages.has(file.path)),
@@ -508,9 +515,26 @@ export async function executeGenerationRun(input: {
           };
         }),
       readGuidance: (applied) =>
-        boundary('STORAGE_FAILED', 'storage', () =>
-          consumeRunGuidance(input.mysql, leases, lease, applied, input.notify),
-        ),
+        boundary('STORAGE_FAILED', 'storage', async () => {
+          const updates = await consumeRunGuidance(
+            input.mysql,
+            leases,
+            lease,
+            applied,
+            input.notify,
+          );
+          for (const { message } of updates) {
+            if (!('content' in message)) continue;
+            const text =
+              typeof message.content === 'string'
+                ? message.content
+                : message.content
+                    .flatMap((b) => (b.type === 'input_text' ? [b.text] : []))
+                    .join(' ');
+            scoped = localScope(text, scoped);
+          }
+          return updates;
+        }),
       onModelActivity: (entry) =>
         boundary('STORAGE_FAILED', 'storage', () => persistence.recordModelActivity(entry)),
       onText: (entry) => boundary('STORAGE_FAILED', 'storage', () => persistence.recordText(entry)),

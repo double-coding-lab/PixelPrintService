@@ -43,6 +43,7 @@ import {
   normalizeRelativePath,
   resolveWorkspacePath as resolvePath,
 } from '../utils/paths';
+import { watchControl } from './runControl';
 import type { GenerationTools, SliceDesign } from './types';
 import { nativeRuleScanRevision, type NativeRuleScanResult } from './ruleScan/index';
 import { nativeScanProblems } from './ruleScan/report';
@@ -132,6 +133,8 @@ export async function createGenerationTools(input: {
   saveFlatPair?: (block: FlatSourceUpdate, page: FlatSourceUpdate) => Promise<void>;
   saveBinary: (relative: string, content: Buffer, webpScale?: 2 | 3) => Promise<void>;
   remove: (relative: string) => Promise<void>;
+  localScope?: () => boolean;
+  pendingGuidance?: () => Promise<boolean>;
   assertLease: () => Promise<void>;
   onFigmaRoot?: (name: string) => Promise<void>;
   onFigmaDesign?: (address: string) => Promise<void>;
@@ -1371,6 +1374,20 @@ export async function createGenerationTools(input: {
       const assetUrlsPath = `.d2c-cache/${fileKey}/asset-urls.json`;
       const nodeId = args.nodeId ?? defaultNode;
       if (
+        command === 'screenshot' &&
+        input.localScope?.() &&
+        !args.nodeId &&
+        !args.rootNodeId &&
+        target.figmaUrl === designs.current()?.figmaUrl
+      ) {
+        throw toolIssue(
+          'INVALID_ARGUMENT',
+          'VALIDATION_FAILED',
+          { stage: 'tool', tool: 'figma' },
+          { detail: '当前只生成指定模块，请先定位组件并传入其 nodeId 截图。' },
+        );
+      }
+      if (
         args.bindSession &&
         (nodeId !== defaultNode ||
           (designs.binding() && designs.binding()!.figmaUrl !== target.figmaUrl))
@@ -2410,7 +2427,17 @@ export async function createGenerationTools(input: {
     /** 优先复用完整切图；尺寸告警交由模型对话处理，不设置人工审批门禁。 */
     async slices(slug, options = {}) {
       requiresRules = true;
-      const target = designs.resolve('prepare_slices', options.figmaUrl);
+      const target = designs.resolve('prepare_slices', options.figmaUrl, options.rootNodeId);
+      if (
+        input.localScope?.() &&
+        !options.rootNodeId &&
+        target.figmaUrl === designs.current()?.figmaUrl
+      )
+        return JSON.stringify({
+          status: 'scope_required',
+          message:
+            '当前为局部需求。先定位目标组件，按组件分别指定 rootNodeId 和不同 slug，仅截取对应区域。若主稿本身就是目标组件，核实后显式传其节点。',
+        });
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
           stage: 'tool',
@@ -2433,6 +2460,7 @@ export async function createGenerationTools(input: {
         });
       }
       /** 显式基线优先；省略参数时沿用原 last-page 约定，并纳入缓存范围。 */
+      if (!design.baseUrl && options.rootNodeId) design.baseUrl = design.figmaUrl;
       if (!design.baseUrl) {
         try {
           const last = JSON.parse(
@@ -2478,13 +2506,26 @@ export async function createGenerationTools(input: {
       const manifest = await resolveWorkspacePath(restored.workspace, relative);
       await input.assertLease();
       input.signal.throwIfAborted();
+      const reconsider = JSON.stringify({
+        status: 'guidance_pending',
+        message: '有新的用户需求，已中止本批切图。先读取新需求并重新确定范围，勿直接重试。',
+      });
+      if (await input.pendingGuidance?.()) {
+        sliceClaims.delete(slug);
+        return reconsider;
+      }
+      const replan = new AbortController();
+      const sliceSignal = AbortSignal.any([input.signal, replan.signal]);
       const network = createSliceNetwork({
         proxyUrl: input.proxyUrl,
         allowedHosts: input.allowedHosts,
         token: await input.token(),
-        signal: input.signal,
+        signal: sliceSignal,
         uploadBytes: input.uploadBytes,
       });
+      const stopWatching = input.pendingGuidance
+        ? watchControl(input.pendingGuidance, () => replan.abort())
+        : undefined;
       try {
         await prepareSlices({
           target: input.target,
@@ -2498,7 +2539,7 @@ export async function createGenerationTools(input: {
             input.target === 'h5' && executionConfig.slice?.trimTransparentBackgrounds === true,
           assetsDir: executionConfig.images?.assetsDir || 'static/',
           scope: await currentScope(design),
-          signal: input.signal,
+          signal: sliceSignal,
           request: network.request,
           assertLease: input.assertLease,
           saveText: saveCacheText,
@@ -2510,7 +2551,7 @@ export async function createGenerationTools(input: {
           },
           async saveBinary(relative, content, webpScale) {
             await input.assertLease();
-            input.signal.throwIfAborted();
+            sliceSignal.throwIfAborted();
             const filename = await resolveWorkspacePath(restored.workspace, relative);
             await input.saveBinary(relative, content, webpScale);
             await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
@@ -2535,7 +2576,13 @@ export async function createGenerationTools(input: {
             }
           },
         });
+        sliceSignal.throwIfAborted();
+      } catch (error) {
+        if (!replan.signal.aborted || input.signal.aborted) throw error;
+        sliceClaims.delete(slug);
+        return reconsider;
       } finally {
+        stopWatching?.();
         await network.close();
       }
       mutation++;

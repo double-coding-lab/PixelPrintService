@@ -12,6 +12,7 @@ import type { Sequelize } from 'sequelize';
 import type { D2cRuntimeConfig } from '@/config/d2c';
 import type { StorageFileClient } from '@/hooks/tools/storage';
 import type { ResourceBundleStore } from '../workspace/resources';
+import { watchControl } from './runControl';
 import { createRunLeases } from './leases';
 import { executeGenerationRun } from './execute';
 import { diagnoseRunFailure, RunExecutionError, type RunFailureReport } from './errors';
@@ -147,6 +148,14 @@ export function createGenerationWorker(options: {
         const lease = await leases.claim(runId, id);
         if (!lease) continue;
         const controller = new AbortController();
+        const stopWatching = watchControl(
+          () => leases.shouldStop(lease),
+          async () => {
+            controller.abort();
+            // 工具清理可能很慢，先撤销写权限并补齐工具回执。并发结算由 owner 校验去重。
+            await leases.settle(lease, 'interrupted');
+          },
+        );
         if (closed) controller.abort();
         /** 不等待单轮执行完成，以便填满并发槽；失败结算也失败时交给租约过期恢复。 */
         const done = Promise.resolve()
@@ -205,7 +214,10 @@ export function createGenerationWorker(options: {
               });
             }
           })
-          .finally(() => active.delete(runId));
+          .finally(() => {
+            stopWatching();
+            active.delete(runId);
+          });
         active.set(runId, { controller, done });
       }
     } catch (error) {

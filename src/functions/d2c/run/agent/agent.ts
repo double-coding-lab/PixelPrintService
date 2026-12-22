@@ -626,9 +626,10 @@ export async function runAgent(input: AgentRunInput): Promise<{
       },
     ),
     tool(
-      ({ slug, figmaUrl, baseUrl, names }) =>
+      ({ slug, figmaUrl, rootNodeId, baseUrl, names }) =>
         track(
           input.tools.slices(slug, {
+            ...(rootNodeId != null ? { rootNodeId } : {}),
             ...(figmaUrl != null ? { figmaUrl } : {}),
             ...(baseUrl != null ? { baseUrl } : {}),
             ...(names != null ? { names } : {}),
@@ -637,9 +638,10 @@ export async function runAgent(input: AgentRunInput): Promise<{
       {
         name: 'prepare_slices',
         description:
-          '验证复用已有切图或执行正式前置切图。slug为1至64位小写英文、数字或连字符，首位必须是英文或数字；不能传目录或中文名称。figmaUrl显式选择目标，省略时使用会话主稿或唯一成功读取目标；多稿或缺失时补figmaUrl重试。baseUrl显式指定基线；names将原图层名或基线nodeId映射为英文语义文件名。未知中文在导出前返回needsNames，请补names后重试。同一slug不能跨设计根复用。',
+          '局部需求先用设计树定位目标组件，只对目标节点截图、切图。rootNodeId 指定组件根节点，多种形态分开调用并使用不同 slug，禁止用整页代替局部。收到新引导先重评范围。验证复用已有切图或执行正式前置切图。slug为1至64位小写英文、数字或连字符，首位必须是英文或数字；不能传目录或中文名称。figmaUrl显式选择目标，省略时使用会话主稿或唯一成功读取目标；多稿或缺失时补figmaUrl重试。baseUrl显式指定基线；names将原图层名或基线nodeId映射为英文语义文件名。未知中文在导出前返回needsNames，请补names后重试。同一slug不能跨设计根复用。',
         schema: z.object({
           slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+          rootNodeId: z.string().nullable().optional(),
           figmaUrl: z.string().nullable().optional(),
           baseUrl: z.string().nullable().optional(),
           names: z.record(z.string(), z.string()).nullable().optional(),

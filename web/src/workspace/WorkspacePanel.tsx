@@ -9,6 +9,7 @@ import {
   mayChangeWorkspaceTeam,
   mayDeleteSession,
 } from './managementPermissions';
+import { saveForkDraft } from './sessionDraft';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Radio } from 'antd';
 import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
@@ -76,6 +77,7 @@ export default function WorkspacePanel({
   const defaultResolved = useRef(false);
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<Target>('h5');
+  const [requirement, setRequirement] = useState('');
   const [figmaUrl, setFigmaUrl] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [navCollapsed, setNavCollapsed] = useState(false);
@@ -228,13 +230,37 @@ export default function WorkspacePanel({
               : {
                   name: name.trim(),
                   target,
-                  ...(figmaUrl.trim() ? { figmaUrl: figmaUrl.trim() } : {}),
+                  ...(figmaUrl.trim()
+                    ? {
+                        figmaUrl: figmaUrl.trim(),
+                        ...(requirement.trim()
+                          ? { initialMessage: requirement.trim() }
+                          : { startGeneration: false }),
+                      }
+                    : {}),
                 },
           ),
         },
       );
+      if (
+        !repo &&
+        session.createdUserId &&
+        session.figmaUrl &&
+        !session.activeRunId &&
+        !requirement.trim()
+      ) {
+        saveForkDraft(
+          session.createdUserId,
+          workspaceId,
+          session.sessionId,
+          '请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：' +
+            session.figmaUrl +
+            '\n用户需求：',
+        );
+      }
       setDesignName('');
       closeCreation();
+      setRequirement('');
       setFigmaUrl('');
       list.first();
       createdSessionId = session.sessionId;
@@ -476,6 +502,19 @@ export default function WorkspacePanel({
                       onChange={(event) => setFigmaUrl(event.target.value)}
                       placeholder="https://www.figma.com/design/…"
                     />
+                    {!!figmaUrl.trim() && (
+                      <>
+                        <label htmlFor="session-requirement">生成需求（可选）</label>
+                        <Input.TextArea
+                          id="session-requirement"
+                          value={requirement}
+                          onChange={(event) => setRequirement(event.target.value)}
+                          autoSize={{ minRows: 2, maxRows: 5 }}
+                          disabled={pending}
+                          placeholder="填写后创建时直接生成，留空可在会话中补充后发送"
+                        />
+                      </>
+                    )}
                     <span id="session-target-label">开发平台</span>
                     <Radio.Group
                       aria-labelledby="session-target-label"

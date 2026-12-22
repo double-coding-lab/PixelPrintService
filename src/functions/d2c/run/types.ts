@@ -132,7 +132,7 @@ export interface GenerationTools {
   scanRules?(relative: string, nodeId?: string): Promise<NativeRuleScanResult>;
   slices(
     slug: string,
-    options?: Omit<SliceDesign, 'figmaUrl'> & { figmaUrl?: string },
+    options?: Omit<SliceDesign, 'figmaUrl'> & { figmaUrl?: string; rootNodeId?: string },
   ): Promise<string>;
   /** 当前会话预览和实际截图；测试或未装配环境可省略，不影响文本工具。 */
   preview?: {

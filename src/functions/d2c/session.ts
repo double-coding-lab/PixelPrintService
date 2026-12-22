@@ -533,6 +533,7 @@ export default async function sessionRoutes(
         target: z.enum(['h5', 'rn']),
         figmaUrl: z.string().optional(),
         credentialId: z.string().min(1).max(64).optional(),
+        startGeneration: z.boolean().optional(),
         initialMessage: z.string().trim().min(1).max(messageMaxBytes).optional(),
       })
       .strict()
@@ -545,22 +546,24 @@ export default async function sessionRoutes(
           id,
           input,
           (await request.getUser()).name || undefined,
-          async (session, transaction) => {
-            await messageService().enqueue(
-              userId,
-              session.sessionId!,
-              {
-                clientRequestId: session.sessionId!,
-                content: session.figmaUrl
-                  ? `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}${input.initialMessage ? `\n用户需求：${input.initialMessage}` : ''}`
-                  : input.initialMessage!,
+          input.startGeneration === false
+            ? undefined
+            : async (session, transaction) => {
+                await messageService().enqueue(
+                  userId,
+                  session.sessionId!,
+                  {
+                    clientRequestId: session.sessionId!,
+                    content: session.figmaUrl
+                      ? `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}${input.initialMessage ? `\n用户需求：${input.initialMessage}` : ''}`
+                      : input.initialMessage!,
+                  },
+                  undefined,
+                  undefined,
+                  false,
+                  transaction,
+                );
               },
-              undefined,
-              undefined,
-              false,
-              transaction,
-            );
-          },
         ),
       }),
     );
