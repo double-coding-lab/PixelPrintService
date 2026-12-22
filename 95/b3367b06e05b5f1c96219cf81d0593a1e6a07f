@@ -1,0 +1,49 @@
+.Knowledge/index.md
+  s_cf05011a651109::t_27621f98e7286c 47
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_cf05011a651109::t_e2938474fb31a8 6-8
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_cf05011a651109::t_a5a5a2e8756a62 45-46
+.Knowledge/topics/deep-agents-execution.md
+  s_cf05011a651109::t_1a2bf2575de827 3,166-167
+src/functions/d2c/run/agent/agent.ts
+  s_cf05011a651109::t_310a50ea51f6dd 97,557,2808-2809
+src/functions/d2c/run/agent/context.ts
+  s_cf05011a651109::t_7334035d27a641 46-49,105-109
+src/functions/d2c/run/agent/feedback.ts
+  s_cf05011a651109::t_cf8ec2d889f0c1 54,61,70-72
+src/functions/d2c/run/agent/incrementalContext.ts
+  s_cf05011a651109::t_4f55831e682c04 11,89,136,156-158,169,193
+src/functions/d2c/run/agent/writeReplay.ts
+  s_cf05011a651109::t_3bada93828bdee 1-39
+src/functions/d2c/run/errors.ts
+  s_cf05011a651109::t_aa3ed8038194f3 519
+src/functions/d2c/run/toolFeedback.ts
+  s_cf05011a651109::t_ef9a8c3646bdf6 71-74
+test/contextReadView.test.ts
+  s_cf05011a651109::t_dff0e3f5385f87 184-186
+test/generationEditing.test.ts
+  s_cf05011a651109::t_04d16996806860 312-314
+test/incrementalContext.test.ts
+  s_cf05011a651109::t_8ee2a42ab56df4 243-244,257-258
+test/recoveryContext.test.ts
+  s_cf05011a651109::t_dceb0385ced10c 247-248,257-258,345-347
+test/writeReplay.test.ts
+  s_cf05011a651109::t_89d9a1e0d6cdc9 1-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "95b3367b06e05b5f1c96219cf81d0593a1e6a07f",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
