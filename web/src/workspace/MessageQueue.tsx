@@ -20,6 +20,8 @@ export default function MessageQueue({
   onRetry: () => void;
 }) {
   if (!items.length && !error) return null;
+  const hasGuidance = items.some((item) => item.status === 'guidance_pending');
+  const hasQueued = items.some((item) => item.status === 'queued');
   return (
     <section className="message-queue" aria-label="待发送消息" aria-busy={pending}>
       {error && (
@@ -36,9 +38,15 @@ export default function MessageQueue({
       )}
       {!!items.length && (
         <div className="message-queue-heading">
-          <span>接下来发送</span>
+          <span>{hasGuidance ? '待接收' : '稍后发送'}</span>
           <span className="message-queue-count">{items.length}</span>
-          <small className="message-queue-hint">当前任务结束后自动发送</small>
+          <small className="message-queue-hint">
+            {hasGuidance
+              ? hasQueued
+                ? '补充消息优先，其他消息在任务结束后发送'
+                : 'Agent 将在下一步接收'
+              : '当前任务结束后自动发送'}
+          </small>
         </div>
       )}
       <ol>
@@ -59,7 +67,7 @@ export default function MessageQueue({
                   )}
                   {item.status === 'guidance_pending' && (
                     <small role="status" className="queued-message-status">
-                      引导待接收
+                      补充当前任务
                     </small>
                   )}
                 </div>

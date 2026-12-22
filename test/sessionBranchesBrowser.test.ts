@@ -435,19 +435,19 @@ test(
     assert.equal(forks.at(-1).beforeMessageId, undefined);
     assert.equal(usedVersions.length, 1, '创建分支不额外调用use');
     assert.equal(sends.length, 0);
-    // 任务执行中连续发送默认queue；失败保留草稿，重试同requestId；双击不重复写。
+    // 任务执行中显式选择稍后发送；失败保留草稿，重试同requestId；双击不重复写。
     await page.evaluate(() => (window as any).resetSession());
     status = 'running';
     queueFailure = true;
     await page.reload();
     await input.waitFor();
     await input.fill('排队的新需求');
-    await page.getByRole('button', { name: '加入消息队列', exact: true }).click();
+    await page.getByRole('button', { name: '稍后发送', exact: true }).click();
     await page.getByText('发送失败，请重试', { exact: true }).first().waitFor();
     assert.equal(await input.inputValue(), '排队的新需求');
     queueFailure = false;
     holdQueue = true;
-    await page.getByRole('button', { name: '加入消息队列', exact: true }).click();
+    await page.getByRole('button', { name: '稍后发送', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('textarea')?.disabled);
     assert.equal(sends.length, 2);
     assert.equal(sends[0].body.clientRequestId, sends[1].body.clientRequestId);

@@ -218,16 +218,17 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     running = true;
     await page.reload();
     await input.waitFor();
-    for (const mode of ['queue', 'guidance']) {
+    for (const action of ['Enter', '发送给 Agent', '稍后发送']) {
+      const mode = action === '稍后发送' ? 'queue' : 'guidance';
       await input.fill(mode + '正文');
       failure = true;
-      if (mode === 'queue') await input.press('Enter');
-      else await page.getByRole('button', { name: '立即引导', exact: true }).click();
+      if (action === 'Enter') await input.press('Enter');
+      else await page.getByRole('button', { name: action, exact: true }).click();
       await page.getByText('发送失败保留草稿', { exact: true }).first().waitFor();
       assert.equal(await input.inputValue(), mode + '正文');
       failure = false;
-      if (mode === 'queue') await input.press('Enter');
-      else await page.getByRole('button', { name: '立即引导', exact: true }).click();
+      if (action === 'Enter') await input.press('Enter');
+      else await page.getByRole('button', { name: action, exact: true }).click();
       await page.waitForFunction(
         () => (document.querySelector('textarea') as HTMLTextAreaElement)?.value === '',
       );

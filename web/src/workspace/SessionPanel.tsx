@@ -250,8 +250,12 @@ export default function SessionPanel({
     setSession((current) => mergeSessionSnapshot(current, latest, sessionId));
   }
   const canQueueMessage = hasMessage && !waiting;
+  const guideCurrent = Boolean(
+    session?.activeRunId &&
+      (session.activeRunStatus === 'running' || session.activeRunStatus === 'queued'),
+  );
   const actionLabel = canQueueMessage
-    ? (session?.activeRunId && !canResume) || queue.items.length
+    ? !guideCurrent && ((session?.activeRunId && !canResume) || queue.items.length)
       ? '加入消息队列'
       : '发送给 Agent'
     : canStop
@@ -346,22 +350,20 @@ export default function SessionPanel({
     };
   }, []);
   /** 网络失败重试相同内容沿用请求 ID，避免重复排队；收到结果后才清空输入。 */
-  async function send(mode?: 'queue' | 'guidance') {
+  async function send(mode?: 'queue') {
     if (sendingLock.current || sending || controlling || queue.pending || !session) return;
     const input = messageInput(prompt, images, pending.current);
     if (!input) return;
-    const delivery =
+    const delivery: NonNullable<typeof pendingDelivery.current> =
       pendingDelivery.current?.clientRequestId === input.clientRequestId
         ? pendingDelivery.current
         : {
             clientRequestId: input.clientRequestId,
-            mode: mode ?? 'queue',
+            mode: mode ?? (guideCurrent ? 'guidance' : 'queue'),
             queued:
-              (!!session.activeRunId && !canResume) ||
-              queue.items.length > 0 ||
-              mode === 'guidance',
+              (!!session.activeRunId && !canResume) || queue.items.length > 0 || mode === 'queue',
           };
-    if (mode && mode !== delivery.mode) {
+    if (mode && delivery.mode !== mode) {
       setSendError('上一条发送尚未确认，请先按原方式重试');
       return;
     }
@@ -1053,7 +1055,7 @@ export default function SessionPanel({
                   {canResume
                     ? '已暂停 · 发送新需求，或继续原任务'
                     : session?.activeRunId
-                      ? 'Enter 加入队列 · Shift+Enter 换行'
+                      ? 'Enter 补充当前任务 · Shift+Enter 换行'
                       : 'Enter 发送 · Shift+Enter 换行'}
                 </span>
                 <div className="composer-actions">
@@ -1063,9 +1065,10 @@ export default function SessionPanel({
                         type="text"
                         size="small"
                         disabled={sending || queue.pending || imagesBlocked || stopping}
-                        onClick={() => void send('guidance')}
+                        title="当前任务结束后发送"
+                        onClick={() => void send('queue')}
                       >
-                        立即引导
+                        稍后发送
                       </Button>
                       <Button
                         type="text"

@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 81
+revision: 82
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -10,6 +10,8 @@ confidence: inferred
 定位消息入队后的执行调用链和恢复边界。执行前须先读依赖主题 `d2c-workspace-foundation`。
 
 ## 核心流程
+
+- 工作台在当前任务处于 queued 或 running 时，Enter 和发送箭头默认以 guidance 补充当前任务，主 Agent 下次请求模型前接收，不打断已开始的工具。仅显式选择「稍后发送」才按普通队列等待。失败重试保留请求 ID 和原投递方式。
 
 - `session/messages.ts` 保存消息与 Run；`run/worker.ts` 领取任务，再由 `run/execute.ts`、`run/agent/run.ts`、`run/agent/agent.ts` 调用 Deep Agents。
 - Worker 是后台调度代码，不是消息存储；MySQL 队列和租约决定领取、续租与结算。不同会话受实例并发数约束，同会话保持单轮占用。
