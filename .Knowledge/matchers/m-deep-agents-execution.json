@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "MODEL_VIEW_REPLAY",
+    "重复写入",
+    "占位说明",
     "VECTOR 渐变",
     "渐变切图",
     "区块合并",

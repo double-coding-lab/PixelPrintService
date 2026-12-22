@@ -181,8 +181,9 @@ test('百万Token窗口仍压缩成功保存的代码及结构化报告，失败
     });
     const saved = new ToolMessage({ name: 'write_file', tool_call_id: 'write', content: '已保存' });
     const view = completedWriteView([message, saved], 1000000)[0] as AIMessage;
-    assert.equal(typeof view.tool_calls![0].args.content, 'string');
-    assert.ok(view.tool_calls![0].args.content.length < 400);
+    assert.equal(view.tool_calls![0].args.content, undefined);
+    assert.equal(view.tool_calls![0].args.savedBody.type, 'saved_body_reference');
+    assert.ok(JSON.stringify(view.tool_calls![0].args).length < 400);
     assert.equal(view.tool_calls![0].args.complete, false);
     assert.equal(view.tool_calls![0].args.merge, true);
     assert.deepEqual(view.usage_metadata, message.usage_metadata);

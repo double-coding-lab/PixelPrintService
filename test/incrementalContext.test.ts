@@ -240,7 +240,8 @@ test('已覆盖的成功写入/局部替换保留各自原始参数版本，未�
     input,
   ];
   const recent = modelContextView([batch, batchReceipt], 256)[0] as AIMessage;
-  assert.ok(recent.tool_calls![0].args.edits[0].oldText.length < 100);
+  assert.equal(recent.tool_calls![0].args.edits, undefined);
+  assert.equal(recent.tool_calls![0].args.savedBody.type, 'saved_body_reference');
   assert.equal(batch.tool_calls![0].args.edits[0].oldText, source);
   const archived = await view(messages, input.id);
   const result = modelContextView(archived, 1000000);
@@ -253,7 +254,8 @@ test('已覆盖的成功写入/局部替换保留各自原始参数版本，未�
       );
   for (const i of [0, 2, 6]) {
     const call = (result[i] as AIMessage).tool_calls![0];
-    const reference = call.args.content ?? call.args.oldText ?? call.args.edits[0].oldText;
+    for (const key of ['content', 'oldText', 'newText', 'edits']) assert.ok(!(key in call.args));
+    const reference = JSON.stringify(call.args.savedBody);
     const original = await recover(archive, reference);
     assert.deepEqual(original.request, messages[i].toDict());
     assert.ok(JSON.parse(reference).message.includes('未向文件写入此占位说明'));

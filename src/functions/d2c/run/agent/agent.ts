@@ -94,6 +94,7 @@ import { createContextSummary } from './summary';
 import { createHash, randomUUID } from 'node:crypto';
 import { ToolMessage } from '@langchain/core/messages';
 import { createDeepToolFeedback } from './feedback';
+import { guardWriteReplay } from './writeReplay';
 import { ToolIssue, readToolFeedback, toolFeedback, toolIssue } from '../toolFeedback';
 import {
   RunExecutionError,
@@ -553,7 +554,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       {
         name: 'write_file',
         description:
-          '通过平台逐文件保存源码。rule_scan可用merge=true提交本批合法rule-hits JSON，平台按rule/nodeId/trigger合并并保存累计报告；传统报告首批须含block/cache_key/generated_at/generated_by/hits，后续批次可只提交hits并继承报告头。平台已保存的原生报告只提交当前nativeScan.fingerprint和本批nativeReview，新增命中再附hits数组，不复制整份报告；rule_scan优先将content作为JSON对象提交，平台负责序列化，仍须携带当前nativeScan.fingerprint。重试不重复。中间批complete=false，最终批complete=true。其他文件不可merge，不要等到末尾一次输出大报告。',
+          '通过平台逐文件保存源码。历史 savedBody 只是已保存记录，不能用作正文。需要现有内容先 read_file，写入时提供完整真实代码。rule_scan可用merge=true提交本批合法rule-hits JSON，平台按rule/nodeId/trigger合并并保存累计报告；传统报告首批须含block/cache_key/generated_at/generated_by/hits，后续批次可只提交hits并继承报告头。平台已保存的原生报告只提交当前nativeScan.fingerprint和本批nativeReview，新增命中再附hits数组，不复制整份报告；rule_scan优先将content作为JSON对象提交，平台负责序列化，仍须携带当前nativeScan.fingerprint。重试不重复。中间批complete=false，最终批complete=true。其他文件不可merge，不要等到末尾一次输出大报告。',
         schema: z.object({
           path: z.string(),
           content:
@@ -2804,6 +2805,8 @@ export async function runAgent(input: AgentRunInput): Promise<{
           name === 'figma' ? (request.toolCall.args.command as FailureCommand) : undefined;
         const invoke = async () => {
           try {
+            if (name === 'write_file' || name === 'edit_file')
+              guardWriteReplay(name, request.toolCall.args);
             const value = await handler(request);
             if (ToolMessage.isInstance(value)) {
               const issue = readToolFeedback(value.content);

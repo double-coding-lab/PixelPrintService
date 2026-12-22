@@ -309,8 +309,9 @@ test('局部修改成功后仅压缩模型视图，失败或未知结果保留�
   });
   const success = new ToolMessage({ content: '{"ok":true}', tool_call_id: 'e' });
   const view = completedWriteView([call, success], 16000)[0] as AIMessage;
-  assert.ok(view.tool_calls![0].args.oldText.length < 100);
-  assert.ok(view.tool_calls![0].args.newText.length < 200);
+  assert.equal(view.tool_calls![0].args.oldText, undefined);
+  assert.equal(view.tool_calls![0].args.newText, undefined);
+  assert.equal(view.tool_calls![0].args.savedBody.type, 'saved_body_reference');
   assert.equal(call.tool_calls![0].args.oldText, oldText);
   const failed = new ToolMessage({
     content: '{"success":false,"outcome":"unknown"}',

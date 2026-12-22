@@ -43,9 +43,10 @@ export function confirmedWrite(result: ToolMessage, name: string, path: unknown)
   }
 }
 
-/** 短引用保留对应编辑协议；完整片段仍在原始消息中。 */
-export function editViewFields(args: Record<string, unknown>, oldText: string, newText: string) {
-  return Array.isArray(args.edits) ? { edits: [{ oldText, newText }] } : { oldText, newText };
+/** 历史摘要单列，避免把可被模型照抄的说明当成写入样例。保留路径、版本及分批标志。 */
+export function savedWriteArgs(args: Record<string, unknown>, savedBody: object) {
+  const { content, oldText, newText, edits, ...metadata } = args;
+  return { ...metadata, savedBody };
 }
 
 /** 只压缩后续请求中的已完成写入参数；实际工具输入和持久历史保持原文。 */
@@ -101,18 +102,11 @@ export function completedWriteView(messages: BaseMessage[], budget: number) {
       changed = true;
       return {
         ...call,
-        args: {
-          ...call.args,
-          ...(call.name === 'edit_file'
-            ? editViewFields(
-                call.args,
-                '[仅模型视图省略已保存的原片段，真实文件及原始参数未改写；需要时read_file读取。]',
-                `[仅模型视图省略已保存正文 ${Buffer.byteLength(content)} 字节，未将此说明写入真实文件；需要时read_file读取 ${String(call.args.path)}。]`,
-              )
-            : {
-                content: `[仅模型视图省略已保存正文，真实文件及原始参数未改写，未写入此占位说明。正文 ${Buffer.byteLength(content)} 字节，SHA-256 ${createHash('sha256').update(content).digest('hex')}；需要时read_file读取 ${String(call.args.path)}，不必重写。]`,
-              }),
-        },
+        args: savedWriteArgs(call.args, {
+          type: 'saved_body_reference',
+          bytes: Buffer.byteLength(content),
+          sha256: createHash('sha256').update(content).digest('hex'),
+        }),
       };
     });
     if (!changed) return message;

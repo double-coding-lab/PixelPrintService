@@ -8,7 +8,7 @@ import {
   type BaseMessage,
 } from '@langchain/core/messages';
 import type { HistoryArchive } from './archive';
-import { confirmedWrite, editViewFields } from './context';
+import { confirmedWrite, savedWriteArgs } from './context';
 import { readToolFeedback } from '../toolFeedback';
 import { estimateTokens } from './tokens';
 import { markdownOutline } from './markdownOutline';
@@ -86,7 +86,7 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
     for (let index = start; index < boundary; index++) {
       const request = messages[index];
       if (!AIMessage.isInstance(request) || AIMessageChunk.isInstance(request)) continue;
-      const replacements = new Map<string, string>();
+      const replacements = new Map<string, object>();
       for (const call of request.tool_calls ?? []) {
         const path = call.args.path;
         const resource =
@@ -133,7 +133,7 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
         if (Buffer.byteLength(original) > 8 * 1024 * 1024) continue;
         const sha256 = createHash('sha256').update(original).digest('hex');
         const archivePath = `/history/source_${sha256}.json`;
-        const reference = JSON.stringify({
+        const reference = {
           type: resource ? 'historical_resource_reference' : 'historical_source_reference',
           path,
           toolCallId: call.id,
@@ -153,9 +153,9 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
           message: resource
             ? '此前已读固定资料的原文按版本完整归档，原有规则与约束继续适用。需要细节时用read_file(resource=false)读取archivePath并按nextOffset回查原请求和回执，或对资源path用resource=true、view=outline定位并补读本次相关章节；目录不是完整规则，也不表示规则已通过。当前要求、失败报告和本轮新读取保持原文。'
             : '这只是模型上下文视图省略，真实文件、原始工具参数与消息均未改写，未向文件写入此占位说明。此前成功的源码操作原文及回执已按历史版本完整归档。用read_file(resource=false)读取archivePath并按nextOffset接续；当前源码另读path。此引用不表示当前版本、规则或视觉检查通过，不应重放写入。',
-        });
-        if (estimateTokens(reference) * (call.name === 'edit_file' ? 2 : 1) + 128 >= payloadTokens)
-          continue;
+        };
+        const serialized = JSON.stringify(reference);
+        if (estimateTokens(serialized) + 128 >= payloadTokens) continue;
         archive.assertHealthy();
         if (!saved.has(archivePath)) {
           const cached = await archive.load(archivePath);
@@ -166,7 +166,7 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
         archive.assertHealthy();
         if (call.name === 'read_file') {
           view[resultIndex] = new ToolMessage({
-            content: reference,
+            content: serialized,
             id: result.id,
             name: result.name,
             tool_call_id: result.tool_call_id,
@@ -190,17 +190,7 @@ export function createHistoricalSourceView(archive: HistoryArchive, budget: numb
           additional_kwargs,
           tool_calls: request.tool_calls!.map((call) => {
             const reference = replacements.get(call.id ?? '');
-            return reference
-              ? {
-                  ...call,
-                  args: {
-                    ...call.args,
-                    ...(call.name === 'edit_file'
-                      ? editViewFields(call.args, reference, reference)
-                      : { content: reference }),
-                  },
-                }
-              : call;
+            return reference ? { ...call, args: savedWriteArgs(call.args, reference) } : call;
           }),
         });
       }

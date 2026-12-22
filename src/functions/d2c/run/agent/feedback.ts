@@ -51,13 +51,14 @@ export function createDeepToolFeedback(input: {
     original?: string,
   ) {
     let feedback = issue.feedback;
+    const replay = feedback.code === 'MODEL_VIEW_REPLAY';
     const counts = feedback.action === 'retry' ? retries : adjustments;
     // 纠错按调用方可信命令分组；临时故障仍共享工具级重试预算。
     const key =
       feedback.action === 'retry'
         ? name
         : JSON.stringify([
-            name,
+            replay ? 'source_write' : name,
             command ?? '',
             feedback.code,
             feedback.path ?? '',
@@ -66,7 +67,9 @@ export function createDeepToolFeedback(input: {
     if (feedback.action !== 'user' && feedback.code !== 'RULES_FAILED') {
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
-      if (count > (feedback.action === 'retry' ? 2 : 10))
+      // 同文件的写入和编辑共用两次摘要纠错机会，防止交替调用不断覆盖。
+      const limit = feedback.action === 'retry' || replay ? 2 : 10;
+      if (count > limit)
         feedback = toolFeedback(
           feedback.action === 'retry' ? 'RETRY_EXHAUSTED' : 'ADJUSTMENT_EXHAUSTED',
           { path: feedback.path, resource: feedback.resource },

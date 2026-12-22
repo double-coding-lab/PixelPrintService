@@ -244,8 +244,8 @@ test('plain continuation restores a rebuilt graph with archived source, current 
     .filter(AIMessage.isInstance)
     .flatMap((message) => message.tool_calls ?? [])
     .find((call) => call.id === 'current-write')!;
-  assert.notEqual(currentCall.args.content, source, '当前成功的大段写入继续沿用原压缩机制');
-  assert.match(currentCall.args.content, /仅模型视图省略已保存正文/);
+  assert.equal(currentCall.args.content, undefined);
+  assert.equal(currentCall.args.savedBody.bytes, Buffer.byteLength(source));
   const savedCurrent = captures[1]
     .filter(ToolMessage.isInstance)
     .find((message) => message.tool_call_id === 'current-write')!;
@@ -254,7 +254,8 @@ test('plain continuation restores a rebuilt graph with archived source, current 
     .filter(AIMessage.isInstance)
     .flatMap((message) => message.tool_calls ?? [])
     .find((call) => call.id === 'first-write')!;
-  const writeReference = JSON.parse(oldWrite.args.content);
+  assert.equal(oldWrite.args.content, undefined);
+  const writeReference = oldWrite.args.savedBody;
   assert.equal(writeReference.type, 'historical_source_reference');
   const writeArchive = JSON.parse((await archiveFor(rebuilt).load(writeReference.archivePath))!);
   assert.equal(
@@ -341,8 +342,9 @@ test('fresh graph compacts a large successful write while its saved file and lat
       .filter(AIMessage.isInstance)
       .flatMap((message) => message.tool_calls ?? [])
       .find((call) => call.id === 'fresh-write')!;
-    assert.match(call.args.content, /仅模型视图省略已保存正文/);
-    assert.ok(call.args.content.length < source.length * 0.1);
+    assert.equal(call.args.content, undefined);
+    assert.equal(call.args.savedBody.type, 'saved_body_reference');
+    assert.ok(JSON.stringify(call.args).length < source.length * 0.1);
     assert.ok(messages.some((message) => message.text.includes('FRESH_CONSTRAINT_KEEP')));
   }
   assert.equal(files.get(path), source);
