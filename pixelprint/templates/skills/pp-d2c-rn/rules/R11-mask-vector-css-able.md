@@ -21,6 +21,7 @@
 ## RN 可表达 vs 不可表达速查
 
 **可 style 表达(不切图)**:
+- 清单 paint 标记 linear 且带 shape 的 VECTOR → 按 R09 使用渐变组件，保留方向、色标、透明度、圆角和实色内描边。图层名“蒙版”不能代替 isMask 判断。
 - 纯色矩形 / 圆角矩形 → `backgroundColor` + `borderRadius`
 - 圆形 / 椭圆 → `borderRadius`(取宽高一半)
 - 阴影 → `shadowColor/shadowOffset/shadowRadius/shadowOpacity` + `elevation`
@@ -30,7 +31,7 @@
 - 布尔运算(subtract/intersect/exclude)
 - 多层 vector 叠加(icon 组合)
 - 任何 mask 组合(RN 无 mask;MaskedView 是三方库,不默认引入)
-- 渐变(除非项目已接 LinearGradient,否则按退化表)
+- 非线性渐变、复杂混合与不规则渐变轮廓
 - 特殊纹理 / 光效 / 复杂 path
 
 ## 反例 (agent 常见错法)

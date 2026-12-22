@@ -132,7 +132,7 @@ const RN_EXPECTED: Record<string, string> = {
   R07: '保留全部可见 fills，底层 View backgroundColor，上层 Image/LinearGradient 分层组合。',
   R08: '父容器内生成独立 Image，position:absolute，宽高取 Figma × scale 数值尺寸，保留 nodeId。',
   R09: '按钮保留 LinearGradient 或使用对应背景切图，禁止用首色替代。',
-  R11: '模型判断 RN 可表达性；复合 mask/path 不可还原则整体切图，避免 View 近似。',
+  R11: '清单标有 linear 和 shape 的 VECTOR 用渐变组件，复合 mask/path 无法还原时切图，避免 View 近似。',
   R12: 'flat 合并后检查 StyleSheet key 跨文件重名，使用 block 命名空间。',
   R13: '尺寸白名单值按 Figma × scale，responsive 开启时用配置 helper rpx 包装；zIndex/flex/opacity/fontWeight 不包。',
   R14: '多个 fixed 的 zIndex 必须存在且可区分；不强求具体递增次序，动态值不计统计。',

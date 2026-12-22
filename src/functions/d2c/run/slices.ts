@@ -142,19 +142,33 @@ export async function prepareSlices(options: {
     }
   }
   /** 完整读取设计根节点，版本及节点树摘要参与断点复用范围。 */
-  async function fetchTree(key: string, node: string) {
+  async function fetchTree(key: string, node: string, paths = false) {
     await guard();
-    const { value: response, bytes } = await jsonRequest(
-      `https://api.figma.com/v1/files/${key}/nodes?${new URLSearchParams({ ids: node })}`,
-      'fetch_node',
-      node,
+    const url = new URL(`https://api.figma.com/v1/files/${key}/nodes`);
+    url.searchParams.set('ids', node);
+    if (paths) url.searchParams.set('geometry', 'paths');
+    const { value: response, bytes } = await jsonRequest(url.href, 'fetch_node', node).catch(
+      async (error: unknown) => {
+        // Large designs may fit the response budget only without the optional path data.
+        if (
+          !paths ||
+          !(error instanceof ToolIssue) ||
+          !(error.failure.cause instanceof SliceDiagnosticError) ||
+          error.failure.cause.diagnostic.reason !== 'RESPONSE_TOO_LARGE'
+        )
+          throw error;
+        await guard();
+        url.searchParams.delete('geometry');
+        return jsonRequest(url.href, 'fetch_node', node);
+      },
     );
     const root = response?.nodes?.[node]?.document as FigmaSliceNode | undefined;
     if (!root || root.id !== node) throw invalid('fetch_node', 'NODE_MISSING', node, bytes);
     return { root, revision: [response.version ?? null, response.lastModified ?? null] };
   }
   await progress('fetching');
-  const current = await fetchTree(fileKey, nodeId);
+  const native = options.target === 'rn' || options.target === 'xtaro';
+  const current = await fetchTree(fileKey, nodeId, native);
   if (typeof current.root.name === 'string') await options.onRootName?.(current.root.name);
   let baseline: FigmaSliceNode | undefined;
   if (base) {

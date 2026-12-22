@@ -42,7 +42,7 @@ export const RULE_SOURCE_SHA256: Record<string, Record<string, string>> = {
     'R10-no-fake-solid-color.md':
       '2fc8703b1aa3987ccd4d1be1c878946b6535487713bd56fdc05a0286c98a0c4e',
     'R11-mask-vector-css-able.md':
-      'ba451a5df3a4f22e72c750f1ffc329cd60b0ee30d196b116ead1707d68c1b51b',
+      '6726b4276dc4c3f0adb401adaee584c6785550e577f695b27a1a57a4386fc7d9',
     'R12-flat-mode-naming.md': 'cd5f10bf2e43376cd1901a6cab71dc9ee01d930d2f12eb37edb86803b8c6c0d9',
     'R13-unit-scale.md': 'd651a0d4ad7d5e93b8aa6d4700b3a258b06977f32689d9ef2efccd652fca70e5',
     'R14-fixed-z-index.md': '7daba349260c886f7a9f83b9d15459ce73b039a5ea268ff07e61731d8bf389d1',

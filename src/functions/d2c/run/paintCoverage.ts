@@ -65,6 +65,8 @@ export function paintCoverage(plans: PaintPlan[], sources: { path: string; conte
         }
         const gradient = /Gradient$/.test(tag) || /gradient\s*\(/i.test(body);
         const image = /^(?:img|X?Image|ImageBackground)$/.test(tag) || /url\s*\(/.test(body);
+        if (plan.shape && plan.strategy === 'linear' && image && !gradient)
+          issue('DESIGN-GRADIENT', '规则矢量背景使用线性渐变组件', '使用图片');
         if (
           plan.strategy &&
           plan.strategy !== 'isolate' &&

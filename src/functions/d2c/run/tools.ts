@@ -297,7 +297,7 @@ export async function createGenerationTools(input: {
     }
     return sliceHash(
       JSON.stringify([
-        'paint-v1',
+        input.target === 'h5' ? 'paint-v1' : 'paint-v2',
         input.target,
         scope,
         revision,
