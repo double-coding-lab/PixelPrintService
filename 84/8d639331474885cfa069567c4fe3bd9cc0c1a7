@@ -1,0 +1,53 @@
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_43abd86791cf14 3,429-430
+pixelprint/templates/skills/pp-d2c-rn/bin/rules/R04-text-gradient.mjs
+  s_f084de538b079d::t_41a64ed36a24c8 1,36
+pixelprint/templates/skills/pp-d2c-rn/bin/rules/R09-btn-bgc.mjs
+  s_f084de538b079d::t_9343f18b93f2fa 1,28,39
+preview-template/container/build.mjs
+  s_f084de538b079d::t_64a3a9452b1edf 1,217
+preview-template/container/linear-gradient.mjs
+  s_f084de538b079d::t_678d4fd2102b5a 1-38
+src/functions/d2c/run/agent/agent.ts
+  s_f084de538b079d::t_26ea96b4bb6fe7 1,1294-1324,1381-1391,1397
+src/functions/d2c/run/agent/images.ts
+  s_f084de538b079d::t_b074fe4f032b71 25,30-36,112,181
+src/functions/d2c/run/agent/subagentTools.ts
+  s_f084de538b079d::t_393e83e4e9932a 200-214
+src/functions/d2c/run/designPaint.ts
+  s_f084de538b079d::t_9e68b3f86bda43 1-112
+src/functions/d2c/run/designReference.ts
+  s_f084de538b079d::t_6877ca7bf940b2 55,102-137
+src/functions/d2c/run/instructions.ts
+  s_f084de538b079d::t_f844c7ec098c46 1-2,14-15
+src/functions/d2c/run/paintCoverage.ts
+  s_f084de538b079d::t_9e1d2c8656c052 1-117
+src/functions/d2c/run/ruleScan/adapters.ts
+  s_f084de538b079d::t_ce4cfa13e2a203 130,134
+src/functions/d2c/run/slices.ts
+  s_f084de538b079d::t_0107bd9a48e9b4 1,66,197,629
+src/functions/d2c/run/tools.ts
+  s_f084de538b079d::t_87b68437b954de 1-2,78,296-302,1575,1599,1606-1611,1623-1627,1677-1702,2336-2368,2490
+src/functions/d2c/run/types.ts
+  s_f084de538b079d::t_ab5cc8c484fd51 112
+test/designPaint.test.ts
+  s_f084de538b079d::t_4f89f85446a3bf 1-102
+test/rnGradientPreview.test.ts
+  s_f084de538b079d::t_f4bee8aee9771a 1-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "848d639331474885cfa069567c4fe3bd9cc0c1a7",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
