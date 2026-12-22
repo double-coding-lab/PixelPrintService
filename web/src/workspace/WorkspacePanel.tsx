@@ -9,7 +9,6 @@ import {
   mayChangeWorkspaceTeam,
   mayDeleteSession,
 } from './managementPermissions';
-import { saveForkDraft } from './sessionDraft';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Radio } from 'antd';
 import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
@@ -233,31 +232,14 @@ export default function WorkspacePanel({
                   ...(figmaUrl.trim()
                     ? {
                         figmaUrl: figmaUrl.trim(),
-                        ...(requirement.trim()
-                          ? { initialMessage: requirement.trim() }
-                          : { startGeneration: false }),
+                        startGeneration: true,
+                        ...(requirement.trim() ? { initialMessage: requirement.trim() } : {}),
                       }
                     : {}),
                 },
           ),
         },
       );
-      if (
-        !repo &&
-        session.createdUserId &&
-        session.figmaUrl &&
-        !session.activeRunId &&
-        !requirement.trim()
-      ) {
-        saveForkDraft(
-          session.createdUserId,
-          workspaceId,
-          session.sessionId,
-          '请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：' +
-            session.figmaUrl +
-            '\n用户需求：',
-        );
-      }
       setDesignName('');
       closeCreation();
       setRequirement('');
@@ -511,7 +493,7 @@ export default function WorkspacePanel({
                           onChange={(event) => setRequirement(event.target.value)}
                           autoSize={{ minRows: 2, maxRows: 5 }}
                           disabled={pending}
-                          placeholder="填写后创建时直接生成，留空可在会话中补充后发送"
+                          placeholder="创建后直接生成，留空则按设计稿默认生成"
                         />
                       </>
                     )}

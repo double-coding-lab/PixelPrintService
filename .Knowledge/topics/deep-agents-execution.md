@@ -9,7 +9,7 @@ confidence: inferred
 
 ## 暂停与局部生成
 
-- 工作台填写生成需求后，创建时用 initialMessage 合并设计链接和首轮要求。留空时传 startGeneration=false，先编辑草稿。
+- 工作台填写生成需求后，创建时用 initialMessage 合并设计链接和首轮要求。设计稿会话传 startGeneration=true，需求留空也会自动发送默认生成消息，不预填聊天框。
 - 活跃 Worker 每秒按 runId 检查暂停标记，发出中止信号，按租约归属结算 interrupted。工具未退出前仍占本地执行槽。失联实例仍由租约过期回收。
 - 明确局部需求先定位节点。截图传 nodeId，prepare_slices 按组件传 rootNodeId 和独立 slug。切图遇 guidance_pending 让出当前批次，下一次主模型调用前消费引导，普通排队消息不打断。
 

@@ -10,7 +10,13 @@ type BrowserRoute = {
   request(): {
     url(): string;
     method(): string;
-    postDataJSON(): { content: string; mode?: string };
+    postDataJSON(): {
+      content: string;
+      mode?: string;
+      figmaUrl?: string;
+      startGeneration?: boolean;
+      initialMessage?: string;
+    };
   };
   fulfill(options: { json: unknown; status?: number }): Promise<void>;
 };
@@ -109,6 +115,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     let release: (() => void) | undefined;
     let hold = false;
     const sent: { path: string; content: string; mode?: string }[] = [];
+    const address = 'https://www.figma.com/design/example?node-id=1-2';
+    let creation:
+      | { figmaUrl?: string; startGeneration?: boolean; initialMessage?: string }
+      | undefined;
     const session = (sessionId: string) => ({
       sessionId,
       workspaceId: 'workspace-a',
@@ -144,7 +154,8 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
               status: 500,
               json: { success: false, resultMessage: '创建失败' },
             });
-          data = session('session-new');
+          creation = route.request().postDataJSON();
+          data = session(creation.figmaUrl ? 'session-design' : 'session-new');
         } else
           return route.fulfill({
             json: { success: true, rows: [session('session-a'), session('session-b')], total: 2 },
@@ -273,6 +284,23 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     assert.equal(await input.inputValue(), '');
     const cache = await page.evaluate(() => Object.values(localStorage).join(''));
     assert.ok(!cache.includes('credential-secret-never-cached'));
+    running = false;
+    const before = sent.length;
+    for (const [index, requirement] of ['', '只做学生票入口'].entries()) {
+      await page.getByRole('button', { name: '新建会话', exact: true }).click();
+      await page.locator('#session-figma').fill(address);
+      if (requirement) await page.locator('#session-requirement').fill(requirement);
+      await page.getByRole('button', { name: '创建会话', exact: true }).click();
+      await page.waitForFunction(
+        (count: number) => (window as any).selected.length === count,
+        index + 2,
+      );
+      assert.equal(creation?.figmaUrl, address);
+      assert.equal(creation?.startGeneration, true);
+      assert.equal(creation?.initialMessage, requirement || undefined);
+      assert.equal(await input.inputValue(), '');
+      assert.equal(sent.length, before);
+    }
     // 身份慢于会话加载：输入不等待身份，身份返回后写入本人作用域。
     actor = 'charlie';
     let identify!: () => void;
