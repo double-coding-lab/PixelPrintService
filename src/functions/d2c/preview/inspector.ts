@@ -105,7 +105,11 @@ function installInspector() {
       'justify-content',
       'border-radius',
     ];
+    const styleName = element
+      .closest('[data-pp-style], [data-node-id]')
+      ?.getAttribute('data-pp-style');
     return {
+      ...(styleName && /^[\w$-]{1,120}$/.test(styleName) ? { styleName } : {}),
       tagName: element.localName.slice(0, 100),
       id: element.id.slice(0, 500),
       className: (element.getAttribute('class') ?? '').slice(0, 4000),

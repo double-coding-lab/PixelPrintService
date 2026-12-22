@@ -554,6 +554,12 @@ export function createEditService(
               editor: detached ? previewPrefix.slice(0, -1) : 'workspace',
               phase,
               ...(artifactPath ? { artifactPath } : {}),
+              totalMs: Math.round(performance.now() - started),
+              phaseMs: {
+                ...durations,
+                [phase]: (durations[phase] ?? 0) + Math.round(performance.now() - since),
+              },
+              ...sandboxTiming,
               ...previewFailureDetails(error),
               ...(diagnostic ? { diagnostic } : {}),
             }),

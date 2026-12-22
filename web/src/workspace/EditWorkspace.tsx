@@ -34,7 +34,7 @@ import { filterEditableFiles } from './editableFiles';
 import Icon from '../components/Icon';
 import FileTypeIcon from '../components/FileTypeIcon';
 import GlobalSearch from './EditorSearch';
-import type { EditorReveal } from './globalSearch';
+import { inspectorSearchFiles, type EditorReveal } from './globalSearch';
 
 export type SourceSearchRequest = InspectorSourceRequest & {
   requestId: string;
@@ -236,12 +236,14 @@ export function EditWorkspaceSurface({
   const [searchQuery, setSearchQuery] = useState(sourceSearch?.query ?? '');
   const [searchProperty, setSearchProperty] = useState(sourceSearch?.property);
   const [searchFocus, setSearchFocus] = useState(0);
+  const [inspectorSearch, setInspectorSearch] = useState(!!sourceSearch);
   const [sourceSearchVersion, setSourceSearchVersion] = useState(0);
   const [reveal, setReveal] = useState<EditorReveal>();
   const revealSequence = useRef(0);
   /** 搜索请求只改变导航状态，保留当前 controller 及其未保存源码。 */
   const locateSource = useCallback((request: InspectorSourceRequest) => {
     setResourceView('source');
+    setInspectorSearch(true);
     setSearchQuery(request.query);
     setSearchProperty(request.property);
     setSourceSearchVersion((prior) => prior + 1);
@@ -258,6 +260,7 @@ export function EditWorkspaceSurface({
         event.preventDefault();
         event.stopPropagation();
         setResourceView('source');
+        setInspectorSearch(false);
         setSearchProperty(undefined);
         setSearchOpen(true);
         setSearchFocus((prior) => prior + 1);
@@ -268,6 +271,10 @@ export function EditWorkspaceSurface({
   }, []);
   const width = 'auto';
   const editable = useMemo(() => filterEditableFiles(files), [files]);
+  const searchFiles = useMemo(
+    () => (inspectorSearch ? inspectorSearchFiles(editable) : editable),
+    [editable, inspectorSearch],
+  );
   const selected =
     editable.find((file) => file.path === (selectedPath || entryPath)) ?? editable[0];
   const dirtyPaths = editable
@@ -517,6 +524,7 @@ export function EditWorkspaceSurface({
                   type="text"
                   icon={<Icon name="search" />}
                   onClick={() => {
+                    setInspectorSearch(false);
                     setSearchProperty(undefined);
                     setSearchOpen(true);
                     setSearchFocus((prior) => prior + 1);
@@ -543,11 +551,14 @@ export function EditWorkspaceSurface({
             {searchOpen && resourceView === 'source' && (
               <GlobalSearch
                 key={sourceSearchVersion}
-                files={editable}
+                files={searchFiles}
                 query={searchQuery}
                 property={searchProperty}
                 focusRequest={searchFocus}
-                onQueryChange={setSearchQuery}
+                onQueryChange={(query) => {
+                  setInspectorSearch(false);
+                  setSearchQuery(query);
+                }}
                 onClose={() => setSearchOpen(false)}
                 onSelect={(match) => {
                   setSelectedPath(match.path);

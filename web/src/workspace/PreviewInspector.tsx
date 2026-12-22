@@ -23,6 +23,7 @@ export function inspectorSourceRequest(
 ): InspectorSourceRequest {
   return {
     query:
+      element.styleName ||
       element.nodeId ||
       element.className
         .split(/\s+/)
@@ -60,6 +61,7 @@ export type InspectedElement = {
   id: string;
   className: string;
   nodeId: string;
+  styleName?: string;
   selector: string;
   rect: { x: number; y: number; width: number; height: number };
   styles: Record<string, string>;
@@ -154,7 +156,16 @@ export function validateInspectorMessage(
   const element = value.element;
   if (
     !record(element) ||
-    !keys(element, ['tagName', 'id', 'className', 'nodeId', 'selector', 'rect', 'styles'])
+    !keys(element, [
+      'tagName',
+      'id',
+      'className',
+      'nodeId',
+      ...(Object.hasOwn(element, 'styleName') ? ['styleName'] : []),
+      'selector',
+      'rect',
+      'styles',
+    ])
   )
     return null;
   if (
@@ -163,6 +174,8 @@ export function validateInspectorMessage(
     !textWithin(element.id, 500) ||
     !textWithin(element.className, 4000) ||
     !textWithin(element.nodeId, 200) ||
+    (Object.hasOwn(element, 'styleName') &&
+      (!textWithin(element.styleName, 120) || !/^[\w$-]+$/.test(element.styleName))) ||
     !textWithin(element.selector, 2000)
   )
     return null;
@@ -190,6 +203,7 @@ export function validateInspectorMessage(
       id: element.id,
       className: element.className,
       nodeId: element.nodeId,
+      ...(typeof element.styleName === 'string' ? { styleName: element.styleName } : {}),
       selector: element.selector,
       rect: {
         x: rect.x as number,
@@ -583,7 +597,7 @@ export default function PreviewInspector({
     }
   }
   if (!inspector.enabled || !element) return null;
-  const className = lastInspectorClassName(element.className);
+  const className = element.styleName || lastInspectorClassName(element.className);
   /** 仅用户点击后进入源码查找，使用主站固定回调，不接受iframe提供路径。 */
   function locate(property?: string) {
     if (!element || !onLocateSource) return;

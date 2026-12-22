@@ -52,3 +52,26 @@ test('审查从设计节点定位源码，过滤运行类名并识别 CSS Module
     { query: 'width', property: 'width' },
   );
 });
+
+test('RN 预览保留静态样式名，不执行动态表达式或改写原样式', async () => {
+  const { createPreviewSourceNodes } = await import(
+    pathToFileURL(path.resolve('preview-template/container/source-nodes.mjs')).href
+  );
+  const plugin = createPreviewSourceNodes('rn', '/work');
+  const transform = (jsx: string) =>
+    plugin.transform(
+      `import { View as Box } from 'react-native'; export default ${jsx}`,
+      '/work/page.tsx',
+    )?.code;
+  assert.match(transform('<Box style={styles.scrollContent} />'), /ppStyle:"scrollContent"/);
+  assert.match(
+    transform(`<Box style={[sheet['root'], active && styles.bold]} data-node-id="a" />`),
+    /nodeId:"a",ppStyle:"root"/,
+  );
+  const merged = transform('<Box dataSet={getData()} style={s.title} data-node-id={item.id} />');
+  assert.match(merged, /ppStyle:"title"/);
+  assert.equal(merged.match(/getData\(\)/g).length, 1);
+  assert.ok(merged.includes('data-node-id={item.id}'));
+  for (const expr of ['styles[key]', 'getStyle()', '{padding: 4}', 'active && styles.bold'])
+    assert.equal(transform(`<Box style={${expr}} />`), undefined);
+});

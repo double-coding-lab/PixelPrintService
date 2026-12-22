@@ -1,6 +1,26 @@
 import path from 'node:path';
 import ts from 'typescript';
 
+/** Read the first static style reference without evaluating conditional or computed styles. */
+function sourceStyleName(expression) {
+  if (!expression) return;
+  if (ts.isArrayLiteralExpression(expression)) {
+    for (const item of expression.elements) {
+      const name = sourceStyleName(item);
+      if (name) return name;
+    }
+    return;
+  }
+  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression))
+    return sourceStyleName(expression.expression);
+  const name = ts.isPropertyAccessExpression(expression)
+    ? expression.name.text
+    : ts.isElementAccessExpression(expression) && ts.isStringLiteral(expression.argumentExpression)
+      ? expression.argumentExpression.text
+      : undefined;
+  if (name && /^[\w$-]{1,120}$/.test(name) && ts.isIdentifier(expression.expression)) return name;
+}
+
 /** RNWeb only exposes dataSet fields as DOM data-* attributes. Preserve source node
  * identity in the preview without changing delivered source or component behavior. */
 export function createPreviewSourceNodes(target, root) {
@@ -48,6 +68,10 @@ export function createPreviewSourceNodes(target, root) {
           const dataset = attrs.find(
             (attr) => ts.isJsxAttribute(attr) && attr.name.getText(tree) === 'dataSet',
           );
+          const style = attrs.find(
+            (attr) => ts.isJsxAttribute(attr) && attr.name.getText(tree) === 'style',
+          )?.initializer;
+          const styleName = style && ts.isJsxExpression(style) && sourceStyleName(style.expression);
           const value = source?.initializer;
           const literal =
             value &&
@@ -59,7 +83,7 @@ export function createPreviewSourceNodes(target, root) {
                 ? value.expression
                 : undefined);
           if (
-            literal &&
+            (literal || styleName) &&
             !attrs.some(ts.isJsxSpreadAttribute) &&
             (!dataset ||
               (dataset.initializer &&
@@ -67,14 +91,20 @@ export function createPreviewSourceNodes(target, root) {
                 dataset.initializer.expression))
           ) {
             const prior = dataset?.initializer?.expression?.getText(tree);
-            const next = `dataSet={{${prior ? `...(${prior}),` : ''}nodeId:${JSON.stringify(literal.text)}}}`;
+            const fields = [
+              prior && `...(${prior})`,
+              literal && `nodeId:${JSON.stringify(literal.text)}`,
+              styleName && `ppStyle:${JSON.stringify(styleName)}`,
+            ].filter(Boolean);
+            const next = `dataSet={{${fields.join(',')}}}`;
+            const replace = dataset || (literal && source);
             edits.push({
-              start: source.getStart(tree),
-              end: source.end,
-              text: dataset ? '' : next,
+              start: replace ? replace.getStart(tree) : node.tagName.end,
+              end: replace ? replace.end : node.tagName.end,
+              text: replace ? next : ` ${next}`,
             });
-            if (dataset)
-              edits.push({ start: dataset.getStart(tree), end: dataset.end, text: next });
+            if (dataset && literal)
+              edits.push({ start: source.getStart(tree), end: source.end, text: '' });
           }
         }
         ts.forEachChild(node, visit);

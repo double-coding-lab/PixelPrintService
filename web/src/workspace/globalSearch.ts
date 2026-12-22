@@ -28,6 +28,11 @@ export const SEARCH_LIMITS = {
   timeoutMs: 1500,
 };
 
+/** 审查只查源码候选，规则命中报告仍可通过手动全文搜索查看。 */
+export function inspectorSearchFiles(files: SearchFile[]): SearchFile[] {
+  return files.filter((file) => !/(^|\/)rule-hits\.json$/.test(file.path));
+}
+
 /** 在发送 Worker 前限制克隆体积；长度以 Monaco 使用的 UTF-16 单位计。 */
 export function prepareSearchFiles(files: SearchFile[]): {
   files: SearchFile[];

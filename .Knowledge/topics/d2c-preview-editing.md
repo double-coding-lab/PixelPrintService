@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 54
+revision: 55
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -68,6 +68,7 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 ## 临时预览失败诊断
 
 - 工作区、广场和个人作品临时编辑器的失败按snapshot、input、build、output、cache、publish分类，页面显示固定说明和排查编号；编译错误同时提供经过白名单校验的文件定位。图片读取或校验失败、编译失败和缓存保存失败分别提示。
+- 失败日志用 totalMs 和 phaseMs 记录总耗时及各阶段耗时，包括失败时尚未结束的阶段。
 - 通用服务日志关联errorId、editId、来源ID、修订及输入相对文件路径，只保留固定网络码、storageStage、状态码和结构化编译诊断；原始异常、堆栈、源码、存储凭据及外部响应正文保持私有。
 - 日志回调失败不影响构建结算；主动取消、关闭和任务替换保持作业与修订边界。历史仅有通用错误的记录无法补回原因，重新保存产生新作业后获取诊断；不会自动重放构建或覆盖草稿。
 
@@ -191,7 +192,9 @@ RN Web兼容说明图标位于工具栏最左侧，其余预览操作靠右排�
 
 ## 审查元素的源码定位
 
-RN Web 预览编译把原生组件上的静态 `data-node-id` 写入 `dataSet`，以便在渲染后定位设计节点，交付源码保持原样。源码查找优先使用设计节点 ID，缺少节点 ID 时过滤 RN Web 生成类名，并从 CSS Modules 编译类名提取源码候选。
+RN Web 预览编译将原生组件的静态设计节点 ID 和可识别样式名合并到 `dataSet`，交付源码保持原样。审查元素优先使用 `data-pp-style` 标记的样式名查找与复制。选中 `style={styles.scrollContent}` 后点击 padding，查找的是 scrollContent。样式数组取首个可静态识别的直接引用，动态下标和函数调用不推断。缺少标记时沿用设计节点 ID 与过滤运行时哈希后的类名等候选。CSS Modules 编译类名保留源码候选。
+
+审查发起的查找跳过 `rule-hits.json`，手动全文搜索仍覆盖该文件。已打开的编辑副本和未保存修改保持不变。已有预览需重新构建才能包含新标记。
 
 ## 预览依赖锁文件精确匹配
 
