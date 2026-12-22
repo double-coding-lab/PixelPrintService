@@ -1,0 +1,27 @@
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_29ed48aab8d067 3,14-15
+test/sessionBranchesBrowser.test.ts
+  s_f084de538b079d::t_cb72746e109014 438,445,450
+test/sessionDraftBrowser.test.ts
+  s_f084de538b079d::t_25bd4dc4e63251 221-222,225-226,230-231
+web/src/workspace/MessageQueue.tsx
+  s_f084de538b079d::t_1a18599a6285e8 23-24,41,43-49,70
+web/src/workspace/SessionPanel.tsx
+  s_f084de538b079d::t_d5b795f262e0b7 253-256,258,353,357,362,364,366,1058,1068-1069,1071
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "96820d4cf5d8c69b65cfbb2f7d2d7a140983a507",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
