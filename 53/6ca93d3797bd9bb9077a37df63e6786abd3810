@@ -1,0 +1,41 @@
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_96dfe88130c9a8 10-15
+src/functions/d2c/run/agent/agent.ts
+  s_f084de538b079d::t_37a750a7facf1a 629,632,641,644
+src/functions/d2c/run/execute.ts
+  s_f084de538b079d::t_eb1b46f4dfcc62 3-4,344,349-353,518-537
+src/functions/d2c/run/instructions.ts
+  s_f084de538b079d::t_4c851173654178 34
+src/functions/d2c/run/leases.ts
+  s_f084de538b079d::t_50e4ba9a2fa121 106,353-366
+src/functions/d2c/run/runControl.ts
+  s_f084de538b079d::t_a21f18c8a4961f 1-37
+src/functions/d2c/run/tools.ts
+  s_f084de538b079d::t_ad2c394e162171 46,136-137,1376-1389,2430-2440,2463,2509-2518,2523,2526-2528,2542,2554,2579-2583,2585
+src/functions/d2c/run/types.ts
+  s_f084de538b079d::t_e8148852454ae5 135
+src/functions/d2c/run/worker.ts
+  s_f084de538b079d::t_704c6a1fe58fd1 15,151-158,217-220
+src/functions/d2c/session.ts
+  s_f084de538b079d::t_71507cce800c23 536,549-565
+test/designContextRuntime.test.ts
+  s_f084de538b079d::t_eef04340d7e416 7,26,78-83,93,264-316
+web/src/workspace/WorkspacePanel.tsx
+  s_f084de538b079d::t_c8502ae1be7316 12,80,233-240,245-260,263,505-517
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "536ca93d3797bd9bb9077a37df63e6786abd3810",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
