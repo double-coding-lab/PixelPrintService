@@ -16,7 +16,7 @@ const definitions = {
   ],
   INVALID_ASSET_URL: [
     'adjust',
-    '源码包含本地PP图片地址，未写入或验收。请读取.d2c-cache/<设计稿fileKey>/asset-urls.json，用images中已登记的完整URL替换；禁止localhost、127.0.0.1和webapp占位前缀，不追加static目录。主Agent和子Agent遵循同一规则。',
+    '源码包含本地图片引用，未写入或验收。RN 使用 source={{uri: 完整URL}}，xTaro 使用 src 字符串。请读取.d2c-cache/<设计稿fileKey>/asset-urls.json，用images中已登记的完整URL替换；禁止localhost、127.0.0.1和webapp占位前缀，不追加static目录。主Agent和子Agent遵循同一规则。',
   ],
   DELEGATION_TASK_TOO_LARGE: [
     'adjust',

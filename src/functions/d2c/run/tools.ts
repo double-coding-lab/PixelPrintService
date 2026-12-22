@@ -12,6 +12,7 @@ import { blockRuleScopeArgs } from './ruleScan/blockRuleScope';
 import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
 import { SliceDiagnosticError } from './sliceDiagnostics';
+import { nativeImageSource } from './nativeImageSource';
 import { hasLocalImageUrl, modelImageConfig } from './imagePolicy';
 import { invalidBlockDirectory } from '../utils/blockPaths';
 import {
@@ -1150,13 +1151,19 @@ export async function createGenerationTools(input: {
       const expanded = content !== original;
       if (!internal)
         content = injectFontFaces(relative, content, input.fontFaces ?? defaultFontFaces);
-      if (hasLocalImageUrl(relative, content))
+      const mapped =
+        internal || input.target === 'h5'
+          ? content
+          : nativeImageSource(input.target, relative, content, input.assetUrls?.());
+      if (mapped === null || hasLocalImageUrl(relative, mapped))
         throw toolIssue(
           'INVALID_ASSET_URL',
           'VALIDATION_FAILED',
           { stage: 'tool', tool: 'write_file' },
           { path: relative },
         );
+      const mappedImages = mapped !== content;
+      content = mapped;
       const filename = await resolveWorkspacePath(restored.workspace, relative);
 
       const pair = flat
@@ -1223,12 +1230,14 @@ export async function createGenerationTools(input: {
           changedSources.add(file.path);
       }
       if (!document) mutation++;
-      if (expanded)
+      if (expanded || mappedImages)
         return JSON.stringify({
           ok: true,
           path: relative,
           sha256: synced.get(relative),
-          message: '已按导入顺序合入区块样式，无需重复追加。',
+          message: mappedImages
+            ? '已使用登记网图替换本地图片引用，继续编辑前请读取保存后的源码。'
+            : '已按导入顺序合入区块样式，无需重复追加。',
         });
       if (pair || target) {
         if (target) flatAssembly.syncedPaths.add(target);
@@ -1953,7 +1962,10 @@ export async function createGenerationTools(input: {
           const actual = flatProblem(file, source);
           if (actual) mergeProblems.push({ file, actual });
         }
-        if (hasLocalImageUrl(file, source))
+        if (
+          hasLocalImageUrl(file, source) ||
+          (input.target !== 'h5' && nativeImageSource(input.target, file, source) === null)
+        )
           throw toolIssue(
             'INVALID_ASSET_URL',
             'VALIDATION_FAILED',
