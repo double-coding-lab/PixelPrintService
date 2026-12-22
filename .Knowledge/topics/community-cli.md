@@ -1,6 +1,6 @@
 ---
 id: community-cli
-revision: 9
+revision: 10
 summary: "社区客户端授权、独立CLI与Figma插件包"
 primary: feature
 confidence: inferred
@@ -44,7 +44,7 @@ CLI发布版本、标签校验及npm配置见[独立仓库发布管理](https://
 ## 按目标复用默认工作区
 
 - h5 → WEB CLI 工作区、rn → RN CLI 工作区；生成客户端在默认工作区请求中提交 target。
-- 服务端按规范化身份与目标派生稳定 ID，唯一索引仲裁并发；重命名继续复用。新旧 CLI 工作区均保持个人归属、禁止删除，显式 workspace/new-workspace 沿原权限选择。
+- 服务端按规范化身份与目标派生稳定 ID，唯一索引仲裁并发；重命名继续复用。新旧 CLI 工作区均允许创建者转入团队，禁止删除。CLI 和 Figma 插件默认生成时跳过已转团队和已删除的工作区，复用或新建个人工作区。并发创建冲突时回读并校验归属，其他创建者占用时拒绝复用。显式 workspace/new-workspace 沿原权限选择。
 - 省略 target 的旧客户端沿用原 CLI 工作区；历史工作区及会话保留，不按目标迁移。新 CLI 在创建会话前核对响应 cliTarget，缺失或不符即中止并提示升级。全部服务实例先升级，再发布 CLI；服务端回滚也须保留目标协议。
 - 公仓只开放 h5/rn，xtaro 请求由接口及 CLI 拒绝。
 

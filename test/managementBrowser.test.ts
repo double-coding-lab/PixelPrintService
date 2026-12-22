@@ -51,6 +51,8 @@ test(
       ],
     });
     let role = 'member';
+    const cliId = `cli-${'a'.repeat(40)}-0`;
+    let cliTeam: string | null = null;
     const writes: string[] = [];
     const styles =
       (
@@ -95,24 +97,30 @@ test(
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ success: true, data }));
       };
-      const viewer = role === 'owner' ? 'alice' : role === 'upper' ? 'manager' : 'carol';
+      const cli = role === 'cli';
+      const owner = role === 'owner' || cli;
+      const viewer = owner ? 'alice' : role === 'upper' ? 'manager' : 'carol';
       const w = {
-        workspaceId: 'w1',
-        name: '共享页面',
+        workspaceId: cli ? cliId : 'w1',
+        name: cli ? 'RN CLI 工作区' : '共享页面',
         status: 'ready',
-        teamId: role === 'upper' ? 't1' : 'pixelprint-public',
+        teamId: cli ? cliTeam : role === 'upper' ? 't1' : 'pixelprint-public',
         configRevision: 1,
         resource: null,
         createdUserId: 'alice',
         creatorName: '张三',
-        isOwner: role === 'owner',
-        canRename: role === 'owner',
-        canChangeTeam: role === 'owner',
-        canDelete: role !== 'member',
+        isOwner: owner,
+        canRename: owner,
+        canChangeTeam: owner,
+        canDelete: !cli && role !== 'member',
       };
       const path = url.pathname.slice('/api/d2c'.length);
       if (req.method === 'DELETE' || req.method === 'PATCH' || req.method === 'PUT') {
         writes.push(path);
+        if (req.method === 'PUT' && path === '/workspaces/' + cliId + '/team') {
+          cliTeam = JSON.parse(body).teamId;
+          return send({ ...w, teamId: cliTeam });
+        }
         return send({ deleted: true });
       }
       if (path === '/users/me') return send({ userId: viewer, name: labels[viewer] });
@@ -140,12 +148,12 @@ test(
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify({ success: true, rows: [w], total: 1 }));
       }
-      if (path === '/workspaces/w1') return send(w);
-      if (path === '/workspaces/w1/sessions') {
+      if (path === '/workspaces/' + w.workspaceId) return send(w);
+      if (path === '/workspaces/' + w.workspaceId + '/sessions') {
         const rows = [
           {
             sessionId: 's1',
-            workspaceId: 'w1',
+            workspaceId: w.workspaceId,
             name: '王五的会话',
             createdUserId: 'carol',
             creatorName: '王五',
@@ -159,7 +167,7 @@ test(
           },
           {
             sessionId: 's2',
-            workspaceId: 'w1',
+            workspaceId: w.workspaceId,
             name: '李四的会话',
             createdUserId: 'bob',
             creatorName: '李四',
@@ -229,6 +237,17 @@ test(
     assert.deepEqual(writes, []);
     await mkdir('.runtime/management', { recursive: true });
     await page.screenshot({ path: '.runtime/management/upper.png', fullPage: true });
+    await page.goto(`${origin}/?role=cli`);
+    await page.locator('.workspace-home-row').filter({ hasText: 'RN CLI 工作区' }).click();
+    await page.getByRole('button', { name: '工作区设置', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '工作区设置' });
+    await settings.getByRole('combobox', { name: '工作区归属' }).click();
+    await page.locator('.ant-select-item-option').filter({ hasText: '设计团队' }).click();
+    await settings.getByText(/后续 CLI 和插件/).waitFor();
+    await settings.getByRole('button', { name: /保\s*存/ }).click();
+    await settings.waitFor({ state: 'hidden' });
+    assert.equal(cliTeam, 't1');
+    assert.deepEqual(writes, ['/workspaces/' + cliId + '/team']);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/?role=member`);
     await page.locator('.workspace-home-row').waitFor();

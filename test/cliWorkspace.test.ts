@@ -1,4 +1,5 @@
 import './helpers/projectFixture';
+import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -230,11 +231,12 @@ test('CLI默认工作区跨服务复用、个人隔离，重命名后复用并�
   const other = await f.service.ensureCli({ userId: 'employee-b' });
   assert.notEqual(other.workspaceId, first.workspaceId);
   assert.equal(other.teamId, null);
-  await assert.rejects(
-    f.service.setTeam('employee-a', first.workspaceId!, 'team-a'),
-    (error: unknown) =>
-      error instanceof WorkspaceError && error.reason === 'CLI_WORKSPACE_PERSONAL',
-  );
+  const shared = await f.service.setTeam('employee-a', first.workspaceId!, PUBLIC_TEAM_ID);
+  assert.equal(shared.teamId, PUBLIC_TEAM_ID);
+  assert.equal(shared.canDelete, false);
+  const personal = await secondService.ensureCli({ userId: 'employee-a' });
+  assert.notEqual(personal.workspaceId, first.workspaceId);
+  assert.equal(personal.teamId, null);
   await assert.rejects(
     secondService.remove('employee-a', first.workspaceId!),
     (error: unknown) =>
@@ -242,7 +244,7 @@ test('CLI默认工作区跨服务复用、个人隔离，重命名后复用并�
   );
   assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
   assert.equal(first.canDelete, false);
-  assert.equal(first.canChangeTeam, false);
+  assert.equal(first.canChangeTeam, true);
 });
 
 test('并发CLI初始化由唯一索引复用一份工作区', async () => {
@@ -319,7 +321,7 @@ test('h5/rn按规范化身份独立复用，旧工作区及会话原样保留，
     assert.equal(row.teamId, null);
     assert.equal(row.createdUserId, owner.userId);
     assert.equal(row.canDelete, false);
-    assert.equal(row.canChangeTeam, false);
+    assert.equal(row.canChangeTeam, true);
     assert.ok(isCliWorkspaceId(row.workspaceId!));
     assert.ok(row.workspaceId!.length <= 64);
     assert.ok(!ids.has(row.workspaceId));
@@ -329,7 +331,7 @@ test('h5/rn按规范化身份独立复用，旧工作区及会话原样保留，
     assert.equal(reused.workspaceId, row.workspaceId);
     assert.equal(reused.name, '自定义名称');
     assert.equal(reused.canDelete, false);
-    assert.equal(reused.canChangeTeam, false);
+    assert.equal(reused.canChangeTeam, true);
     assert.notEqual(
       (await second.ensureCli({ userId: 'employee-b' }, target)).workspaceId,
       row.workspaceId,
@@ -338,10 +340,9 @@ test('h5/rn按规范化身份独立复用，旧工作区及会话原样保留，
       f.service.remove(owner.userId, row.workspaceId!),
       errorIs(403, 'CLI_WORKSPACE_PROTECTED'),
     );
-    await assert.rejects(
-      f.service.setTeam(owner.userId, row.workspaceId!, 'team-a'),
-      errorIs(422, 'CLI_WORKSPACE_PERSONAL'),
-    );
+    const shared = await f.service.setTeam(owner.userId, row.workspaceId!, PUBLIC_TEAM_ID);
+    assert.equal(shared.teamId, PUBLIC_TEAM_ID);
+    assert.equal(shared.canChangeTeam, true);
     assert.equal((await f.service.setTeam(owner.userId, row.workspaceId!, null)).teamId, null);
   }
   assert.deepEqual(f.tables.D2cWorkspace[0], history.workspace);
@@ -351,8 +352,45 @@ test('h5/rn按规范化身份独立复用，旧工作区及会话原样保留，
   assert.equal(list.total, 3);
   for (const item of list.items) {
     assert.equal(item.canDelete, false);
-    assert.equal(item.canChangeTeam, false);
+    assert.equal(item.canChangeTeam, true);
   }
+});
+
+test('转团队后默认生成并发复用新的个人工作区，不迁移历史会话', async () => {
+  for (const target of [undefined, 'h5', 'rn'] as const) {
+    const f = fixture();
+    const owner = { userId: 'employee-a' };
+    const second = createWorkspaceService(f.mysql, { templateRoot, resourceStore: f.store });
+    const first = await f.service.ensureCli(owner, target);
+    f.tables.D2cSession.push({ sessionId: 'old', workspaceId: first.workspaceId });
+    await f.service.setTeam(owner.userId, first.workspaceId!, PUBLIC_TEAM_ID);
+    const rows = await Promise.all([
+      f.service.ensureCli(owner, target),
+      second.ensureCli(owner, target),
+    ]);
+    for (const row of [...rows, await second.ensureCli(owner, target)]) {
+      assert.equal(row.workspaceId, cliWorkspaceId(owner.userId, 1, target));
+      assert.equal(row.teamId, null);
+    }
+    assert.equal(f.tables.D2cWorkspace.length, 2);
+    assert.equal(f.tables.D2cWorkspace[0].teamId, PUBLIC_TEAM_ID);
+    assert.equal(f.tables.D2cSession[0].workspaceId, first.workspaceId);
+  }
+});
+
+test('默认工作区在查询与读取详情之间转入团队时，不返回已共享的工作区', async () => {
+  const f = fixture();
+  const owner = { userId: 'employee-a' };
+  const first = await f.service.ensureCli(owner, 'rn');
+  const get = f.service.get.bind(f.service);
+  f.service.get = async (userId, id) => {
+    if (id === first.workspaceId) await f.service.setTeam(userId, id, PUBLIC_TEAM_ID);
+    return get(userId, id);
+  };
+  const next = await f.service.ensureCli(owner, 'rn');
+  assert.equal(f.tables.D2cWorkspace[0].teamId, PUBLIC_TEAM_ID);
+  assert.equal(next.workspaceId, cliWorkspaceId(owner.userId, 1, 'rn'));
+  assert.equal(next.teamId, null);
 });
 
 test('软删除历史只推进对应身份和目标的槽位，不复活或迁移历史会话', async () => {
@@ -419,14 +457,14 @@ test('create的CLI槽位与目标和ensure使用相同ID，非法槽位和团队
     assert.equal(ensured.workspaceId, created.workspaceId);
     assert.equal(ensured.name, '直接创建');
     assert.equal(ensured.canDelete, false);
-    assert.equal(ensured.canChangeTeam, false);
+    assert.equal(ensured.canChangeTeam, true);
     const last = await f.service.create({ userId: 'employee-a' }, '最后槽位', null, {
       cliSlot: 999,
       cliTarget: target,
     });
     assert.equal(last.workspaceId, cliWorkspaceId('employee-a', 999, target));
     assert.equal(last.canDelete, false);
-    assert.equal(last.canChangeTeam, false);
+    assert.equal(last.canChangeTeam, true);
     await assert.rejects(
       f.service.remove('employee-a', last.workspaceId!),
       errorIs(403, 'CLI_WORKSPACE_PROTECTED'),
@@ -475,7 +513,8 @@ test('既有或并发唯一索引命中的CLI工作区必须仍属本人个人�
   for (const race of [false, true]) {
     for (const conflict of [
       { createdUserId: 'employee-b', teamId: null },
-      { createdUserId: 'employee-a', teamId: 'public' },
+      { createdUserId: 'employee-b', teamId: PUBLIC_TEAM_ID },
+      { createdUserId: 'employee-a', teamId: PUBLIC_TEAM_ID },
     ]) {
       const f = fixture();
       const row = { workspaceId: cliWorkspaceId('employee-a', 0, 'h5'), ...conflict };
@@ -492,6 +531,14 @@ test('既有或并发唯一索引命中的CLI工作区必须仍属本人个人�
           return original(options);
         }) as typeof model.findOne;
       } else f.tables.D2cWorkspace.push(row);
+      if (conflict.createdUserId === 'employee-a') {
+        const next = await f.service.ensureCli({ userId: 'employee-a' }, 'h5');
+        assert.equal(next.workspaceId, cliWorkspaceId('employee-a', 1, 'h5'));
+        assert.equal(next.teamId, null);
+        assert.equal(f.tables.D2cWorkspace[0].teamId, PUBLIC_TEAM_ID);
+        assert.equal(f.bundles.size, 1);
+        continue;
+      }
       await assert.rejects(
         f.service.ensureCli({ userId: 'employee-a' }, 'h5'),
         errorIs(409, 'CLI_WORKSPACE_CONFLICT'),
@@ -542,7 +589,7 @@ test('HTTP可选target兼容无请求体和旧调用，拒绝不支持目标且�
     assert.equal(row.createdUserId, 'employee-a');
     assert.equal(row.teamId, null);
     assert.equal(row.canDelete, false);
-    assert.equal(row.canChangeTeam, false);
+    assert.equal(row.canChangeTeam, true);
     assert.equal(row.workspaceId, cliWorkspaceId('employee-a', 0, target as 'h5' | 'rn'));
     assert.equal((await post({ target })).json().data.workspaceId, row.workspaceId);
     ids.add(row.workspaceId);
@@ -556,9 +603,14 @@ test('HTTP可选target兼容无请求体和旧调用，拒绝不支持目标且�
       method: 'PUT',
       url: `/api/d2c/workspaces/${row.workspaceId}/team`,
       headers,
-      payload: { teamId: 'public' },
+      payload: { teamId: PUBLIC_TEAM_ID },
     });
-    assert.equal(shared.statusCode, 422);
+    assert.equal(shared.statusCode, 200, shared.body);
+    assert.equal(shared.json().data.teamId, PUBLIC_TEAM_ID);
+    const next = await post({ target });
+    assert.equal(next.statusCode, 200, next.body);
+    assert.equal(next.json().data.teamId, null);
+    assert.notEqual(next.json().data.workspaceId, row.workspaceId);
   }
   assert.equal(ids.size, 3);
   for (const target of ['xtaro', '', 'H5', null, 0, {}]) {
@@ -566,5 +618,5 @@ test('HTTP可选target兼容无请求体和旧调用，拒绝不支持目标且�
     assert.equal(response.statusCode, 422, response.body);
     assert.equal(response.json().data.reason, 'INVALID_INPUT');
   }
-  assert.equal(f.tables.D2cWorkspace.length, 3);
+  assert.equal(f.tables.D2cWorkspace.length, 5);
 });

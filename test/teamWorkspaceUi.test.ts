@@ -705,6 +705,8 @@ test(
       calls.filter((call) => call.path === '/workspaces' && call.method === 'POST').at(-1)?.body,
       { name: '新页面', teamId: 't2' },
     );
+    await evaluate(`document.querySelector('[aria-label="打开工作台菜单"]').click()`);
+    await wait(`!!document.querySelector('#workbench-navigation:popover-open')`);
     await click('作品库');
     await wait(`document.body.innerText.includes('共享作品')`);
     await evaluate(

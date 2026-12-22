@@ -573,7 +573,29 @@ test('管理员可删除有未结束任务的会话，整工作区仍受运行�
   assert.equal(f.tables.D2cRun.length, 1);
 });
 
-test('个人CLI工作区隐藏删除与归属入口，仍可删除其中本人或旧会话', async () => {
+test('CLI 工作区可由创建者转入已加入的团队或转回个人，原会话随归属可见', async () => {
+  const f = await fixture('personal');
+  const id = `cli-${'b'.repeat(40)}-0`;
+  f.tables.D2cWorkspace[0].workspaceId = id;
+  f.tables.D2cSession[0].workspaceId = id;
+  const other = await f.teams.create({ userId: 'outsider' }, '其他团队');
+  await assert.rejects(f.workspaces.setTeam('employee-a', id, other.teamId!), denied(404));
+  await assert.rejects(f.sessions.get('member', 'session-a'), denied(404));
+  const shared = await f.workspaces.setTeam('employee-a', id, f.teamId!);
+  assert.equal(shared.teamId, f.teamId);
+  assert.equal((await f.sessions.get('member', 'session-a')).workspaceId, id);
+  assert.equal((await f.workspaces.get('member', id)).canChangeTeam, false);
+  await assert.rejects(f.workspaces.setTeam('member', id, null), denied(403));
+  await assert.rejects(
+    f.workspaces.remove('team-creator', id),
+    denied(403, 'CLI_WORKSPACE_PROTECTED'),
+  );
+  const personal = await f.workspaces.setTeam('employee-a', id, null);
+  assert.equal(personal.teamId, null);
+  await assert.rejects(f.sessions.get('member', 'session-a'), denied(404));
+});
+
+test('个人CLI工作区只隐藏删除入口，仍可删除其中本人或旧会话', async () => {
   const f = await fixture('personal');
   const id = `cli-${'a'.repeat(40)}-0`;
   f.tables.D2cWorkspace[0].workspaceId = id;
@@ -581,7 +603,7 @@ test('个人CLI工作区隐藏删除与归属入口，仍可删除其中本人�
   f.tables.D2cSession[0].createdUserId = null;
   const workspace = await f.workspaces.get('employee-a', id);
   assert.equal(workspace.canDelete, false);
-  assert.equal(workspace.canChangeTeam, false);
+  assert.equal(workspace.canChangeTeam, true);
   await assert.rejects(
     f.workspaces.remove('employee-a', id),
     (error: any) => error.reason === 'CLI_WORKSPACE_PROTECTED',

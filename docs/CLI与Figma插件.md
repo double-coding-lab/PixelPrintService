@@ -66,6 +66,7 @@ pixelprint pull '<会话ID>' --out ./generated-home-v2
 
 - `--prompt` 是补充功能或交互需求；`--out` 指定生成成功后的源码下载目录，目录必须尚不存在。
 - 创建会话后会输出在线地址和会话 ID。关闭终端只退出本机等待，可用 `sessions` 找回会话，再用 `progress` 查看进度。
+- 工作区创建者可以在网页的 **工作区设置 → 工作区归属** 中将整个 CLI 工作区转给团队。已有会话随工作区共享。下次默认生成会复用或新建个人工作区，如需继续在团队生成，请用 `--workspace` 指定工作区。
 - 默认按目标复用个人 CLI 工作区，`--workspace` 或 `--new-workspace` 可选择其他有权工作区。完整参数见 `pixelprint <命令> --help` 及[CLI README](https://github.com/double-coding-lab/PixelPrintCLI#readme)。
 
 ## 连接自行部署的社区平台

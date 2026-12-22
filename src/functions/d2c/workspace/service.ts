@@ -93,11 +93,6 @@ function cliTarget(value: unknown): asserts value is CliWorkspaceTarget | undefi
     throw new WorkspaceError(422, 'INVALID_TARGET', '目标必须为 h5 或 rn');
 }
 
-function personalCli(row: D2cWorkspace, userId: string) {
-  if (!sameUser(row.createdUserId, userId) || row.teamId !== null)
-    throw new WorkspaceError(409, 'CLI_WORKSPACE_CONFLICT', 'CLI工作区必须属于本人个人区');
-}
-
 /**
  * 创建工作区业务服务，管理元数据、H5/RN 配置和固定资源修订。
  * MySQL 保存状态与定位，资源包由注入的持久存储保存；本方法不连接或建表。
@@ -277,8 +272,6 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     /** 原创建者调整分享；事务前及锁内复查 owner，目标团队在写入前后复查成员资格。 */
     async setTeam(userId: string, id: string, teamId: string | null) {
       sharingOwner(await owned(userId, id), userId);
-      if (isCliWorkspaceId(id) && teamId !== null)
-        throw new WorkspaceError(422, 'CLI_WORKSPACE_PERSONAL', 'CLI工作区保留在个人区');
       if (teamId !== null) await requireTeamMember(mysql, userId, teamId);
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
@@ -322,33 +315,37 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         return { workspaceId: id, deleted: true };
       });
     },
-    /** 按身份与可选目标幂等创建；省略目标沿旧工作区，软删除历史使用下一槽位。 */
+    /** 默认生成仅复用本人个人工作区，跳过已转团队和已删除的槽位。 */
     async ensureCli(owner: { userId: string; name?: string }, target?: CliWorkspaceTarget) {
       cliTarget(target);
       identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const user = normalizeUserId(owner.userId);
       for (let slot = 0; slot < CLI_WORKSPACE_SLOT_LIMIT; slot++) {
         const workspaceId = cliWorkspaceId(user, slot, target);
-        const row = await workspaces.findOne({ where: { workspaceId }, paranoid: false });
-        if (row?.deletedAt) continue;
-        if (row) {
-          personalCli(row, user);
-          return this.get(user, workspaceId);
+        const lookup = () => workspaces.findOne({ where: { workspaceId }, paranoid: false });
+        let row = await lookup();
+        if (!row) {
+          try {
+            const created = await this.create(owner, cliWorkspaceName(target), null, {
+              cliSlot: slot,
+              cliTarget: target,
+            });
+            if (!created.teamId) return created;
+            continue;
+          } catch (error) {
+            if (!(error instanceof UniqueConstraintError)) throw error;
+            // 并发创建的胜出者也可能已转团队，回读后走同一归属检查。
+            row = await lookup();
+            if (!row) throw error;
+          }
         }
-        try {
-          return await this.create(owner, cliWorkspaceName(target), null, {
-            cliSlot: slot,
-            cliTarget: target,
-          });
-        } catch (error) {
-          if (!(error instanceof UniqueConstraintError)) throw error;
-          // 唯一索引决定跨进程的唯一工作区，创建中的副本交由CLI轮询等待。
-          const winner = await workspaces.findOne({ where: { workspaceId }, paranoid: false });
-          if (!winner) throw error;
-          if (winner.deletedAt) continue;
-          personalCli(winner, user);
-          return this.get(user, workspaceId);
-        }
+        if (row.deletedAt) continue;
+        if (!sameUser(row.createdUserId, user))
+          throw new WorkspaceError(409, 'CLI_WORKSPACE_CONFLICT', 'CLI工作区必须属于本人个人区');
+        if (row.teamId) continue;
+        // 创建者转移后仍有访问权，详情读取时须再次确认个人归属。
+        const current = await this.get(user, workspaceId);
+        if (!current.teamId) return current;
       }
       throw new WorkspaceError(409, 'CLI_WORKSPACE_LIMIT', 'CLI工作区历史数量已达上限');
     },
@@ -376,7 +373,11 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
       )
         throw new WorkspaceError(422, 'INVALID_CLI_SLOT', 'CLI工作区槽位无效');
       if (cliSlot !== undefined && teamId !== null)
-        throw new WorkspaceError(422, 'CLI_WORKSPACE_PERSONAL', 'CLI工作区保留在个人区');
+        throw new WorkspaceError(
+          422,
+          'CLI_WORKSPACE_PERSONAL',
+          '默认 CLI 工作区需先在个人空间创建',
+        );
       identifier(typeof owner.userId === 'string' ? owner.userId.trim() : owner.userId);
       const cleanName = workspaceName(name);
       if (owner.name !== undefined && (typeof owner.name !== 'string' || owner.name.length > 100))

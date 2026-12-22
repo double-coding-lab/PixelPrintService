@@ -310,6 +310,13 @@ export default function WorkspacePanel({
           ) : (
             workspace && <WorkspaceAttribution workspace={workspace} />
           )}
+          {move && teamId && knownTeam && (
+            <p className="muted">
+              保存后，目标空间的成员可查看和编辑此工作区的全部会话。
+              {workspaceId.startsWith('cli-') &&
+                '后续 CLI 和插件默认生成的会话仍保存在个人工作区。'}
+            </p>
+          )}
           {canMove && directory.error && (
             <Alert
               type="error"

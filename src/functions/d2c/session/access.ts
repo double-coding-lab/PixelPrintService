@@ -113,7 +113,7 @@ export function workspaceCapabilities(
   return {
     isOwner,
     canRename: isOwner,
-    canChangeTeam: isOwner && !cli,
+    canChangeTeam: isOwner,
     canDelete:
       !cli &&
       (isOwner ||
