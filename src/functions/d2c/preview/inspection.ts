@@ -27,6 +27,7 @@ export function createPreviewInspection(input: {
   assertLease: () => Promise<void>;
   capture?: typeof runPreviewCapture;
   layoutChecks?: () => Promise<PreviewLayoutCheck[]>;
+  onEvidence?: (capture: PreviewCaptureResult, revision: number) => Promise<void>;
   onLayout?: (
     layout: NonNullable<PreviewCaptureResult['layout']>,
     checks: PreviewLayoutCheck[],
@@ -436,6 +437,8 @@ export function createPreviewInspection(input: {
           /** 最近四张已够一次视觉请求，避免长任务在进程内积累全部截图。 */
           while (images.size > 4) images.delete(images.keys().next().value!);
           if (capture.layout) input.onLayout?.(capture.layout, inspection.layoutChecks ?? []);
+          if (generation === changeCount)
+            await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
           recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
           recordPassingCapture(capture);
           const output = JSON.stringify({

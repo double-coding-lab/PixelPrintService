@@ -63,7 +63,13 @@ export function promotion(rule: string, t: Totals, a: AuditTotals): Change | und
 }
 
 /** 审核请求已在事务外结束。锁内重新验证版本，迟到结果不能覆盖人工决策。 */
-export async function autoReview(db: Sequelize, scope: string, rule: string, vote?: Vote) {
+export async function autoReview(
+  db: Sequelize,
+  scope: string,
+  rule: string,
+  vote?: Vote,
+  report?: { revision: number; runId: string; actor: string },
+) {
   if (!candidate(rule)) return;
   const audited = needsAudit(scope, rule);
   return db.transaction(async (transaction) => {
@@ -82,6 +88,15 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
       revision: String(row.revision),
     };
     const select = { type: QueryTypes.SELECT as const, transaction, replacements };
+    if (report) {
+      if (row.revision !== report.revision || !['enabled', 'observe'].includes(row.status))
+        return '版本已变化，未计数';
+      await db.query(
+        `INSERT INTO d2c_rule_feedback(scopeKey,ruleId,runId,kind,userId)
+      VALUES(:scope,:rule,:runId,'auto_report',:actor) ON DUPLICATE KEY UPDATE ruleId=VALUES(ruleId)`,
+        { transaction, replacements: { ...args, runId: report.runId, actor: report.actor } },
+      );
+    }
     let change: Change | undefined;
     if (audited && vote) {
       if (row.status === 'enabled') return '规则已启用';
@@ -138,7 +153,7 @@ export async function autoReview(db: Sequelize, scope: string, rule: string, vot
         `SELECT SUM(IF(e.fileKey IS NOT NULL AND e.ruleId=:rule,e.checks,0)) checks,
  SUM(IF(e.fileKey IS NOT NULL AND e.ruleId=:rule,e.hits,0)) hits,
  COUNT(DISTINCT IF(e.hits>0 AND e.ruleId=:rule,e.fileKey,NULL)) designs,
- COUNT(DISTINCT IF(EXISTS(SELECT 1 FROM d2c_rule_feedback f WHERE f.scopeKey=e.scopeKey AND f.ruleId IN (:rule,:base,:auditId) AND f.runId=e.runId AND f.kind='report'),e.runId,NULL)) reports
+ COUNT(DISTINCT IF(EXISTS(SELECT 1 FROM d2c_rule_feedback f WHERE f.scopeKey=e.scopeKey AND f.ruleId IN (:rule,:base,:auditId) AND f.runId=e.runId AND f.kind IN ('report','auto_report')),e.runId,NULL)) reports
  FROM (SELECT ev.scopeKey,ev.runId,ev.ruleId,ev.checks,ev.hits,JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].fileDigest')) fileKey
  FROM d2c_rule_event ev WHERE ev.scopeKey=:scope AND ev.ruleId IN (:rule,:auditId)
  AND JSON_UNQUOTE(JSON_EXTRACT(ev.evidence,'$[0].revision'))=:revision) e`,

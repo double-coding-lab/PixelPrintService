@@ -71,7 +71,7 @@ async function directory(
     ),
     select<{ scopeKey: string; ruleId: string; samples: number; reports: number }>(
       db,
-      `SELECT scopeKey,ruleId,COUNT(DISTINCT IF(kind='sample',runId,NULL)) samples,COUNT(DISTINCT IF(kind='report' AND createdAt>=DATE_SUB(NOW(),INTERVAL 30 DAY),runId,NULL)) reports FROM d2c_rule_feedback WHERE scopeKey IN (:scopes) GROUP BY scopeKey,ruleId`,
+      `SELECT scopeKey,ruleId,COUNT(DISTINCT IF(kind='sample',runId,NULL)) samples,COUNT(DISTINCT IF(kind IN ('report','auto_report') AND createdAt>=DATE_SUB(NOW(),INTERVAL 30 DAY),runId,NULL)) reports FROM d2c_rule_feedback WHERE scopeKey IN (:scopes) GROUP BY scopeKey,ruleId`,
       { scopes },
     ),
   ]);

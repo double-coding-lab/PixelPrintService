@@ -36,7 +36,7 @@ export const titles = [
   '固定尺寸还原',
   '文字基线对齐',
 ];
-const native = ['滚动页面骨架', '普通流子项定位', '背景铺满尺寸', '样式文件分离'];
+export const native = ['滚动页面骨架', '普通流子项定位', '背景铺满尺寸', '样式文件分离'];
 export const metrics: Record<RuleMetric, string> = {
   centerX: '水平居中',
   centerY: '垂直居中',

@@ -60,7 +60,8 @@
     "@fastify/multipart": "^9.3.0",
     "@langchain/langgraph-sdk": "1.12.8",
     "postcss": "8.5.33",
-    "postcss-scss": "4.0.9"
+    "postcss-scss": "4.0.9",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -72,7 +73,8 @@
     "prettier": "3.6.2",
     "react-native": "0.83.0",
     "tsx": "^4.19.0",
-    "vite": "^6.0.0"
+    "vite": "^6.0.0",
+    "@types/pngjs": "6.0.5"
   },
   "allowScripts": {
     "esbuild": true,

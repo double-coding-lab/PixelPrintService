@@ -62,7 +62,10 @@ function node(value: unknown) {
   if (typeof value !== 'string') return;
   return /^(?:\[data-node-id=")?([\w:./-]{1,80})(?:"\])?$/.exec(value)?.[1];
 }
-export function ruleRecorder(run: Run) {
+export function ruleRecorder(
+  run: Run,
+  review?: ReturnType<typeof import('./hitReview').createHitReview>,
+) {
   const groups = new Map<string, { checks: number; hits: number; events: RuleEvidence[] }>();
   const active = new Map<string, Candidate>();
   const hints: { text: string; id: string; revision: string }[] = [];
@@ -86,6 +89,7 @@ export function ruleRecorder(run: Run) {
     if (['failed', 'warning', 'hit'].includes(e.result)) group.hits++;
     if (group.events.length === 32) group.events.splice(1, 1);
     group.events.push(e);
+    review?.hit(e);
     groups.set(e.id, group);
   }
   return {
@@ -144,7 +148,7 @@ export function ruleRecorder(run: Run) {
         for (const id of new Set<string>([...r.checked, ...r.skipped, ...r.failed])) {
           if (typeof id !== 'string' || !/^RN?\d{2}$/.test(id)) continue;
           const issue = r.violations?.find((v: { rule: string }) => v?.rule === id);
-          const warning = r.warnings?.some((v: { rule: string }) => v?.rule === id);
+          const warning = r.warnings?.find((v: { rule: string }) => v?.rule === id);
           add({
             id,
             result: r.skipped.includes(id)
@@ -156,7 +160,7 @@ export function ruleRecorder(run: Run) {
                   : r.passed.includes(id)
                     ? 'passed'
                     : 'unmeasured',
-            node: node(issue?.nodeId),
+            node: node(issue?.nodeId ?? warning?.nodeId),
           });
         }
       } catch {
@@ -227,6 +231,7 @@ export function ruleRecorder(run: Run) {
         evidence?: string[];
         skip?: string;
         distill?: (hits: string[], names: string[]) => Promise<Draft | null>;
+        judge?: import('./hitReview').HitJudge;
         audit?: (input: AuditInput) => Promise<ReturnType<typeof assess>>;
       },
     ) {
@@ -272,6 +277,20 @@ export function ruleRecorder(run: Run) {
         if (!completed) {
           log.reason = '本轮未成功完成';
           return;
+        }
+        if (review && options?.judge) {
+          try {
+            const results = await review.finish(options.judge, (e) =>
+              autoReview(db, run.scope, e.id, undefined, {
+                runId: run.runId,
+                actor: account,
+                revision: Number(e.revision),
+              }),
+            );
+            if (results.length) (log.audits ??= []).push(...results);
+          } catch {
+            errors('命中复核失败');
+          }
         }
         log.reason = '候选规则判定失败';
         async function checkObserved(except: Set<string>) {

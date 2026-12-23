@@ -118,7 +118,7 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
       <h3>近 30 天</h3>
       {r.stats ? (
         <p>
-          检查 {r.stats.checks} 次 · 命中 {r.stats.hits} 次 · 误报反馈 {r.stats.reports} 轮<br />
+          检查 {r.stats.checks} 次 · 命中 {r.stats.hits} 次 · 误报记录 {r.stats.reports} 轮<br />
           最近记录于 {date(r.stats.latest)}
         </p>
       ) : (
@@ -144,8 +144,8 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
               : {
                   pending: '累计 3 轮纠错样例后进入观察。',
                   observe:
-                    '本轮观察期检查满 20 次，命中至少 5 次、涉及至少 2 份设计文件且无误报反馈时启用。收到 2 轮误报反馈后停用。',
-                  enabled: '本版本收到 2 轮误报反馈后退回观察。',
+                    '本轮观察期检查满 20 次，命中至少 5 次、涉及至少 2 份设计文件且无误报记录时启用。收到 2 轮误报记录后停用。',
+                  enabled: '本版本收到 2 轮误报记录后退回观察。',
                   disabled: '已停止自动流转，需手动恢复至观察中。',
                 }[r.status]}
           </p>
@@ -701,14 +701,6 @@ export function RunRules({ session, run }: { session: string; run: string }) {
       setError((e as Error).message);
     }
   }
-  async function report(rule: string) {
-    try {
-      await data(path + '/report', { method: 'POST', body: JSON.stringify({ rule }) });
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
   return (
     <details
       className="diagnostics-section rc-run"
@@ -768,15 +760,6 @@ export function RunRules({ session, run }: { session: string; run: string }) {
                     {e.revision && '版本 ' + e.revision}
                   </p>
                 ))}
-                {events.some((e) => ['warning', 'failed', 'hit', 'applied'].includes(e.result)) && (
-                  <Button
-                    size="small"
-                    disabled={value.reported.includes(k)}
-                    onClick={() => void report(k)}
-                  >
-                    {value.reported.includes(k) ? '已反馈' : '反馈误报'}
-                  </Button>
-                )}
               </details>
             );
           })}

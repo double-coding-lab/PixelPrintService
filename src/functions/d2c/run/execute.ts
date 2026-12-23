@@ -1,4 +1,5 @@
-import { createAuditor, changeTracker, distill } from '../rules/learning';
+import { createHitReview } from '../rules/hitReview';
+import { createHitJudge, createAuditor, changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
 import { localScope } from './runControl';
 import { consumeRunGuidance, readMessageQueue } from '../session/queue';
@@ -254,17 +255,23 @@ export async function executeGenerationRun(input: {
     notify: input.notify,
   });
   const editing = snapshot.files.some((file) => /\.[jt]sx?$/.test(file.path));
-  const record = ruleRecorder({
-    sessionId: lease.sessionId,
-    runId: lease.runId,
-    scope: scopeKey(snapshot.ruleTeamId, snapshot.ruleOwner ?? snapshot.ownerUserId),
-    target,
-    resource: snapshot.resourceRevisionId,
-    fileDigest: designFileDigest(snapshot.figmaUrl),
-    design: snapshot.figmaUrl
-      ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
-      : undefined,
-  });
+  const review = input.testModel
+    ? undefined
+    : createHitReview(restored.workspace, snapshot.figmaUrl, snapshot.files);
+  const record = ruleRecorder(
+    {
+      sessionId: lease.sessionId,
+      runId: lease.runId,
+      scope: scopeKey(snapshot.ruleTeamId, snapshot.ruleOwner ?? snapshot.ownerUserId),
+      target,
+      resource: snapshot.resourceRevisionId,
+      fileDigest: designFileDigest(snapshot.figmaUrl),
+      design: snapshot.figmaUrl
+        ? createHash('sha256').update(snapshot.figmaUrl).digest('hex')
+        : undefined,
+    },
+    review,
+  );
   const regions = editing
     ? editRegionTracker(restored.workspace, snapshot.figmaUrl, snapshot.files)
     : undefined;
@@ -285,6 +292,7 @@ export async function executeGenerationRun(input: {
         requireWholePage: !editing,
         editRegion: regions ? (entry) => regions.resolve(feedback, entry) : undefined,
         onLayout: record.layout,
+        onEvidence: review?.capture,
         layoutChecks:
           target !== 'h5'
             ? undefined
@@ -394,6 +402,7 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: relative, bytes: Buffer.byteLength(content) },
           );
           changed ||= !internal;
+          if (!internal) review?.track(relative, content);
           if (!internal) regions?.track(relative, content);
           if (editing && !internal) changes.track(relative, content);
           if (!internal) preview?.changed({ path: relative, kind: 'source' });
@@ -406,6 +415,8 @@ export async function executeGenerationRun(input: {
             { operation: 'write_text', path: page.path, bytes: Buffer.byteLength(page.content) },
           );
           changed = true;
+          review?.track(block.path, block.content);
+          review?.track(page.path, page.content);
           if (editing) {
             regions?.track(block.path, block.content);
             regions?.track(page.path, page.content);
@@ -450,6 +461,7 @@ export async function executeGenerationRun(input: {
           const url = assetUrl(locator);
           if (url) assetUrls[relative] = url;
           missingImages.delete(relative);
+          review?.track(relative, '');
           regions?.track(relative, '');
           preview?.changed({ path: relative, kind: 'asset' });
         },
@@ -472,6 +484,7 @@ export async function executeGenerationRun(input: {
             }
           });
           changed = true;
+          review?.track(relative, '');
           regions?.track(relative, '');
           if (editing) changes.track(relative, '');
           preview?.changed({ path: relative, kind: 'source' });
@@ -682,6 +695,12 @@ export async function executeGenerationRun(input: {
         snapshot.ownerUserId,
         completed,
         {
+          judge: review
+            ? createHitJudge(
+                config.modelConfigs,
+                snapshot.model.modelCredentialId ? learningModel : undefined,
+              )
+            : undefined,
           changes: summary,
           evidence,
           skip: !editing
