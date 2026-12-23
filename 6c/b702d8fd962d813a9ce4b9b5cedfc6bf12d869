@@ -1,0 +1,45 @@
+.Knowledge/index.md
+  s_cf05011a651109::t_c6dfb2084d5a0b 46
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_cf05011a651109::t_250fa9e89ed9a3 6-8
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_4483538a32f6f6 48-49
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_6bebb33c12f687 3,22-24
+src/functions/d2c/run/autoSlices.ts
+  s_cf05011a651109::t_edc171dc6b6a72 1-170
+src/functions/d2c/run/designPaint.ts
+  s_cf05011a651109::t_c87f89ed6c1d55 1,6-7,17-18,23-31,87-97,100-112,167,169,175-177
+src/functions/d2c/run/imageCoverage.ts
+  s_cf05011a651109::t_cea7b12847ed93 4-10,65,70-77,79-81,89-90,108-111
+src/functions/d2c/run/instructions.ts
+  s_cf05011a651109::t_85881b3f8e6a95 2-3
+src/functions/d2c/run/sliceCache.ts
+  s_cf05011a651109::t_652b397a32aee9 64
+src/functions/d2c/run/slicePlan.ts
+  s_cf05011a651109::t_31eb7d3a2f7b06 28-29
+src/functions/d2c/run/slices.ts
+  s_cf05011a651109::t_a288d25b18ff75 40,222,471-473,602,622-627
+src/functions/d2c/run/tools.ts
+  s_cf05011a651109::t_60c6d76e9b6e9a 89,765,769,793-796
+test/autoSlices.test.ts
+  s_cf05011a651109::t_7e4fb0ec600252 1-246
+test/sliceIncremental.test.ts
+  s_cf05011a651109::t_8b368ca32d8172 12,45,388-420
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "6cb702d8fd962d813a9ce4b9b5cedfc6bf12d869",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
