@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "自动合并切图",
+    "碎图合并",
+    "coveredNodeIds",
     "仓库开发",
     "仓库目录映射",
     "项目目录下拉",

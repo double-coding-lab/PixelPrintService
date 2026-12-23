@@ -9,7 +9,7 @@ import { prepareSlices } from '../src/functions/d2c/run/slices';
 import { inspectSliceManifest, sliceHash } from '../src/functions/d2c/run/sliceCache';
 
 /** Local protected-file and design substitutes; never use live credentials or URLs. */
-async function fixture(t: import('node:test').TestContext) {
+async function fixture(t: import('node:test').TestContext, artwork?: unknown[]) {
   const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'slice-incremental-'));
   t.after(() => fs.rm(workspace, { recursive: true, force: true }));
   const state = { version: 'v1' as string | null, root: '1:2', fail: '', change: 0, extra: false };
@@ -42,7 +42,7 @@ async function fixture(t: import('node:test').TestContext) {
                 document: {
                   id: state.root,
                   name: 'Page',
-                  children: [
+                  children: artwork ?? [
                     { id: '2:1', name: 'img-first', opacity: state.change },
                     { id: '2:2', name: 'img-second' },
                     ...(state.extra ? [{ id: '2:3', name: 'img-third' }] : []),
@@ -384,4 +384,37 @@ test('first run without fingerprints exports a ten-node list group only once, ma
   f.calls.length = 0;
   await prepareSlices(options);
   assert.deepEqual(f.calls, [], 'code-only repeat with unchanged design reuses fingerprints');
+});
+
+test('matching vector icons export once, keep distinct child mappings on resume and invalidate on edit', async (t) => {
+  const arrow = (id: number, x: number) => ({
+    id: '1:' + id,
+    name: 'Group',
+    type: 'GROUP',
+    absoluteBoundingBox: { x, y: 0, width: 14, height: 14 },
+    children: [0, 1].map((i) => ({
+      id: '2:' + (id + i),
+      name: 'Vector',
+      type: 'VECTOR',
+      absoluteBoundingBox: { x: x + i, y: 0, width: 12, height: 11 },
+      fillGeometry: [{ path: 'M0 0 L12 5 L0 11 Z' }],
+    })),
+  });
+  const icons = [arrow(612, 0), arrow(620, 50), arrow(628, 100)];
+  icons[2].children[0].fillGeometry = [];
+  const f = await fixture(t, icons);
+  const options = { ...f.options, target: 'rn' };
+  await prepareSlices(options);
+  assert.deepEqual(f.calls, ['1:612', '1:628']);
+  const entries = (await f.read()).themes[0].entries;
+  assert.equal(entries[1].sharedFromReason, 'artwork-identical');
+  assert.equal(entries[1].filepath, entries[0].filepath);
+  assert.deepEqual(entries[1].coveredNodeIds, ['2:620', '2:621']);
+  f.calls.length = 0;
+  await prepareSlices(options);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual((await f.read()).themes[0].entries[1].coveredNodeIds, ['2:620', '2:621']);
+  icons[1].children[0].fillGeometry[0].path = 'M0 0 L1 1 L0 2 Z';
+  await prepareSlices(options);
+  assert.deepEqual(f.calls, ['1:620']);
 });

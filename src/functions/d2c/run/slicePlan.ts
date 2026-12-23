@@ -25,6 +25,8 @@ export type SliceItem = {
   boundingBox?: SliceBounds | null;
   listAncestor?: string | null;
   imageRefKey?: string | null;
+  coveredNodeIds?: string[];
+  visualKey?: string;
 };
 
 type CollectedSlice = SliceItem & { pathStack: string[] };

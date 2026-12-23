@@ -1,5 +1,6 @@
 export const paintInstructions =
-  '逐块读取切图清单 paint，按 nodeId 核对原始 fills 和布局。渐变层及圆角容器保留 data-node-id。未标 bg/img 也须保留渐变蒙层、方向、色标位置和透明度，禁止取首色或删除蒙层。css 用 CSS 渐变，linear 在 RN 使用 react-native-linear-gradient 默认导出。linear 标有 shape 的 VECTOR 按实际轮廓使用渐变组件，保留 radii 和实色内描边，不能仅凭 VECTOR 类型或“蒙版”名称切图。slice 使用清单对应真实切图；isolate 仅分离装饰层，必要时单独导出，保留文字、按钮和交互。圆角 radii 顺序为左上、右上、右下、左下，按单位换算；背景与蒙层贴合四角，clip 时用内层 overflow:hidden，阴影和外悬角标留在外层。合并前对照区块截图核验底角。';
+  '逐块读取切图清单 paint，按 nodeId 核对原始 fills 和布局。渐变层及圆角容器保留 data-node-id。未标 bg/img 也须保留渐变蒙层、方向、色标位置和透明度，禁止取首色或删除蒙层。css 用 CSS 渐变，linear 在 RN 使用 react-native-linear-gradient 默认导出。linear 标有 shape 的 VECTOR 按实际轮廓使用渐变组件，保留 radii 和实色内描边，不能仅凭 VECTOR 类型或“蒙版”名称切图。slice 使用清单对应真实切图；isolate 仅分离装饰层，必要时单独导出，保留文字、按钮和交互。圆角 radii 顺序为左上、右上、右下、左下，按单位换算；背景与蒙层贴合四角，clip 时用内层 overflow:hidden，阴影和外悬角标留在外层。合并前对照区块截图核验底角。' +
+  '合并切图：优先遵循 img-/bg- 标注。清单中有 coveredNodeIds 时按父节点 nodeId 和尺寸渲染一次图片并绑定父节点 data-node-id，复用清单地址，勿逐层重画或补切已覆盖的渐变、蒙版、图形。仅相邻或边缘接触的独立图标保持分开。未覆盖的零碎图形可对照设计稿，确认同属一个静态图标或插画后再用 figma export-image 整组补切并截图复核。禁止合入业务文字、动态数据、独立交互、动画和其他标注，规则渐变优先组件，无法确认时保持分层。';
 import { platformImageInstructions } from './imagePolicy';
 import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
 

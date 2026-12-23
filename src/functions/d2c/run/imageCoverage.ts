@@ -1,6 +1,13 @@
 import { inspectFigmaNode } from './figmaNode';
 
 export type RequiredImage = { nodeId: string; name: string };
+export type SliceReference = {
+  nodeId?: unknown;
+  name?: string;
+  filename?: unknown;
+  filepath?: unknown;
+  coveredNodeIds?: unknown;
+};
 export type ImageCoverageIssue = RequiredImage & {
   reason:
     | 'missing_cache'
@@ -55,13 +62,23 @@ export function requiredRnImages(cache: unknown, rootId: string): RequiredImage[
 /** 仅使用已由调用方核对scope、manifest及图片摘要的条目；缺条目/地址均不能当作有效图片。 */
 export function imageSliceExpectations(
   required: RequiredImage[],
-  entries: Array<{ nodeId?: unknown; filename?: unknown; filepath?: unknown }>,
+  entries: SliceReference[],
   urls: Readonly<Record<string, string>>,
 ) {
   const expected: Array<{ nodeId: string; url: string }> = [];
   const issues: ImageCoverageIssue[] = [];
+  const owners = new Map<string, SliceReference[]>();
+  for (const entry of entries) {
+    if (typeof entry.nodeId !== 'string' || !Array.isArray(entry.coveredNodeIds)) continue;
+    for (const id of entry.coveredNodeIds) {
+      if (typeof id === 'string') owners.set(id, [...(owners.get(id) ?? []), entry]);
+    }
+  }
+  const seen = new Set<string>();
   for (const image of required) {
-    const hits = entries.filter((entry) => entry.nodeId === image.nodeId);
+    // A merged PNG is rendered once at the enclosing group, with its own data-node-id.
+    const hits =
+      owners.get(image.nodeId) ?? entries.filter((entry) => entry.nodeId === image.nodeId);
     if (!hits.length) {
       issues.push({ ...image, reason: 'missing_slice' });
       continue;
@@ -69,6 +86,8 @@ export function imageSliceExpectations(
     const paths = new Set(hits.map((entry) => entry.filepath));
     const entry = hits[0];
     if (
+      typeof entry.nodeId !== 'string' ||
+      hits.some((hit) => hit.nodeId !== entry.nodeId) ||
       paths.size !== 1 ||
       typeof entry.filepath !== 'string' ||
       hits.some(
@@ -86,7 +105,10 @@ export function imageSliceExpectations(
       issues.push({ ...image, reason: 'missing_url' });
       continue;
     }
-    expected.push({ nodeId: image.nodeId, url });
+    if (!seen.has(entry.nodeId)) {
+      seen.add(entry.nodeId);
+      expected.push({ nodeId: entry.nodeId, url });
+    }
   }
   return { expected, issues };
 }

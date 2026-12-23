@@ -86,6 +86,7 @@ import {
   imageSliceExpectations,
   appendImageCoverage,
   type ImageCoverageIssue,
+  type SliceReference,
 } from './imageCoverage';
 import { inspectRnImageReferences } from './rnImageReferences';
 import { normalizeReadPath, resolveWorkspaceReadPath } from '../utils/readPath';
@@ -761,18 +762,11 @@ export async function createGenerationTools(input: {
     }
     const required = requiredRnImages(cache, defaultNode);
     if (!required.length) return [];
-    const entries: Array<{ nodeId?: unknown; filename?: unknown; filepath?: unknown }> = [];
+    const entries: SliceReference[] = [];
     for (const [slug, design] of activeSlices) {
       if (!boundDesign || !sameTarget(design, boundDesign)) continue;
       const inspected = await reuseSlices(slug, design);
-      if (inspected)
-        entries.push(
-          ...inspected.value.themes.flatMap(
-            (theme: {
-              entries: Array<{ nodeId?: unknown; filename?: unknown; filepath?: unknown }>;
-            }) => theme.entries,
-          ),
-        );
+      if (inspected) entries.push(...inspected.value.themes[0].entries);
     }
     const result = imageSliceExpectations(required, entries, input.assetUrls?.() ?? {});
     if (!result.expected.length) return result.issues;
@@ -796,7 +790,10 @@ export async function createGenerationTools(input: {
       ...result.issues,
       ...references.map((issue) => ({
         ...issue,
-        name: required.find((node) => node.nodeId === issue.nodeId)!.name,
+        name:
+          required.find((node) => node.nodeId === issue.nodeId)?.name ??
+          entries.find((entry) => entry.nodeId === issue.nodeId)?.name ??
+          issue.nodeId,
       })),
     ];
   }

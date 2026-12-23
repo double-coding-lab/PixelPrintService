@@ -1,7 +1,10 @@
+import { analyzeArtwork, artworkIdentity } from './autoSlices';
 import { regularVector, type VectorGeometry, type VectorShape } from './vectorShape';
 import type { FigmaSliceNode, SliceItem } from './slicePlan';
 
 type Paint = {
+  imageRef?: string | null;
+  gifRef?: string | null;
   type?: string;
   visible?: boolean;
   opacity?: number;
@@ -11,12 +14,21 @@ type Paint = {
     color: { r: number; g: number; b: number; a: number };
   }>;
 };
-type Node = Omit<FigmaSliceNode, 'fills' | 'children'> &
+type Node = DesignPaintNode;
+export type DesignPaintNode = Omit<FigmaSliceNode, 'fills' | 'children'> &
   VectorGeometry & {
     strokes?: (Paint | null)[];
     strokeAlign?: string;
     strokeDashes?: number[];
-    effects?: { visible?: boolean }[];
+    effects?: { visible?: boolean; type?: string }[];
+    interactions?: unknown[];
+    reactions?: unknown[];
+    animations?: unknown[];
+    boundVariables?: Record<string, unknown>;
+    transitionNodeID?: string | null;
+    componentPropertyReferences?: unknown;
+    layoutMode?: string;
+    exportSettings?: unknown[];
     blendMode?: string;
     cornerSmoothing?: number;
     type?: string;
@@ -67,23 +79,37 @@ function vectorBackground(node: Node) {
   return regularVector(node);
 }
 
-/** Never rasterize a parent containing live text, controls or explicitly marked assets. */
-function decorative(node: Node): boolean {
-  return (
-    !/^(?:TEXT|INSTANCE|COMPONENT|COMPONENT_SET)$/.test(node.type ?? '') &&
-    !/^(?:btn|input|sub|block|img|bg|fixed|scrollx|scrolly)(?:-|$)/.test(node.name) &&
-    (node.children ?? []).filter(visible).every(decorative)
-  );
-}
-
 /** Inspect actual visible paints, including unlabelled overlay layers. Explicit assets own their descendants. */
 export function planDesignPaint(root: Node, target: string, items: SliceItem[]) {
   const plans: PaintPlan[] = [];
   const used = new Set(items.map((item) => item.filename.toLowerCase()));
   const tagged = new Set(items.map((item) => item.nodeId));
-  let serial = 0;
+  const { groups, safe } = analyzeArtwork(root);
+  const counters = new Map<string, number>();
+  function nextName(prefix: string) {
+    let n = counters.get(prefix) ?? 0;
+    do {
+      n++;
+    } while (used.has(prefix + n));
+    counters.set(prefix, n);
+    used.add(prefix + n);
+    return prefix + n;
+  }
   function visit(node: Node, parent: Node | null) {
     if (!visible(node) || tagged.has(node.id) || /^(img|bg)(-|$)/.test(node.name)) return;
+    const group = groups.get(node);
+    if (group) {
+      items.push({
+        nodeId: node.id,
+        name: node.name,
+        parentName: parent?.name ?? null,
+        filename: nextName('auto-' + group + '-'),
+        renderBounds: node.absoluteRenderBounds,
+        boundingBox: node.absoluteBoundingBox,
+        ...artworkIdentity(node),
+      });
+      return;
+    }
     const fills = Array.isArray(node.fills) ? node.fills.filter(visiblePaint) : [];
     const gradients = fills.filter((p) => p.type?.startsWith('GRADIENT_'));
     const children = (node.children ?? []).filter(visible);
@@ -138,18 +164,17 @@ export function planDesignPaint(root: Node, target: string, items: SliceItem[]) 
         !fills.some((p) => p.type === 'IMAGE');
       plan.stops = gradients.reduce((sum, p) => sum + (p.gradientStops?.length ?? 0), 0);
       if (code) plan.strategy = native ? 'linear' : 'css';
-      else if (!children.length || decorative(node)) {
+      else if (!node.children?.length || (node !== root && safe.has(node))) {
         plan.strategy = 'slice';
-        let filename: string;
-        do {
-          filename = 'gradient-layer-' + ++serial;
-        } while (used.has(filename));
-        used.add(filename);
+        const filename = nextName('gradient-layer-');
         items.push({
           nodeId: node.id,
           name: node.name,
           parentName: parent?.name ?? null,
           filename,
+          ...(node.type === 'VECTOR' && !children.length && node.absoluteBoundingBox
+            ? { visualKey: artworkIdentity(node).visualKey }
+            : {}),
           renderBounds: node.absoluteRenderBounds,
           boundingBox: node.absoluteBoundingBox,
         });

@@ -37,6 +37,7 @@ const entrySchema = z.object({
   background: backgroundGeometrySchema.optional(),
   scale: z.number().positive().max(4).optional(),
   scaleFallback: z.literal(true).optional(),
+  coveredNodeIds: z.array(z.string()).optional(),
   sharedFrom: z.string().optional(),
   sharedFromReason: z.string().optional(),
   supplemental: z.boolean().optional(),
@@ -218,7 +219,7 @@ export async function prepareSlices(options: {
   const partialPath = `${prefix}/slice-partial-${options.slug}.json`;
   const scope = hash(
     JSON.stringify([
-      'server-slices-v1',
+      'server-slices-v2',
       ...(options.trimTransparentBackgrounds ? ['trim-transparent-backgrounds'] : []),
       options.scope,
       design,
@@ -467,9 +468,9 @@ export async function prepareSlices(options: {
     const destination = assertArtifactPath(`${outDir}/${item.filename}.png`);
     const bbW = item.boundingBox ? Math.round(item.boundingBox.width) : null;
     const bbH = item.boundingBox ? Math.round(item.boundingBox.height) : null;
-    // Keep HEAD's existing within-batch list-isomorphic optimization unchanged.
-    const group =
-      !isBackgroundSlice(item.name) && item.listAncestor && item.imageRefKey && bbW !== null
+    const group = item.visualKey
+      ? `art:${item.visualKey}:${scale}`
+      : !isBackgroundSlice(item.name) && item.listAncestor && item.imageRefKey && bbW !== null
         ? `${item.listAncestor}|${item.imageRefKey}|${bbW}x${bbH}|${scale}`
         : null;
     const old = previous.find(({ entry }) => entry.nodeId === item.nodeId);
@@ -598,6 +599,7 @@ export async function prepareSlices(options: {
     const entry: Entry = {
       ...(geometry ? { background: geometry } : {}),
       nodeId: item.nodeId,
+      ...(item.coveredNodeIds ? { coveredNodeIds: item.coveredNodeIds } : {}),
       name: item.name,
       parentName: item.parentName ?? null,
       filename: shared?.filename ?? `${item.filename}.png`,
@@ -617,7 +619,12 @@ export async function prepareSlices(options: {
       ...(shared
         ? {
             sharedFrom: shared.nodeId,
-            sharedFromReason: group && groups.has(group) ? 'list-isomorphic' : 'content-md5',
+            sharedFromReason:
+              group && groups.has(group)
+                ? item.visualKey
+                  ? 'artwork-identical'
+                  : 'list-isomorphic'
+                : 'content-md5',
           }
         : {}),
     };
