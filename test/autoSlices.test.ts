@@ -1,6 +1,8 @@
 import { supplementalArtwork } from '../src/functions/d2c/run/autoSlices';
 import {
   reconcileMergedImages,
+  nestedSliceTarget,
+  mergedSliceSummary,
   reusablePng,
   prioritizeMergedSlice,
 } from '../src/functions/d2c/run/mergedSlices';
@@ -351,6 +353,123 @@ test('only actual parent references reconcile fixed R16 and forward R21 in H5 an
     assert.equal(check(tag.replace('art', "'wrong'")), undefined);
     assert.equal(check(tag.replace('1:3', '1:5')), undefined);
     assert.equal(check(tag + tag), undefined);
+    assert.equal(check(tag + '<Text data-node-id="1:4">示例</Text>'), undefined);
+    assert.equal(check(tag + '<img data-node-id="1:5" src={art}/>'), undefined);
     assert.equal(check('{/* ' + tag + ' */}'), undefined);
   }
+});
+
+test('one welcome illustration owns the masked portrait, bubble, student card and tiny sample text', () => {
+  const school = vector('1:567', {
+    type: 'TEXT',
+    name: 'XXX学校',
+    characters: 'XXX学校',
+    style: { fontSize: 2.06 },
+    absoluteBoundingBox: box(12, 3, 138),
+  });
+  const photo = vector('1:556', {
+    type: 'RECTANGLE',
+    fills: [{ type: 'IMAGE', imageRef: 'portrait' }],
+    absoluteBoundingBox: box(104, 126, 37),
+  });
+  const bubble = group('1:558', [vector('1:559'), vector('1:560')], {
+    absoluteBoundingBox: box(51, 51),
+  });
+  const card = group(
+    '1:562',
+    [vector('1:564', { absoluteBoundingBox: box(32, 27, 131) }), school],
+    { absoluteBoundingBox: box(32, 27, 131) },
+  );
+  const hero = group(
+    '1:554',
+    [
+      vector('1:555', { isMask: true, fills: [gradient], absoluteBoundingBox: box(180, 140) }),
+      photo,
+      bubble,
+      card,
+    ],
+    { type: 'FRAME', absoluteBoundingBox: box(180, 140) },
+  );
+  for (const target of ['rn', 'h5']) {
+    const { items, paint } = plan([hero], target);
+    assert.deepEqual(
+      items.map((i) => i.nodeId),
+      [hero.id],
+    );
+    assert.deepEqual(paint, []);
+    const entry = { ...items[0], filepath: 'hero.png', filename: 'hero.png' };
+    const manifest = { themes: [{ hit: 1, entries: [entry] }] };
+    assert.deepEqual(mergedSliceSummary(manifest).mergedSlices?.[0].decorativeTextNodeIds, [
+      school.id,
+    ]);
+    for (const id of [photo.id, bubble.id, card.id, school.id]) {
+      assert.equal(
+        reusablePng(manifest, id, { 'hero.png': 'https://example.test/hero.png' }),
+        entry,
+      );
+    }
+    assert.deepEqual(supplementalArtwork(group('1:409', [hero]), hero.id)?.decorativeTextNodeIds, [
+      school.id,
+    ]);
+  }
+});
+
+test('business, unknown, interactive or oversized text blocks flattening even over a gradient', () => {
+  const art = vector('4:1', {
+    type: 'RECTANGLE',
+    fills: [{ type: 'IMAGE' }],
+    absoluteBoundingBox: box(160, 120),
+  });
+  const label = vector('4:2', {
+    type: 'TEXT',
+    characters: 'Hi!',
+    absoluteBoundingBox: box(12, 8, 40),
+  });
+  const make = (...labels: Node[]) =>
+    group('4:0', [art, ...labels], {
+      absoluteBoundingBox: box(160, 120),
+      fills: [{ type: 'GRADIENT_DIAMOND' }],
+    });
+  const demo = { ...label, id: '4:3', characters: '示例' };
+  assert.deepEqual(plan([make(label, demo)]).items[0].decorativeTextNodeIds, ['4:2', '4:3']);
+  for (const extra of [
+    { characters: '去看看' },
+    { characters: '学生出行·AI助手' },
+    { characters: '张三' },
+    { characters: '¥99' },
+    { characters: 'XXX学校', name: 'title' },
+    { characters: '立即领取', name: '装饰字' },
+    { name: 'btn-hi' },
+    { boundVariables: { characters: {} } },
+    { style: { hyperlink: { url: 'https://example.test' } } },
+    { reactions: [{}] },
+    { componentPropertyReferences: { characters: 'dynamic' } },
+    { style: { fontSize: 24 } },
+    { absoluteBoundingBox: box(115, 40, 20) },
+  ]) {
+    const { items, paint } = plan([make({ ...label, ...extra }, demo)]);
+    assert.equal(items.length, 0, JSON.stringify(extra));
+    assert.equal(paint[0].strategy, 'isolate');
+  }
+  assert.equal(
+    supplementalArtwork(group('5:1', [make({ ...label, characters: '去看看' })]), '4:0', label.id),
+    undefined,
+  );
+});
+
+test('component evidence must belong to the same complete canvas and file', () => {
+  const parent = { figmaUrl: 'https://www.figma.com/design/file/?node-id=0-1' };
+  const child = { figmaUrl: 'https://www.figma.com/design/file/?node-id=1-409' };
+  const cache = { node: group('0:1', [group('1:409', [vector('1:554')])]), _depth: null };
+  assert.equal(nestedSliceTarget(parent, child, cache), true);
+  assert.equal(
+    nestedSliceTarget(parent, { figmaUrl: child.figmaUrl.replace('file', 'other') }, cache),
+    false,
+  );
+  assert.equal(
+    nestedSliceTarget(parent, { figmaUrl: child.figmaUrl.replace('1-409', '1-999') }, cache),
+    false,
+  );
+  assert.equal(nestedSliceTarget(parent, child, { ...cache, _depth: 1 }), false);
+  assert.equal(nestedSliceTarget(parent, child, { ...cache, truncatedSuspects: ['1:409'] }), false);
 });

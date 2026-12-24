@@ -26,6 +26,7 @@ export type SliceItem = {
   listAncestor?: string | null;
   imageRefKey?: string | null;
   coveredNodeIds?: string[];
+  decorativeTextNodeIds?: string[];
   visualKey?: string;
 };
 

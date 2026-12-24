@@ -4,6 +4,9 @@
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
     "自动合并切图",
+    "装饰性文字",
+    "装饰字",
+    "插画切图",
     "碎图合并",
     "coveredNodeIds",
     "父图复用",

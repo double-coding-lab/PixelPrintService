@@ -1,3 +1,5 @@
+import { designTarget } from './sliceCache';
+import { inspectFigmaNode } from './figmaNode';
 import { inspectRnImageReferences } from './rnImageReferences';
 import type { PaintPlan } from './designPaint';
 
@@ -8,6 +10,7 @@ export type MergedEntry = {
   scale?: number;
   supplemental?: boolean;
   coveredNodeIds?: string[];
+  decorativeTextNodeIds?: string[];
 };
 
 type Manifest = {
@@ -16,17 +19,53 @@ type Manifest = {
   paint?: PaintPlan[];
 };
 
+/** Read-only reuse of a component manifest requires a proven descendant of this design.
+ * Keep exact-root checks for writes, slug ownership and cache identity. */
+export function nestedSliceTarget(
+  parent: { figmaUrl: string },
+  candidate: { figmaUrl: string },
+  cache: { _depth?: unknown; truncatedSuspects?: unknown } | undefined,
+) {
+  if (
+    !cache ||
+    cache._depth != null ||
+    (cache.truncatedSuspects != null &&
+      (!Array.isArray(cache.truncatedSuspects) || cache.truncatedSuspects.length))
+  )
+    return false;
+  const root = designTarget(parent.figmaUrl);
+  const child = designTarget(candidate.figmaUrl);
+  if (
+    root.fileKey !== child.fileKey ||
+    root.rootNodeId === child.rootNodeId ||
+    new URL(root.figmaUrl).hostname !== new URL(child.figmaUrl).hostname
+  )
+    return false;
+  try {
+    return inspectFigmaNode(cache, child.rootNodeId, 0)?.rootNodeId === root.rootNodeId;
+  } catch {
+    return false;
+  }
+}
+
 /** Keep the tool response bounded. The verified manifest contains every covered ID. */
 export function mergedSliceSummary(manifest: Manifest) {
   const merged = manifest.themes[0].entries.filter((entry) => entry.coveredNodeIds?.length);
   if (!merged.length) return {};
   return {
     mergedCount: merged.length,
-    mergedSlices: merged.slice(0, 20).map(({ nodeId, filepath, coveredNodeIds }) => ({
-      nodeId,
-      filepath,
-      coveredCount: coveredNodeIds!.length,
-    })),
+    mergedSlices: merged
+      .sort(
+        (a, b) =>
+          Number(!!b.decorativeTextNodeIds?.length) - Number(!!a.decorativeTextNodeIds?.length),
+      )
+      .slice(0, 20)
+      .map(({ nodeId, filepath, coveredNodeIds, decorativeTextNodeIds }) => ({
+        nodeId,
+        filepath,
+        coveredCount: coveredNodeIds!.length,
+        ...(decorativeTextNodeIds?.length ? { decorativeTextNodeIds } : {}),
+      })),
   };
 }
 
@@ -91,7 +130,11 @@ export function reconcileMergedImages(
       entry.filepath.endsWith('.png') &&
       /^https?:\/\//.test(urls[entry.filepath] ?? ''),
   );
-  const expected = candidates.map((entry) => ({ nodeId: entry.nodeId, url: urls[entry.filepath] }));
+  const expected = candidates.map((entry) => ({
+    nodeId: entry.nodeId,
+    url: urls[entry.filepath],
+    coveredNodeIds: entry.coveredNodeIds,
+  }));
   const rejected = new Set(
     inspectRnImageReferences(sources, expected, target).map((failure) => failure.nodeId),
   );

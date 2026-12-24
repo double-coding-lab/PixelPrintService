@@ -14,7 +14,7 @@ import {
 } from './facts';
 
 /** Shared scanner/protocol revision for tool context and reproducible fingerprints. */
-export const nativeRuleScanRevision = 'native-rules-v1';
+export const nativeRuleScanRevision = 'native-rules-v2';
 
 export type NativeRuleScanResult = {
   report: {
@@ -325,7 +325,7 @@ export function scanDesignRules(input: {
         'R11',
         [n.id],
         imageRulesKnown
-          ? 'Composite geometry requires semantic judgment of CSS/RN expressibility and safe slicing.'
+          ? 'Prefer verified merged artwork including decorative text. Judge uncovered geometry for component rendering or safe slicing.'
           : 'Image rule dependencies changed; model must decide geometry ownership.',
       );
     if (fixed.length >= 2 && fixedNode)
@@ -358,7 +358,11 @@ export function scanDesignRules(input: {
       !image &&
       descendants.slice(1).some((c) => c.node.type === 'TEXT')
     )
-      hit('R16', f, 'non-image container contains TEXT; do not flatten');
+      hit(
+        'R16',
+        f,
+        'Keep business TEXT live. Use a single verified illustration when its only text is covered decorative lettering.',
+      );
     if (auto) {
       hit('R18', f, 'AutoLayout direction', { direction: policy.layout(n) });
       hit('R19', f, 'AutoLayout padding (including zero)', {

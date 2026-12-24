@@ -3,6 +3,7 @@ import {
   reconcileMergedImages,
   type MergedEntry,
   mergedSliceSummary,
+  nestedSliceTarget,
   prioritizeMergedSlice,
   reusablePng,
 } from './mergedSlices';
@@ -207,6 +208,8 @@ export async function createGenerationTools(input: {
       );
   }
   const activeSlices = new Map<string, SliceDesign>();
+  // Cheap candidate lookup only. Recheck evidence and subtree before returning a cached URL.
+  const mergedIds = new Map<string, Set<string>>();
   const sliceClaims = new Map<string, SliceDesign>();
   const exportOwners = new Map<string, Set<string>>();
   /** 节点身份含文件，不能用跨文件碰巧相同的 nodeId 授权覆盖。 */
@@ -368,6 +371,13 @@ export async function createGenerationTools(input: {
     };
     await saveCacheText(paths.evidence, JSON.stringify(evidence));
     activeSlices.set(slug, design);
+    const ids = new Set<string>();
+    for (const entry of inspected.value.themes[0].entries as MergedEntry[]) {
+      if (!entry.coveredNodeIds?.length) continue;
+      ids.add(entry.nodeId);
+      for (const id of entry.coveredNodeIds) ids.add(id);
+    }
+    mergedIds.set(slug, ids);
     sliceClaims.set(slug, design);
     for (const theme of inspected.value.themes)
       for (const entry of theme.entries)
@@ -772,7 +782,11 @@ export async function createGenerationTools(input: {
     if (!required.length) return [];
     const entries: SliceReference[] = [];
     for (const [slug, design] of activeSlices) {
-      if (!boundDesign || !sameTarget(design, boundDesign)) continue;
+      if (
+        !boundDesign ||
+        !(sameTarget(design, boundDesign) || nestedSliceTarget(boundDesign, design, cache))
+      )
+        continue;
       const inspected = await reuseSlices(slug, design);
       if (inspected) entries.push(...inspected.value.themes[0].entries);
     }
@@ -1497,7 +1511,11 @@ export async function createGenerationTools(input: {
           sliceDesign,
         );
       }
-      function reusedImage(entry: NonNullable<ReturnType<typeof reusablePng>>, updated: boolean) {
+      function reusedImage(
+        entry: NonNullable<ReturnType<typeof reusablePng>>,
+        updated: boolean,
+        manifest = slicePaths(sliceSlug!, sliceDesign).manifest,
+      ) {
         return JSON.stringify({
           ok: true,
           data: {
@@ -1509,9 +1527,10 @@ export async function createGenerationTools(input: {
             url: input.assetUrls?.()[entry.filepath],
             scale: entry.scale,
             coveredNodeIds: entry.coveredNodeIds,
+            decorativeTextNodeIds: entry.decorativeTextNodeIds,
             assetUrls: assetUrlsPath,
             assetUrlsUpdated: false,
-            manifest: slicePaths(sliceSlug!, sliceDesign).manifest,
+            manifest,
             manifestUpdated: updated,
             message: entry.coveredNodeIds?.length
               ? '已由合并图覆盖。按返回的父节点与地址整体渲染一次，勿叠加子层。'
@@ -1572,6 +1591,39 @@ export async function createGenerationTools(input: {
           format === 'png' && existingSlices && nodeId
             ? reusablePng(existingSlices.value, nodeId, input.assetUrls?.() ?? {}, exportScale)
             : undefined;
+        // A canvas-bound run may prepare just one page. Never write a canvas export into
+        // its page manifest or arbitrarily pick between two overlapping preparations.
+        if (format === 'png' && !prior && boundDesign && sameTarget(target, boundDesign)) {
+          const pages = [...activeSlices].filter(
+            ([slug, design]) =>
+              mergedIds.get(slug)?.has(nodeId!) &&
+              !sameTarget(design, target) &&
+              designTarget(design.figmaUrl).fileKey === fileKey,
+          );
+          if (pages.length) {
+            const file = await resolveWorkspacePath(
+              restored.workspace,
+              `.d2c-cache/${fileKey}/nodes/${defaultNode!.replace(':', '_')}.json`,
+            );
+            const cache = await fs
+              .readFile(file, 'utf8')
+              .then(JSON.parse)
+              .catch((error) => {
+                if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error;
+              });
+            const hits = [];
+            for (const [slug, design] of pages) {
+              if (!nestedSliceTarget(target, design, cache)) continue;
+              const checked = await reuseSlices(slug, design);
+              const parent =
+                checked &&
+                reusablePng(checked.value, nodeId!, input.assetUrls?.() ?? {}, exportScale);
+              if (parent?.coveredNodeIds?.length)
+                hits.push({ parent, manifest: slicePaths(slug, design).manifest });
+            }
+            if (hits.length === 1) return reusedImage(hits[0].parent, false, hits[0].manifest);
+          }
+        }
         // Earlier supplemental exports may still lack ownership metadata. Recheck the
         // validated design tree before returning that PNG, without another export.
         if (
@@ -2295,6 +2347,8 @@ export async function createGenerationTools(input: {
         for (const [slug, design] of activeSlices) {
           const inspected = await reuseSlices(slug, design);
           if (!inspected) throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+          const inScope =
+            bound && (sameTarget(design, bound) || nestedSliceTarget(bound, design, cache));
           const identities = new Map(inspected.images.map((image) => [image.path, image]));
           for (const theme of inspected.value.themes) {
             for (const entry of theme.entries) {
@@ -2305,8 +2359,7 @@ export async function createGenerationTools(input: {
               const identity = identities.get(entry.filepath);
               if (!identity)
                 throw new RuleImageMappingError('IMAGE_IDENTITY_MISSING', [entry.filepath]);
-              if (entry.coveredNodeIds?.length && bound && sameTarget(design, bound))
-                mergedEntries.push(entry);
+              if (entry.coveredNodeIds?.length && inScope) mergedEntries.push(entry);
               entries.push({ ...identity, url });
             }
           }

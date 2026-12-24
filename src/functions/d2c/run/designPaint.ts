@@ -22,6 +22,8 @@ export type DesignPaintNode = Omit<FigmaSliceNode, 'fills' | 'children'> &
     strokeDashes?: number[];
     effects?: { visible?: boolean; type?: string }[];
     characters?: string;
+    style?: { fontSize?: number; hyperlink?: unknown };
+    styleOverrideTable?: Record<string, { hyperlink?: unknown }>;
     interactions?: unknown[];
     reactions?: unknown[];
     animations?: unknown[];

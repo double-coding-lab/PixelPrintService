@@ -99,7 +99,7 @@ const COMMON_EXPECTED: Record<string, string> = {
   R06: '文字颜色取末位可见 SOLID；全不可见时默认 #000000；保留 alpha。',
   R10: '生成后逐节点溯源实际 SOLID 色；排除 R06/R07/R09 已负责的色与系统默认值。',
   R15: '使用一份 .map() 模板和样式，模板绑定代表项 nodeId；数据差异放入列表数据。',
-  R16: '含 TEXT 的非 img/bg 容器不得整体切图；按前缀展开文字与交互。',
+  R16: '保留业务文字及交互。仅含静态装饰字的插画按已核验清单 decorativeTextNodeIds 和 coveredNodeIds 整体渲染一次，其余含 TEXT 的非 img/bg 容器保持分层。',
   R17: '整体切图或 x 忽略子树的后代不得独立渲染或重复绑定 nodeId。',
   R19: '四边 padding = Figma × scale，含零值对账，容差 2；不得凭空增加。',
   R21: '独立渲染节点携带真实 data-node-id；模板只绑定代表项，禁止虚构 id。',

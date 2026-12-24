@@ -418,3 +418,41 @@ test('matching vector icons export once, keep distinct child mappings on resume 
   await prepareSlices(options);
   assert.deepEqual(f.calls, ['1:620']);
 });
+
+test('decorative lettering is exported once with its parent, restored on resume and reclassified on edit', async (t) => {
+  const bounds = { x: 0, y: 0, width: 180, height: 140 };
+  const label = {
+    id: '1:567',
+    name: 'Text',
+    type: 'TEXT',
+    characters: 'XXX学校',
+    absoluteBoundingBox: { x: 135, y: 40, width: 12, height: 3 },
+  };
+  const f = await fixture(t, [
+    {
+      id: '1:554',
+      name: 'illustration',
+      type: 'FRAME',
+      absoluteBoundingBox: bounds,
+      children: [
+        {
+          id: '1:556',
+          name: 'portrait',
+          type: 'RECTANGLE',
+          absoluteBoundingBox: bounds,
+          fills: [{ type: 'IMAGE', imageRef: 'photo' }],
+        },
+        label,
+      ],
+    },
+  ]);
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, ['1:554']);
+  f.calls.length = 0;
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual((await f.read()).themes[0].entries[0].decorativeTextNodeIds, ['1:567']);
+  label.characters = '立即购票';
+  await prepareSlices(f.options);
+  assert.deepEqual((await f.read()).themes[0].entries, []);
+});

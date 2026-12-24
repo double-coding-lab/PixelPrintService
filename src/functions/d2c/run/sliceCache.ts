@@ -61,7 +61,7 @@ export function sliceScope(
   const url = new URL(figmaUrl);
   return sliceHash(
     JSON.stringify([
-      'auto-slice-groups-v1',
+      'auto-slice-groups-v2',
       url.pathname.split('/')[2],
       url.searchParams.get('node-id')?.replace(/-/g, ':'),
       target,

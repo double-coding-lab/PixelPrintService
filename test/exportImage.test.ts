@@ -285,7 +285,10 @@ for (const decorative of [true, false])
       { nodeId: photo.id, filepath: target, filename: path.basename(target), supplemental: true },
     ];
     const docs: Record<string, string> = {
-      [manifest]: JSON.stringify({ themes: [{ slug: 'page', hit: 2, miss: 0, entries }] }),
+      [manifest]: JSON.stringify({
+        design: { figmaUrl: 'https://www.figma.com/design/fixedKey/Test?node-id=1-2' },
+        themes: [{ slug: 'page', hit: 2, miss: 0, entries }],
+      }),
       [dir + '/nodes/1_2.json']: JSON.stringify({
         node: { id: '1:2', name: 'page', children: [hero] },
       }),
@@ -313,7 +316,9 @@ for (const decorative of [true, false])
           dispose: async () => {},
         },
         target: 'h5',
-        figmaUrl: 'https://www.figma.com/design/fixedKey/Test?node-id=1-2',
+        figmaUrl:
+          'https://www.figma.com/design/fixedKey/Test?node-id=' +
+          (round === 'canvas' ? '0-1' : '1-2'),
         proxyUrl: 'http://unused.invalid:8080',
         allowedHosts: [],
         textFileBytes: 65536,
@@ -373,4 +378,21 @@ for (const decorative of [true, false])
       assert.equal(result.data.url, urls[source]);
       assert.equal(result.data.manifestUpdated, false);
     }
+    const canvasFile = dir + '/nodes/0_1.json';
+    docs[canvasFile] = JSON.stringify({
+      node: {
+        id: '0:1',
+        name: 'canvas',
+        children: [JSON.parse(docs[dir + '/nodes/1_2.json']).node],
+      },
+    });
+    await fs.writeFile(path.join(f.workspace, canvasFile), docs[canvasFile]);
+    const canvas = await open('canvas');
+    const reused = JSON.parse(
+      await canvas.tools.figma('export-image', { nodeId: text.id, filename: 'duplicate-child' }),
+    );
+    assert.equal(reused.data.nodeId, hero.id);
+    assert.equal(reused.data.manifest, manifest);
+    assert.equal(reused.data.reused, true);
+    if (decorative) assert.deepEqual(reused.data.decorativeTextNodeIds, [text.id]);
   });

@@ -19,7 +19,7 @@ const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
  */
 export function inspectRnImageReferences(
   sources: Array<{ path: string; content: string }>,
-  expected: Array<{ nodeId: string; url: string }>,
+  expected: Array<{ nodeId: string; url: string; coveredNodeIds?: string[] }>,
   mergedTarget?: 'web' | 'native',
 ): Failure[] {
   const overLimit = (): Failure[] =>
@@ -288,6 +288,7 @@ export function inspectRnImageReferences(
   }
 
   const references = new Map<string, Array<string | undefined>>();
+  const renderedIds = new Set<string>();
   /** Walk JSX ownership only; child expressions are scanned separately, never borrowed by a View. */
   function visit(node: ts.Node, owner?: string): void {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -304,6 +305,7 @@ export function inspectRnImageReferences(
           : undefined
         : component(opening);
       const ownId = typeof id === 'string' ? id : undefined;
+      if (mergedTarget && ownId) renderedIds.add(ownId);
       if (kind === 'image') {
         const imageId = mergedTarget || hasId || spread ? ownId : owner;
         if (imageId) {
@@ -343,7 +345,10 @@ export function inspectRnImageReferences(
     if (name === nativePath || name === fastPath || !validFiles.has(file)) continue;
     visit(file);
   }
-  return expected.flatMap(({ nodeId, url }): Failure[] => {
+  return expected.flatMap(({ nodeId, url, coveredNodeIds }): Failure[] => {
+    // A correct parent URL cannot excuse rendering its already baked label or icon again.
+    if (mergedTarget && coveredNodeIds?.some((id) => renderedIds.has(id)))
+      return [{ nodeId, reason: 'wrong_asset' }];
     const urls = references.get(nodeId);
     if (urls?.includes(url) && (!mergedTarget || urls.length === 1)) return [];
     return [
