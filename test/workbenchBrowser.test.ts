@@ -151,7 +151,23 @@ test(
                     data: {
                       role,
                       authorUserId: role === 'user' ? 'tester' : undefined,
-                      text: i ? '已更新查询区和按钮样式。' : '请调整查询区的间距。',
+                      text: i
+                        ? [
+                            '## 已修改',
+                            '',
+                            '**已更新** 查询区和 `Button` 样式。',
+                            '',
+                            '```js',
+                            'const styles = ' +
+                              JSON.stringify({
+                                padding: '8px',
+                                color: '#555',
+                                description: 'button'.repeat(30),
+                              }) +
+                              ';',
+                            '```',
+                          ].join('\n')
+                        : '请调整查询区的间距。',
                     },
                   })),
                   hasMore: false,
@@ -304,6 +320,20 @@ test(
     await page.waitForFunction(
       () => document.querySelector<HTMLImageElement>('.timeline .agent-face')?.naturalWidth,
     );
+    const reply = page.locator('.timeline .from-agent .markdown-message').first();
+    await reply.getByRole('heading', { name: '已修改', level: 2 }).waitFor();
+    assert.equal(await reply.locator('strong').textContent(), '已更新');
+    assert.equal(await reply.locator('p code').textContent(), 'Button');
+    assert.match(await reply.locator('pre code.language-js').innerText(), /const styles/);
+    assert.ok(
+      await reply
+        .locator('pre')
+        .evaluate(
+          (el: HTMLElement) =>
+            el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto',
+        ),
+    );
+    assert.ok(await reply.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth));
     assert.ok(
       await page.evaluate(
         () =>
