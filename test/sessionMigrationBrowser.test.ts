@@ -141,6 +141,12 @@ test(
       name: '待迁移会话',
       target: 'h5',
       canRename: owner,
+      repository: {
+        url: 'https://example.org/team/demo.git',
+        branch: 'main',
+        root: '',
+        sha: 'a'.repeat(40),
+      },
       canDelete: true,
       createdUserId: 'owner',
       fileRevision: 1,
@@ -247,6 +253,14 @@ test(
     };
     const dialog = page.getByRole('dialog', { name: '迁移会话到工作区' });
     const migrate = page.getByRole('button', { name: '迁移到工作区', exact: true });
+    await open();
+    await page
+      .locator('.action-menu-actions')
+      .getByRole('button', { name: '删除会话', exact: true })
+      .waitFor();
+    await page.getByRole('button', { name: '重命名会话', exact: true }).click();
+    await page.getByRole('textbox', { name: '会话名称', exact: true }).waitFor();
+    assert.equal(await actions.getAttribute('aria-expanded'), 'false');
     for (const active of ['queued', 'running', 'stopping', 'waiting_input', 'interrupted']) {
       status = active;
       await open();
@@ -276,6 +290,7 @@ test(
     ]);
     assert.match(await dialog.innerText(), /目标工作区成员可访问/);
     assert.match(await dialog.innerText(), /原工作区成员可能失去访问权限/);
+    assert.match(await dialog.innerText(), /已导入的仓库代码/);
     assert.match(await dialog.innerText(), /已公开发布的作品及已下载内容不会因迁移撤回/);
     await page.screenshot({
       path: '/tmp/pixelprint-session-migration-public.png',
@@ -370,7 +385,7 @@ test(
     await open();
     denySession = true;
     await emitMigration();
-    await page.getByText('已失去会话访问权限', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: '没有访问权限', exact: true }).waitFor();
     assert.equal(await page.locator('.session-heading').count(), 0);
   },
 );

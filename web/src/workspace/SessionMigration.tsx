@@ -189,6 +189,11 @@ export default function SessionMigration({
             title="迁移将改变会话的访问范围"
             description="目标工作区成员可访问此会话及其对话、文件，原工作区成员可能失去访问权限。会话 ID 保持不变。迁移只改变私有会话及自动版本的来源访问权限，手动版本和广场公开生命周期独立。已公开发布的作品及已下载内容不会因迁移撤回。"
           />
+          {session.repository && (
+            <p>
+              已导入的仓库代码和未推送的修改会随会话共享。迁移不会推送代码，也不会转移仓库凭据。
+            </p>
+          )}
           {(error || directory.error) && (
             <Alert type="error" showIcon title={error || directory.error} />
           )}

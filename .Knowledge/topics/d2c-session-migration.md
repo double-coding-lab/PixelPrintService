@@ -1,6 +1,6 @@
 ---
 id: d2c-session-migration
-revision: 0
+revision: 1
 summary: "会话迁移、CLI会话共享及迁移后权限与数据保留"
 primary: feature
 confidence: inferred
@@ -34,3 +34,9 @@ confidence: inferred
 ## 详细资料
 
 [团队协作](../stock-docs/d2c-team-collaboration.md)
+
+## 会话操作菜单
+
+普通会话在标题栏的「会话操作」中提供迁移、重命名和删除。迁移与重命名沿用创建者权限，删除依据 canDelete，操作前需二次确认。
+
+仓库导入会话同样使用会话菜单。目标工作区成员可以读取已导入的源码及未推送的修改。迁移不推送代码，也不转移个人仓库凭据。

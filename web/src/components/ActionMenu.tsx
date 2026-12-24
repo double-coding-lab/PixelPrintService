@@ -36,6 +36,13 @@ export default function ActionMenu({
           id={panelId}
           className="action-menu-actions"
           aria-label={label}
+          onClick={(event) => {
+            if (
+              event.currentTarget.contains(event.target as Node) &&
+              (event.target as Element).closest('button[data-close-menu]')
+            )
+              setOpen(false);
+          }}
           onKeyDown={(event) => {
             if (!event.currentTarget.contains(event.target as Node)) return;
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

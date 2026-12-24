@@ -634,6 +634,7 @@ export default function WorkspacePanel({
               onOpenSession(destinationId, forkId);
             }}
             onNameChange={list.updateTitle}
+            onDelete={remove}
           />
         ) : (
           <div className="workspace-empty" aria-busy={list.loading || !workspace}>
