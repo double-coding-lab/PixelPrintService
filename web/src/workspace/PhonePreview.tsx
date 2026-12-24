@@ -71,7 +71,7 @@ export function usePhonePreview(available: boolean) {
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Tab') {
         const controls = root.current?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), select, iframe',
+          'button:not(:disabled), select, textarea:not(:disabled), a[href], iframe',
         );
         const first = controls?.[0],
           last = controls?.[controls.length - 1];
@@ -169,12 +169,14 @@ export default function PhonePreview({
   preview,
   children,
   toolbarStart,
+  sidebar,
   settingsMode = 'inline',
   loading,
 }: {
   preview: PhonePreviewState;
   children: ReactNode;
   toolbarStart?: ReactNode;
+  sidebar?: ReactNode;
   settingsMode?: 'inline' | 'popover';
   loading?: PreviewLoadingState;
 }) {
@@ -360,6 +362,7 @@ export default function PhonePreview({
         ? visible && preview.settingsOpen && createPortal(settings, document.body)
         : settings}
       <div className="phone-preview-display" aria-busy={!!loading}>
+        {preview.fullscreen && sidebar}
         <div
           ref={stage}
           className="phone-preview-stage"

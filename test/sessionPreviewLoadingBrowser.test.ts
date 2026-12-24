@@ -31,11 +31,19 @@ test(
         contents: `
       import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
       import SessionPreviewPanel from './web/src/workspace/SessionPreviewPanel';
+      import ConversationView from './web/src/workspace/ConversationView';
+      import './web/src/workspace/previewInspector.css';
       import './web/src/workspace/phonePreview.css';import './web/src/workspace/sessionFeedback.css';
       const root=createRoot(document.getElementById('root'));let revision=1,notice=0;
       window.update=(next)=>{revision=next;render()};window.notify=()=>{notice++;render()};
-      function render(){flushSync(()=>root.render(<SessionPreviewPanel sessionId="source" active busy={revision===7}
-        files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/>))}
+      function Fixture(){
+        const[host,mount]=React.useState(null);
+        const[text,setText]=React.useState('草稿');
+        return <><ConversationView previewHost={host} focused={false} onFocusChange={()=>{}} onLayoutChange={()=>{}}>
+          <textarea aria-label="对话草稿" value={text} onChange={e=>setText(e.target.value)}/>
+        </ConversationView><SessionPreviewPanel repositoryChat={{mount,reference:selector=>{setText(selector);return true}}} sessionId="source" active busy={revision===7}
+        files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/></>}
+      function render(){flushSync(()=>root.render(<Fixture/>))}
       render();`,
       },
       bundle: true,
@@ -162,6 +170,27 @@ test(
     slow = false;
     assert.equal(posts, 1, '通知只读，不重复构建');
 
+    const originalFrame = await page.locator('iframe').elementHandle();
+    await page.getByRole('button', { name: '全屏预览' }).click();
+    const full = page.getByRole('dialog', { name: '全屏手机预览' });
+    await full.getByRole('button', { name: '对话', exact: true }).click();
+    const draft = full.getByLabel('对话草稿');
+    assert.equal(await draft.inputValue(), '草稿');
+    await draft.fill('保留下一条');
+    await full.getByRole('button', { name: '收起对话' }).click();
+    await full.getByRole('button', { name: '审查元素' }).click();
+    await page.frameLocator('iframe').locator('h1').click();
+    await full.getByRole('button', { name: '添加到对话' }).click({ timeout: 5000 });
+    assert.match(await draft.inputValue(), /h1/);
+    await draft.fill('继续修改');
+    await full.getByRole('button', { name: '退出全屏' }).click();
+    assert.equal(await page.getByLabel('对话草稿').inputValue(), '继续修改');
+    assert.ok(
+      await originalFrame.evaluate(
+        (frame: HTMLIFrameElement) => frame === document.querySelector('iframe'),
+      ),
+    );
+    assert.equal(posts, 1);
     revision = 2;
     status = 'building';
     const secondPost = page.waitForResponse(

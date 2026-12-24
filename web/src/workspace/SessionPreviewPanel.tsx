@@ -86,6 +86,7 @@ export default function SessionPreviewPanel({
   active,
   tabs,
   onLocateSource,
+  repositoryChat,
 }: {
   sessionId: string;
   files?: FileInfo[];
@@ -94,6 +95,10 @@ export default function SessionPreviewPanel({
   active: boolean;
   tabs?: React.ReactNode;
   onLocateSource?: (request: InspectorSourceRequest) => void;
+  repositoryChat?: {
+    mount: (host: HTMLDivElement | null) => void;
+    reference?: (selector: string) => boolean;
+  };
 }) {
   const [entryPath, setEntryPath] = useState('');
   const selectedEntry = files?.some((file) => file.path === entryPath) ? entryPath : '';
@@ -112,6 +117,11 @@ export default function SessionPreviewPanel({
   const scope = JSON.stringify([sessionId, selectedEntry]);
   const width = 'auto';
   const phone = usePhonePreview(active && !!shown);
+  const [chatOpen, setChatOpen] = useState(false);
+  const fullChat = phone.fullscreen ? repositoryChat : undefined;
+  useEffect(() => {
+    if (!phone.fullscreen) setChatOpen(false);
+  }, [phone.fullscreen]);
   const watcher = useRef<ReturnType<typeof watchSessionPreview> | null>(null);
   const currentState = observedEntry === scope ? state : null;
   const candidate =
@@ -349,11 +359,54 @@ export default function SessionPreviewPanel({
                 {state?.entries.length ? '选择页面入口' : '暂无预览'}
               </div>
             ))}
-          <PreviewInspector inspector={inspector} onLocateSource={onLocateSource} />
+          <PreviewInspector
+            inspector={inspector}
+            onLocateSource={onLocateSource}
+            portalRoot={fullChat ? phone.root.current : null}
+            onReference={
+              fullChat?.reference
+                ? (selector) => {
+                    if (fullChat.reference?.(selector)) {
+                      inspector.toggle();
+                      setChatOpen(true);
+                    }
+                  }
+                : undefined
+            }
+          />
           <PhonePreview
             preview={phone}
             settingsMode="popover"
-            toolbarStart={phone.fullscreen ? entrySelector : undefined}
+            toolbarStart={
+              fullChat ? (
+                <>
+                  <Button
+                    size="small"
+                    aria-expanded={chatOpen}
+                    onClick={() => setChatOpen(!chatOpen)}
+                    icon={<Icon name="chat" />}
+                  >
+                    {chatOpen ? '收起对话' : '对话'}
+                  </Button>
+                  {entrySelector}
+                  <Button
+                    size="small"
+                    disabled={!inspector.available}
+                    aria-pressed={inspector.enabled}
+                    onClick={inspector.toggle}
+                    icon={<Icon name="pointer" />}
+                  >
+                    {inspector.enabled ? '退出审查' : '审查元素'}
+                  </Button>
+                </>
+              ) : phone.fullscreen ? (
+                entrySelector
+              ) : undefined
+            }
+            sidebar={
+              fullChat &&
+              chatOpen && <div className="repository-preview-chat" ref={fullChat.mount} />
+            }
             loading={
               shown && loading && !waiting
                 ? {

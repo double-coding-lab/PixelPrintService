@@ -114,6 +114,7 @@ test(
     let queueFailure = false;
     let releaseQueue: (() => void) | undefined;
     let holdQueue = false;
+    let repository = false;
     let queueItems: any[] = [];
     const forks: any[] = [];
     const usedVersions: string[] = [];
@@ -275,6 +276,9 @@ test(
           sessionId: path.split('/')[2],
           workspaceId: 'w',
           name: '测试会话',
+          repository: repository
+            ? { url: 'https://github.com/example/demo', root: '', branch: 'dev', sha: '12345678' }
+            : undefined,
           target: 'h5',
           status: 'active',
           figmaUrl: 'https://www.figma.com/design/example',
@@ -464,11 +468,13 @@ test(
     );
     // 暂停后新需求直接发送，保留继续原任务，不出现结束本轮。
     status = 'interrupted';
+    repository = true;
     queueItems = [];
     await page.reload();
     await input.waitFor();
     await page.getByRole('button', { name: '继续任务', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: /结束本轮|结束当前会话/ }).count(), 0);
+    holdQueue = true;
     await input.fill('暂停后新需求');
     await page.getByRole('button', { name: '继续原任务', exact: true }).waitFor();
     await page.getByRole('button', { name: '发送给 Agent', exact: true }).click();
@@ -480,6 +486,16 @@ test(
           ) as HTMLTextAreaElement
         )?.value === '',
     );
+    await page.locator('.repository-sending').getByText('暂停后新需求').waitFor();
+    await input.fill('下一条草稿');
+    await input.press('Enter');
+    assert.equal(sends.length, 3);
+    holdQueue = false;
+    releaseQueue!();
+    await page.locator('.repository-sending').waitFor({ state: 'detached' });
+    assert.equal(await input.inputValue(), '下一条草稿');
+    await input.fill('');
+    repository = false;
     assert.match(sends.at(-1)!.path, /\/messages$/);
     assert.equal(sends.at(-1)!.body.content, '暂停后新需求');
     // 触屏/窄屏不依赖hover，按钮位于气泡下方。

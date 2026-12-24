@@ -20,6 +20,7 @@ import { regenerateDesignReferenceCommand } from '../../../src/shared/designRefe
 /** 文件列表均可选择查看；文本内容只读，元数据修订驱动预览刷新。 */
 export default function FilesPanel({
   repository,
+  repositoryChat,
   onReference,
   sessionId,
   refresh,
@@ -30,6 +31,7 @@ export default function FilesPanel({
 }: {
   onReference?: (path: string) => void;
   repository?: import('./types').Session['repository'];
+  repositoryChat?: React.ComponentProps<typeof SessionPreviewPanel>['repositoryChat'];
   sessionId: string;
   refresh: number;
   versionRefresh?: number;
@@ -133,6 +135,7 @@ export default function FilesPanel({
       )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <SessionPreviewPanel
+        repositoryChat={repositoryChat}
         tabs={
           <>
             {' '}

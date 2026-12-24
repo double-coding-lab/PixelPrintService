@@ -216,6 +216,8 @@ export default function SessionPanel({
   const currentSessionId = useRef(sessionId);
   currentSessionId.current = sessionId;
   const [sending, setSending] = useState(false);
+  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
+  const [outgoing, setOutgoing] = useState<{ text: string; edited: boolean } | null>(null);
   const [controlling, setControlling] = useState(false);
   const resumeRequest = useRef<{ runId: string; clientRequestId: string } | null>(null);
   const [sendError, setSendError] = useState('');
@@ -306,6 +308,7 @@ export default function SessionPanel({
     setImageError('');
     sendingLock.current = false;
     setSending(false);
+    setOutgoing(null);
     setDiagnosticsOpen(false);
     setDiagnosticsSeq(0);
     setAnswerDirty(false);
@@ -342,7 +345,7 @@ export default function SessionPanel({
         if (target) revealPagedOverview(list, target);
       }
     } else if (list && followLatest.current) list.scrollTop = list.scrollHeight;
-  }, [entries, loadedSessionId]);
+  }, [entries, loadedSessionId, previewHost]);
   const hasDraft = !!prompt || answerDirty || images.length > 0;
   useEffect(() => {
     onDirty(hasDraft);
@@ -376,6 +379,7 @@ export default function SessionPanel({
     pendingDelivery.current = delivery;
     sendingLock.current = true;
     setSending(true);
+    if (session.repository) setOutgoing({ text: input.content, edited: false });
     setSendError('');
     onBusy(true);
     try {
@@ -392,8 +396,14 @@ export default function SessionPanel({
       pending.current = null;
       pendingDelivery.current = null;
       imageDraft.current?.clear();
-      const latest = await data<Session>(path);
-      acceptSnapshot(latest);
+      setOutgoing(null);
+      // 已收到发送回执。摘要刷新失败不应让用户重复发送同一条消息。
+      try {
+        acceptSnapshot(await data<Session>(path));
+      } catch {
+        if (mounted.current && currentSessionId.current === sessionId)
+          setRetry((value) => value + 1);
+      }
     } catch (reason) {
       if (mounted.current && currentSessionId.current === sessionId)
         setSendError(errorMessage(reason));
@@ -401,7 +411,10 @@ export default function SessionPanel({
       if (currentSessionId.current === sessionId) {
         sendingLock.current = false;
         onBusy(false);
-        if (mounted.current) setSending(false);
+        if (mounted.current) {
+          setSending(false);
+          setOutgoing(null);
+        }
       }
     }
   }
@@ -849,6 +862,7 @@ export default function SessionPanel({
         }
       >
         <ConversationView
+          previewHost={previewHost}
           focused={focused}
           onFocusChange={setFocused}
           onLayoutChange={followLayout}
@@ -969,11 +983,21 @@ export default function SessionPanel({
             )
           ) : (
             <section className="composer" aria-label="Agent 对话">
+              {outgoing && (
+                <div className="repository-sending" role="status">
+                  <PandaLoading size={22} />
+                  <span>正在发送</span>
+                  <span>{outgoing.text || '截图'}</span>
+                </div>
+              )}
               <Input.TextArea
                 ref={composer}
                 aria-label="给 Agent 的消息"
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
+                value={outgoing && !outgoing.edited ? '' : prompt}
+                onChange={(event) => {
+                  if (outgoing && !outgoing.edited) setOutgoing({ ...outgoing, edited: true });
+                  setPrompt(event.target.value);
+                }}
                 onPaste={(event) => {
                   const files = Array.from(event.clipboardData.items)
                     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -1003,7 +1027,7 @@ export default function SessionPanel({
                   )
                     void send();
                 }}
-                disabled={sending}
+                disabled={sending && !session?.repository}
                 autoSize={{ minRows: 1, maxRows: 8 }}
                 maxLength={65536}
                 placeholder="描述页面或调整需求…"
@@ -1188,6 +1212,30 @@ export default function SessionPanel({
           >
             <FilesPanel
               repository={session.repository}
+              repositoryChat={
+                session.repository
+                  ? {
+                      mount: setPreviewHost,
+                      reference:
+                        !waiting && !sending
+                          ? (selector: string) => {
+                              const text =
+                                prompt +
+                                (prompt ? '\n' : '') +
+                                '预览元素 ' +
+                                JSON.stringify(selector) +
+                                ' ';
+                              if (text.length > 65536) return false;
+                              setPrompt(text);
+                              requestAnimationFrame(() =>
+                                composer.current?.focus({ cursor: 'end' }),
+                              );
+                              return true;
+                            }
+                          : undefined,
+                    }
+                  : undefined
+              }
               onReference={
                 session.repository && !waiting && !sending
                   ? (path) => {

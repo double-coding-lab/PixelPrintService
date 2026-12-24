@@ -525,10 +525,14 @@ export function formatInspectorDimension(value: number) {
 /** 所有页面文本由 React 转义，样式仅作文本展示，不注入父页面。 */
 export default function PreviewInspector({
   inspector,
+  portalRoot,
+  onReference,
   onLocateSource,
 }: {
   inspector: PreviewInspectorState;
   onLocateSource?: (request: InspectorSourceRequest) => void;
+  portalRoot?: HTMLElement | null;
+  onReference?: (selector: string) => void;
 }) {
   const [copyStatus, setCopyStatus] = useState('');
   const panelRef = useRef<HTMLElement | null>(null);
@@ -698,6 +702,11 @@ export default function PreviewInspector({
               <span className="preview-inspector-hint">无类名</span>
             )}
           </div>
+          {pinned && onReference && (
+            <Button type="primary" size="small" onClick={() => onReference(element.selector)}>
+              添加到对话
+            </Button>
+          )}
           {pinned && onLocateSource && (
             <Button
               className="preview-inspector-source-trigger"
@@ -800,5 +809,5 @@ export default function PreviewInspector({
     </aside>
   );
   /** 挂载到主站根部，避开文件面板的裁剪与布局宽度约束。 */
-  return typeof document === 'undefined' ? panel : createPortal(panel, document.body);
+  return typeof document === 'undefined' ? panel : createPortal(panel, portalRoot ?? document.body);
 }

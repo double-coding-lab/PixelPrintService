@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Icon from '../components/Icon';
 
@@ -20,11 +21,13 @@ export async function toggleConversationFullscreen(element: HTMLElement) {
 /** 只改变布局与阅读比例，不重建对话内容、输入框或事件订阅。 */
 export default function ConversationView({
   children,
+  previewHost,
   focused,
   onFocusChange,
   onLayoutChange,
 }: {
   children: ReactNode;
+  previewHost?: HTMLElement | null;
   focused: boolean;
   onFocusChange: (focused: boolean) => void;
   onLayoutChange: () => void;
@@ -91,7 +94,7 @@ export default function ConversationView({
     }
   }
 
-  return (
+  const view = (
     <div
       ref={root}
       className="conversation-column"
@@ -128,31 +131,35 @@ export default function ConversationView({
               <Icon name="plus" />
             </button>
           </div>
-          <span className="viewbar-separator" />
-          <button
-            className="icon-button"
-            title={focused ? '恢复双栏' : '专注对话，隐藏产物面板'}
-            aria-label={focused ? '恢复双栏视图' : '展开对话区域'}
-            aria-pressed={focused}
-            disabled={fullscreen}
-            onClick={() => {
-              onFocusChange(!focused);
-              onLayoutChange();
-            }}
-          >
-            <Icon name="panels" />
-          </button>
-          <button
-            ref={fullscreenButton}
-            className="icon-button"
-            title={fullscreen ? '退出全屏（Esc）' : '全屏对话'}
-            aria-label={fullscreen ? '退出对话全屏' : '全屏对话'}
-            aria-pressed={fullscreen}
-            disabled={pending}
-            onClick={() => void toggleFullscreen()}
-          >
-            <Icon name={fullscreen ? 'minimize' : 'maximize'} />
-          </button>
+          {!previewHost && (
+            <>
+              <span className="viewbar-separator" />
+              <button
+                className="icon-button"
+                title={focused ? '恢复双栏' : '专注对话，隐藏产物面板'}
+                aria-label={focused ? '恢复双栏视图' : '展开对话区域'}
+                aria-pressed={focused}
+                disabled={fullscreen}
+                onClick={() => {
+                  onFocusChange(!focused);
+                  onLayoutChange();
+                }}
+              >
+                <Icon name="panels" />
+              </button>
+              <button
+                ref={fullscreenButton}
+                className="icon-button"
+                title={fullscreen ? '退出全屏（Esc）' : '全屏对话'}
+                aria-label={fullscreen ? '退出对话全屏' : '全屏对话'}
+                aria-pressed={fullscreen}
+                disabled={pending}
+                onClick={() => void toggleFullscreen()}
+              >
+                <Icon name={fullscreen ? 'minimize' : 'maximize'} />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {hint && (
@@ -163,6 +170,7 @@ export default function ConversationView({
       {children}
     </div>
   );
+  return previewHost ? createPortal(view, previewHost) : view;
 }
 
 /** 鼠标/触摸拖动或方向键调整双栏比例；指针捕获只在本元素生命周期内生效。 */
