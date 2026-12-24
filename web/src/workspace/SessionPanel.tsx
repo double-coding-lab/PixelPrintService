@@ -29,6 +29,7 @@ import {
   getPendingQuestion,
   describeEvent,
   getEventFailure,
+  isRoutineInterruption,
   isTextSnapshot,
   mergeTimeline,
   mergeSessionSnapshot,
@@ -59,6 +60,7 @@ export function TimelineEvent({
   entry: TimelineEntry;
   onLayoutChange?: () => void;
 }) {
+  if (isRoutineInterruption(entry)) return null;
   if (entry.kind === 'text_delta' && (!isTextSnapshot(entry) || entry.data.status === 'discarded'))
     return null;
   if (

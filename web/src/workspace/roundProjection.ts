@@ -1,5 +1,5 @@
 import { measureRunDuration } from '../../../src/shared/runDuration';
-import { groupTimeline, mergeTimeline } from './timeline';
+import { groupTimeline, isRoutineInterruption, mergeTimeline } from './timeline';
 import type { TimelineEntry } from './types';
 
 const terminalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
@@ -94,12 +94,12 @@ export function projectConversationRound(entries: TimelineEntry[], active: boole
     /** 普通暂停和主动结束由轮次状态表达，聊天中省去重复的系统提示。 */
     .filter(
       (entry) =>
+        !isRoutineInterruption(entry) &&
         !(
           entry.kind === 'run_status' &&
-          ((entry.data.status === 'cancelled' && !entry.data.failure && !entry.data.feedback) ||
-            (entry.data.status === 'interrupted' &&
-              entry.data.failure?.code === 'WORKER_INTERRUPTED' &&
-              entry.data.failure.requiresUser !== true))
+          entry.data.status === 'cancelled' &&
+          !entry.data.failure &&
+          !entry.data.feedback
         ),
     )
     .map((entry) => {

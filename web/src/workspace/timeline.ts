@@ -114,6 +114,14 @@ function knownKey<T extends object>(values: T, key: unknown): key is keyof T {
   return typeof key === 'string' && Object.hasOwn(values, key);
 }
 
+/** 普通暂停仅参与轮次状态和耗时计算，保留需用户处理的中断和具体异常。 */
+export function isRoutineInterruption(entry: TimelineEntry): boolean {
+  if (entry.kind !== 'run_status' || entry.data?.status !== 'interrupted') return false;
+  const { failure, feedback } = entry.data;
+  if (failure?.requiresUser === true || feedback?.action === 'user') return false;
+  return !failure?.code || failure.code === 'WORKER_INTERRUPTED';
+}
+
 /** 失败/中断轮次才展示诊断；文案重建，其他可选字段逐个校验并投影。 */
 export function getEventFailure(entry: TimelineEntry) {
   const data = record(entry?.data);
