@@ -1,0 +1,35 @@
+.Knowledge/index.md
+  s_f084de538b079d::t_267f843ee4b55d 50
+.Knowledge/matchers/m-d2c-session-migration.json
+  s_f084de538b079d::t_771aa15b0b70f9 7-8
+.Knowledge/stock-docs/d2c-team-collaboration.md
+  s_f084de538b079d::t_149828c0b46f4c 74-77
+.Knowledge/topics/d2c-session-migration.md
+  s_f084de538b079d::t_2fc71139d2c48f 3,37-42
+test/sessionMigrationBrowser.test.ts
+  s_f084de538b079d::t_5a2f4bfe982ae2 144-149,256-263,293,388
+web/src/components/ActionMenu.tsx
+  s_f084de538b079d::t_19ef81e92460ce 39-45
+web/src/workspace/SessionMigration.tsx
+  s_f084de538b079d::t_c28113da878994 192-196
+web/src/workspace/SessionPanel.tsx
+  s_f084de538b079d::t_6b3e4527db570b 9,135,144,659-698,746,801
+web/src/workspace/WorkspacePanel.tsx
+  s_f084de538b079d::t_89c085af3d5218 637
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "ea4d4f05f8421c322d9440e785c0e493918d457f",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
