@@ -20,6 +20,7 @@ const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 export function inspectRnImageReferences(
   sources: Array<{ path: string; content: string }>,
   expected: Array<{ nodeId: string; url: string }>,
+  mergedTarget?: 'web' | 'native',
 ): Failure[] {
   const overLimit = (): Failure[] =>
     expected.map(({ nodeId }) => ({ nodeId, reason: 'unresolved_source' }));
@@ -296,13 +297,22 @@ export function inspectRnImageReferences(
       );
       const spread = opening.attributes.properties.some(ts.isJsxSpreadAttribute);
       const id = attribute(opening, 'data-node-id');
-      const kind = component(opening);
+      const web = mergedTarget === 'web';
+      const kind = web
+        ? opening.tagName.getText() === 'img'
+          ? 'image'
+          : undefined
+        : component(opening);
       const ownId = typeof id === 'string' ? id : undefined;
       if (kind === 'image') {
-        const imageId = hasId || spread ? ownId : owner;
+        const imageId = mergedTarget || hasId || spread ? ownId : owner;
         if (imageId) {
           const source = attribute(opening, 'source');
-          const uri = source instanceof Map ? source.get('uri') : undefined;
+          const uri = web
+            ? attribute(opening, 'src')
+            : source instanceof Map
+              ? source.get('uri')
+              : undefined;
           const list = references.get(imageId) ?? [];
           list.push(typeof uri === 'string' ? uri : undefined);
           references.set(imageId, list);
@@ -335,7 +345,7 @@ export function inspectRnImageReferences(
   }
   return expected.flatMap(({ nodeId, url }): Failure[] => {
     const urls = references.get(nodeId);
-    if (urls?.includes(url)) return [];
+    if (urls?.includes(url) && (!mergedTarget || urls.length === 1)) return [];
     return [
       {
         nodeId,

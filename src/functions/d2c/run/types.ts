@@ -105,6 +105,7 @@ export interface GenerationTools {
       filename?: string;
       format?: string;
       scale?: number;
+      decorativeTextNodeId?: string;
       subtree?: boolean;
       offset?: number;
       limit?: number;

@@ -246,3 +246,131 @@ for (const kind of ['h5', 'rn'] as const) {
     assert.deepEqual(await fs.readFile(path.join(f.workspace, source)), image);
   });
 }
+
+for (const decorative of [true, false])
+  test(`verified hero replaces child exports on cache hits (decorative text: ${decorative})`, async (t) => {
+    const f = await fixture(t);
+    const resources = path.join(f.directory, 'resources');
+    const bin = path.join(resources, 'templates/skills/pp-d2c/bin');
+    await fs.mkdir(bin, { recursive: true });
+    for (const file of ['figma.mjs', 'check-rules.mjs'])
+      await fs.writeFile(path.join(bin, file), 'throw Error("unexpected export")');
+    await fs.writeFile(path.join(f.workspace, 'pp-d2c.config.json'), '{}');
+    const dir = '.d2c-cache/fixedKey';
+    const manifest = dir + '/slice-manifest-page.json';
+    const box = { width: 100, height: 100, x: 0, y: 0 };
+    const photo = {
+      id: '1:4',
+      name: 'photo',
+      type: 'RECTANGLE',
+      absoluteBoundingBox: box,
+      fills: [{ type: 'IMAGE' }],
+    };
+    const text = {
+      id: '1:5',
+      name: 'art',
+      type: decorative ? 'TEXT' : 'VECTOR',
+      characters: 'XXX学校',
+      absoluteBoundingBox: box,
+    };
+    const hero = {
+      id: '1:3',
+      name: 'hero',
+      type: 'GROUP',
+      absoluteBoundingBox: box,
+      children: [photo, text],
+    };
+    const entries = [
+      { nodeId: hero.id, filepath: source, filename: path.basename(source), supplemental: true },
+      { nodeId: photo.id, filepath: target, filename: path.basename(target), supplemental: true },
+    ];
+    const docs: Record<string, string> = {
+      [manifest]: JSON.stringify({ themes: [{ slug: 'page', hit: 2, miss: 0, entries }] }),
+      [dir + '/nodes/1_2.json']: JSON.stringify({
+        node: { id: '1:2', name: 'page', children: [hero] },
+      }),
+    };
+    const urls = {
+      [source]: 'https://example.test/hero.png',
+      [target]: 'https://example.test/photo.png',
+    };
+    await fs.mkdir(path.join(f.workspace, dir, 'nodes'), { recursive: true });
+    await fs.writeFile(path.join(f.workspace, target), image);
+    for (const [file, content] of Object.entries(docs))
+      await fs.writeFile(path.join(f.workspace, file), content);
+    async function open(round: string) {
+      const directory = path.join(f.directory, round);
+      await fs.mkdir(directory);
+      return createGenerationTools({
+        restored: {
+          directory,
+          resources,
+          workspace: f.workspace,
+          skill: '',
+          skillFile: '',
+          configHash: '',
+          bundleHash: '',
+          dispose: async () => {},
+        },
+        target: 'h5',
+        figmaUrl: 'https://www.figma.com/design/fixedKey/Test?node-id=1-2',
+        proxyUrl: 'http://unused.invalid:8080',
+        allowedHosts: [],
+        textFileBytes: 65536,
+        uploadBytes: 65536,
+        signal: f.controller.signal,
+        savedFiles: [
+          ...[source, target].map((path) => ({
+            path,
+            kind: 'asset' as const,
+            sha256: hash(image),
+            size: image.length,
+          })),
+          ...Object.entries(docs).map(([path, content]) => ({
+            path,
+            kind: 'internal' as const,
+            sha256: hash(content),
+            size: Buffer.byteLength(content),
+          })),
+        ],
+        reusableLegacyManifests: round === 'initial' ? [manifest] : [],
+        assertLease: async () => {},
+        token: async () => 'offline',
+        redact: (x) => x,
+        save: async (file, content) => {
+          docs[file] = content;
+        },
+        saveBinary: async () => assert.fail('unexpected upload'),
+        assetUrls: () => urls,
+        remove: async () => assert.fail('unexpected delete'),
+      });
+    }
+    const first = await open('initial');
+    const promote = JSON.parse(
+      await first.tools.figma('export-image', {
+        nodeId: hero.id,
+        filename: 'student-hero',
+        ...(decorative ? { decorativeTextNodeId: text.id } : {}),
+      }),
+    );
+    assert.equal(promote.data.reused, true);
+    assert.equal(promote.data.manifestUpdated, true);
+    const updated = JSON.parse(docs[manifest]);
+    assert.equal(updated.themes[0].hit, 1);
+    assert.equal(updated.history.entries[0].filepath, target);
+    assert.deepEqual(updated.themes[0].entries[0].coveredNodeIds, [photo.id, text.id]);
+    const next = await open('restored');
+    const summary = JSON.parse(await next.tools.slices('page'));
+    assert.equal(summary.reused, true);
+    assert.equal(summary.mergedCount, 1);
+    for (const nodeId of [photo.id, text.id, hero.id]) {
+      const result = JSON.parse(
+        await next.tools.figma('export-image', { nodeId, filename: 'another-name' }),
+      );
+      assert.equal(result.data.reused, true);
+      assert.equal(result.data.nodeId, hero.id);
+      assert.equal(result.data.requestedNodeId, nodeId);
+      assert.equal(result.data.url, urls[source]);
+      assert.equal(result.data.manifestUpdated, false);
+    }
+  });

@@ -1,3 +1,11 @@
+import { supplementalArtwork } from './autoSlices';
+import {
+  reconcileMergedImages,
+  type MergedEntry,
+  mergedSliceSummary,
+  prioritizeMergedSlice,
+  reusablePng,
+} from './mergedSlices';
 import { paintCoverage } from './paintCoverage';
 import type { PaintPlan } from './designPaint';
 import { isBackgroundSlice } from './backgroundGeometry';
@@ -1466,6 +1474,7 @@ export async function createGenerationTools(input: {
           ),
         );
       }
+      let artwork: ReturnType<typeof supplementalArtwork>;
       let filename = args.filename;
       let exportScale = args.scale;
       let exportPath: string | undefined;
@@ -1475,6 +1484,41 @@ export async function createGenerationTools(input: {
       const sliceDesign = sliceSlug ? activeSlices.get(sliceSlug)! : undefined;
       const existingSlices =
         command === 'export-image' && sliceSlug ? await reuseSlices(sliceSlug, sliceDesign) : null;
+      /** Rebuild evidence after changing either the active entries or the coverage of a cached PNG. */
+      async function persistExportManifest() {
+        if (!existingSlices || !sliceSlug) return;
+        await storeSliceCache(
+          sliceSlug,
+          inspectSliceManifest(
+            JSON.stringify(existingSlices.value),
+            sliceSlug,
+            await currentSliceFiles(),
+          ),
+          sliceDesign,
+        );
+      }
+      function reusedImage(entry: NonNullable<ReturnType<typeof reusablePng>>, updated: boolean) {
+        return JSON.stringify({
+          ok: true,
+          data: {
+            reused: true,
+            uploaded: false,
+            requestedNodeId: nodeId,
+            nodeId: entry.nodeId,
+            path: entry.filepath,
+            url: input.assetUrls?.()[entry.filepath],
+            scale: entry.scale,
+            coveredNodeIds: entry.coveredNodeIds,
+            assetUrls: assetUrlsPath,
+            assetUrlsUpdated: false,
+            manifest: slicePaths(sliceSlug!, sliceDesign).manifest,
+            manifestUpdated: updated,
+            message: entry.coveredNodeIds?.length
+              ? '已由合并图覆盖。按返回的父节点与地址整体渲染一次，勿叠加子层。'
+              : '已复用相同节点的切图，请直接使用返回的地址。',
+          },
+        });
+      }
       if (command === 'export-image') {
         const format = args.format ?? 'png';
         if (!filename || !['png', 'jpg', 'svg'].includes(format))
@@ -1524,6 +1568,68 @@ export async function createGenerationTools(input: {
         exportPath = validate(() =>
           assertArtifactPath(`${root ? root + '/' : ''}${filename}.${format}`),
         );
+        const prior =
+          format === 'png' && existingSlices && nodeId
+            ? reusablePng(existingSlices.value, nodeId, input.assetUrls?.() ?? {}, exportScale)
+            : undefined;
+        // Earlier supplemental exports may still lack ownership metadata. Recheck the
+        // validated design tree before returning that PNG, without another export.
+        if (
+          prior &&
+          (prior.coveredNodeIds?.length || (!prior.supplemental && !args.decorativeTextNodeId))
+        ) {
+          return reusedImage(prior, false);
+        }
+        if (format === 'png' && (exportScale == null || existingSlices)) {
+          let node: { absoluteBoundingBox?: unknown; name?: string } | undefined;
+          try {
+            const cache = JSON.parse(
+              await fs.readFile(
+                await resolveWorkspacePath(
+                  restored.workspace,
+                  `.d2c-cache/${fileKey}/nodes/${defaultNode!.replace(':', '_')}.json`,
+                ),
+                'utf8',
+              ),
+            );
+            const view = inspectFigmaNode(cache, nodeId!, 0);
+            node = view?.nodes[0]?.attributes as typeof node;
+            if (
+              existingSlices &&
+              (!cache.truncatedSuspects ||
+                (Array.isArray(cache.truncatedSuspects) && !cache.truncatedSuspects.length)) &&
+              view?.rootNodeId === defaultNode &&
+              view?.nodes[0]?.childIds.length
+            ) {
+              artwork = supplementalArtwork(cache.node, nodeId!, args.decorativeTextNodeId);
+            }
+          } catch (error) {
+            if (
+              !(error instanceof SyntaxError) &&
+              (error as NodeJS.ErrnoException).code !== 'ENOENT'
+            )
+              throw error;
+          }
+          exportScale ??= selectSliceScale(
+            node?.absoluteBoundingBox,
+            executionConfig.unit?.figmaBase ?? 375,
+            node?.name,
+          );
+        }
+        if (args.decorativeTextNodeId && !artwork)
+          return JSON.stringify({
+            ...toolFeedback('INVALID_ARGUMENT'),
+            message:
+              '无法确认这是单一静态装饰字组合。请核对完整根缓存及文字节点，保留业务文字和交互，仅使用已有的独立素材。',
+          });
+        if (prior && artwork && existingSlices && sliceSlug) {
+          Object.assign(prior, artwork);
+          prioritizeMergedSlice(existingSlices.value, prior);
+          await persistExportManifest();
+          mutation++;
+          return reusedImage(prior, true);
+        }
+        if (prior) return reusedImage(prior, false);
         const owners = exportOwners.get(exportPath);
         const caseConflict = [...assetFiles.keys(), ...exportOwners.keys()].some(
           (relative) =>
@@ -1541,33 +1647,6 @@ export async function createGenerationTools(input: {
         await resolveWorkspacePath(restored.workspace, exportPath);
       }
       if (command === 'export-image' && (args.format ?? 'png') === 'png') {
-        if (exportScale == null) {
-          let node: { absoluteBoundingBox?: unknown; name?: string } | undefined;
-          try {
-            const cache = JSON.parse(
-              await fs.readFile(
-                await resolveWorkspacePath(
-                  restored.workspace,
-                  `.d2c-cache/${fileKey}/nodes/${defaultNode!.replace(':', '_')}.json`,
-                ),
-                'utf8',
-              ),
-            );
-            const view = inspectFigmaNode(cache, nodeId!, 0);
-            node = view?.nodes[0]?.attributes as typeof node;
-          } catch (error) {
-            if (
-              !(error instanceof SyntaxError) &&
-              (error as NodeJS.ErrnoException).code !== 'ENOENT'
-            )
-              throw error;
-          }
-          exportScale = selectSliceScale(
-            node?.absoluteBoundingBox,
-            executionConfig.unit?.figmaBase ?? 375,
-            node?.name,
-          );
-        }
         // 旧固定脚本仅按格式复用图片；倍率变化时只撤销节点缓存条目，原图片保留。
         const cachePath = `.d2c-cache/${fileKey}/images.json`;
         try {
@@ -1838,7 +1917,15 @@ export async function createGenerationTools(input: {
         );
         /** 补切只扩展已核实的完整批次，不能将缺图的前置清单伪装成完成。 */
         let manifest: string | null = null;
-        if (existingSlices && sliceSlug) {
+        const replacesMergedPng =
+          args.format &&
+          args.format !== 'png' &&
+          existingSlices?.value.themes[0].entries.some(
+            (entry: MergedEntry) =>
+              entry.coveredNodeIds?.length &&
+              (entry.nodeId === nodeId || entry.coveredNodeIds.includes(nodeId!)),
+          );
+        if (existingSlices && sliceSlug && !replacesMergedPng) {
           const theme = existingSlices.value.themes[0];
           const previous = theme.entries.find(
             (entry: { nodeId?: string }) => entry.nodeId === nodeId,
@@ -1848,6 +1935,7 @@ export async function createGenerationTools(input: {
           );
           entries.push({
             ...previous,
+            ...artwork,
             nodeId,
             name: previous?.name ?? nodeId,
             filename: path.posix.basename(exportPath),
@@ -1857,15 +1945,8 @@ export async function createGenerationTools(input: {
           });
           theme.entries = entries;
           theme.hit = entries.length;
-          await storeSliceCache(
-            sliceSlug,
-            inspectSliceManifest(
-              JSON.stringify(existingSlices.value),
-              sliceSlug,
-              await currentSliceFiles(),
-            ),
-            sliceDesign,
-          );
+          prioritizeMergedSlice(existingSlices.value, entries.at(-1));
+          await persistExportManifest();
           manifest = slicePaths(sliceSlug, sliceDesign).manifest;
         }
         /** 成功回执只在上传、文件提交和地址表同步完成后返回。 */
@@ -1876,13 +1957,15 @@ export async function createGenerationTools(input: {
             path: exportPath,
             nodeId,
             uploaded: true,
+            ...artwork,
             url: input.assetUrls?.()[exportPath] ?? null,
             assetUrls: input.assetUrls ? assetUrlsPath : null,
             assetUrlsUpdated: !!input.assetUrls && !!assetUrlsPath,
             manifest,
             manifestUpdated: !!manifest,
-            message:
-              '图片已保存；请使用返回的地址或读取 assetUrls 地址表，不要仅凭旧读取结果判断补切图片缺失。',
+            message: artwork
+              ? '整组已合并。按父节点渲染一次，已覆盖子层无需再补切或绘制。'
+              : '图片已保存；请使用返回的地址或读取 assetUrls 地址表，不要仅凭旧读取结果判断补切图片缺失。',
           },
         });
       }
@@ -2205,6 +2288,7 @@ export async function createGenerationTools(input: {
         }
       }
       const urls = input.assetUrls?.() ?? {};
+      const mergedEntries: MergedEntry[] = [];
       let images: Map<string, string>;
       try {
         const entries: RuleImage[] = [];
@@ -2221,6 +2305,8 @@ export async function createGenerationTools(input: {
               const identity = identities.get(entry.filepath);
               if (!identity)
                 throw new RuleImageMappingError('IMAGE_IDENTITY_MISSING', [entry.filepath]);
+              if (entry.coveredNodeIds?.length && bound && sameTarget(design, bound))
+                mergedEntries.push(entry);
               entries.push({ ...identity, url });
             }
           }
@@ -2347,6 +2433,29 @@ export async function createGenerationTools(input: {
         } finally {
           await view.dispose();
         }
+      }
+      if (mergedEntries.length && result.code === 1 && /"R(?:16|21)"/.test(result.output)) {
+        const files = (await list()).filter(
+          (path) => path.startsWith(normalized + '/') && /\.[jt]sx?$/.test(path),
+        );
+        const sources = await Promise.all(
+          files.map(async (path) => ({
+            path,
+            content: await fs.readFile(
+              await resolveWorkspacePath(restored.workspace, path),
+              'utf8',
+            ),
+          })),
+        );
+        const checked = reconcileMergedImages(
+          result.output,
+          mergedEntries,
+          urls,
+          sources,
+          input.target === 'h5' ? 'web' : 'native',
+        );
+        if (checked)
+          result = { code: checked.ok ? 0 : 1, output: input.redact(JSON.stringify(checked)) };
       }
       if (input.target === 'rn' && mode === 'merge') {
         const checked = appendImageCoverage(result.output, await checkRnImageCoverage(normalized));
@@ -2502,6 +2611,7 @@ export async function createGenerationTools(input: {
           manifest: slicePaths(slug, design).manifest,
           assetUrls: assetUrlsPath,
           reused: true,
+          ...mergedSliceSummary(reused.value),
           total: reused.total,
           failed: 0,
           warningCount: reused.warningCount,
@@ -2620,6 +2730,7 @@ export async function createGenerationTools(input: {
         manifest: relative,
         assetUrls: assetUrlsPath,
         reused: false,
+        ...mergedSliceSummary(inspected.value),
         total: inspected.total,
         failed: 0,
         warningCount: inspected.warningCount,

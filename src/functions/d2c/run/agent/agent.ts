@@ -710,6 +710,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
         filename,
         format,
         scale,
+        decorativeTextNodeId,
         subtree,
         offset,
         limit,
@@ -724,6 +725,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             ...(filename != null ? { filename } : {}),
             ...(format != null ? { format } : {}),
             ...(scale != null ? { scale } : {}),
+            ...(decorativeTextNodeId != null ? { decorativeTextNodeId } : {}),
             ...(subtree != null ? { subtree } : {}),
             ...(offset != null ? { offset } : {}),
             ...(limit != null ? { limit } : {}),
@@ -788,6 +790,16 @@ export async function runAgent(input: AgentRunInput): Promise<{
                   'export-image 图片目录相对路径；basename须为英文名。已知中文词会翻译，未知词返回adjust要求英文filename；不得覆盖其他节点同名图片。',
                 ),
           format: input.specialist ? z.null().optional() : z.enum(['png', 'jpg', 'svg']).nullish(),
+          decorativeTextNodeId: input.specialist
+            ? z.null().optional()
+            : z
+                .string()
+                .min(1)
+                .max(200)
+                .nullish()
+                .describe(
+                  '仅 export-image 整组 PNG。确认插画内唯一文字是静态装饰字时传其 TEXT 节点 ID。业务、可编辑或动态文案禁用。',
+                ),
           scale: input.specialist ? z.null().optional() : z.number().int().min(1).max(4).nullish(),
         }),
       },

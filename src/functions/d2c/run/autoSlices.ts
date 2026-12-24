@@ -9,10 +9,11 @@ const protectedName =
   /^(?:x|img|bg|btn|button|input|sub|block|list|fixed|scrollx|scrolly|end|link|tab|switch|video|anim|animation|dynamic|动效|动画)(?:-|$)/i;
 
 /** A Figma parent export also includes visible layers the agent is told to ignore. */
-function staticLayer(node: Node) {
+function staticLayer(node: Node, decorative = false) {
   return (
     !!node.type &&
-    (container.test(node.type) ||
+    (decorative ||
+      container.test(node.type) ||
       graphic.test(node.type) ||
       /^(RECTANGLE|ELLIPSE)$/.test(node.type)) &&
     !protectedName.test(node.name) &&
@@ -69,7 +70,8 @@ function connected(children: Node[]) {
 }
 
 /** Summarize once from the leaves. Unsafe ancestors never suppress eligible inner groups. */
-export function analyzeArtwork(root: Node) {
+export function analyzeArtwork(root: Node, supplemental?: { decorativeTextNodeId?: string }) {
+  let matchedDecoration = false;
   const groups = new Map<Node, 'icon' | 'art'>();
   const safe = new Set<Node>();
   function inspect(
@@ -79,7 +81,14 @@ export function analyzeArtwork(root: Node) {
     | undefined {
     const children = (node.children ?? []).filter((c) => c.visible !== false && c.opacity !== 0);
     const layers = children.map(inspect);
-    if (!staticLayer(node)) return;
+    const decorative =
+      node.type === 'TEXT' &&
+      node.id === supplemental?.decorativeTextNodeId &&
+      !children.length &&
+      typeof node.characters === 'string' &&
+      /^[^\r\n\d{}￥¥$%]{1,24}$/u.test(node.characters.trim());
+    if (!staticLayer(node, decorative)) return;
+    if (decorative) matchedDecoration = true;
     const fills = (node.fills ?? []).filter((p) => p && p.visible !== false && p.opacity !== 0);
     const image = fills.some((p) => p?.type === 'IMAGE');
     const gradient = fills.some((p) => p?.type?.startsWith('GRADIENT_'));
@@ -102,7 +111,8 @@ export function analyzeArtwork(root: Node) {
     safe.add(node);
     const box = node.absoluteBoundingBox;
     if (
-      node === root ||
+      (node === root &&
+        (!supplemental || (supplemental.decorativeTextNodeId && !matchedDecoration))) ||
       !container.test(node.type!) ||
       node.isMask ||
       !box ||
@@ -115,7 +125,11 @@ export function analyzeArtwork(root: Node) {
       return result;
     const small = Math.max(box.width, box.height) <= 64;
     const icon = small && result.vectors > 0 && !result.images;
-    if ((icon || result.images || result.masks || result.vectors >= 2) && connected(children))
+    const sticker = node === root && !!supplemental && result.vectors >= 1 && !result.regular;
+    if (
+      (icon || result.images || result.masks || result.vectors >= 2 || sticker) &&
+      connected(children)
+    )
       groups.set(node, icon ? 'icon' : 'art');
     return result;
   }
@@ -167,4 +181,27 @@ export function artworkIdentity(root: Node) {
       ? { visualKey: createHash('sha256').update(JSON.stringify(geometry)).digest('hex') }
       : {}),
   };
+}
+
+/** Only a complete, validated design tree can promote a supplemental PNG to a merged asset. */
+export function supplementalArtwork(root: Node, nodeId: string, decorativeTextNodeId?: string) {
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.visible === false || node.opacity === 0 || /^(?:x|img|bg)(?:-|$)/i.test(node.name))
+      continue;
+    if (node.id !== nodeId) {
+      for (const child of node.children ?? []) pending.push(child);
+      continue;
+    }
+    if (node === root || !container.test(node.type ?? '')) return;
+    if (!analyzeArtwork(node, { decorativeTextNodeId }).groups.has(node)) return;
+    const { coveredNodeIds } = artworkIdentity(node);
+    return {
+      coveredNodeIds,
+      bboxWidth: node.absoluteBoundingBox!.width,
+      bboxHeight: node.absoluteBoundingBox!.height,
+      ...(decorativeTextNodeId ? { decorativeTextNodeId } : {}),
+    };
+  }
 }

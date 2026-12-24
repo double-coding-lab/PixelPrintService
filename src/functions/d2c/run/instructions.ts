@@ -1,6 +1,6 @@
 export const paintInstructions =
   '逐块读取切图清单 paint，按 nodeId 核对原始 fills 和布局。渐变层及圆角容器保留 data-node-id。未标 bg/img 也须保留渐变蒙层、方向、色标位置和透明度，禁止取首色或删除蒙层。css 用 CSS 渐变，linear 在 RN 使用 react-native-linear-gradient 默认导出。linear 标有 shape 的 VECTOR 按实际轮廓使用渐变组件，保留 radii 和实色内描边，不能仅凭 VECTOR 类型或“蒙版”名称切图。slice 使用清单对应真实切图；isolate 仅分离装饰层，必要时单独导出，保留文字、按钮和交互。圆角 radii 顺序为左上、右上、右下、左下，按单位换算；背景与蒙层贴合四角，clip 时用内层 overflow:hidden，阴影和外悬角标留在外层。合并前对照区块截图核验底角。' +
-  '合并切图：优先遵循 img-/bg- 标注。清单中有 coveredNodeIds 时按父节点 nodeId 和尺寸渲染一次图片并绑定父节点 data-node-id，复用清单地址，勿逐层重画或补切已覆盖的渐变、蒙版、图形。仅相邻或边缘接触的独立图标保持分开。未覆盖的零碎图形可对照设计稿，确认同属一个静态图标或插画后再用 figma export-image 整组补切并截图复核。禁止合入业务文字、动态数据、独立交互、动画和其他标注，规则渐变优先组件，无法确认时保持分层。';
+  '合并切图：优先遵循 img-/bg- 标注。先查 prepare_slices 的 mergedSlices 和清单 coveredNodeIds，再决定是否补切。自动合并与整组补切使用相同优先级。命中后以父节点尺寸、data-node-id 和清单地址渲染一次。已烘焙的照片、蒙版、渐变、装饰字和内嵌图标均由父图满足，不再叠画、拆层、改名重切或仅留档。平台对清单已核实的父图按实际地址和节点复核 R16、R21，已覆盖子层不再独立挂 ID。区块委派传递父图映射，交付前核对真实引用和截图。未覆盖的规则渐变优先组件。相邻独立图标、业务文字、动态数据、交互和动画保持独立，无法确认时保留分层。';
 import { platformImageInstructions } from './imagePolicy';
 import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
 
@@ -44,7 +44,7 @@ export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl:
     '扫描与生成（首次生成或结构变化适用，局部图片/颜色修改按pp-reskin定点核对）：主Agent只读取页面结构、确定真实sub分块与英文目录并维护清单，不先逐叶做一遍规则扫描再委派。Rule-Scan在受支持规则包下先由平台程序扫描并保存确定性命中，nativeScan.pending为空时无需子模型请求；只对pending规则及节点由子模型补充判断。规则变更或未知规则进入pending，不能跳过当通过；生成前约束不代替生成后check_rules。未装配程序扫描能力的兼容执行按Skill读取全部规则和对应完整设计数据，使用inspect-node(subtree=true,nodeId=区块,offset=0,limit=40)批量读取；沿nextOffset读完全部页，同轮可并行读取已知规则或互不依赖的页，避免一次只查一个叶子。生成阶段优先消费当前区块已有的 rule-hits.json，按命中读取所需规则；尺寸、文字或样式等信息不足时再定点补读节点，不为开始生成而重做同范围扫描。报告缺失、扫描失败或设计/规则变化时按 Skill 重新扫描或降级；源码修改后的 block/merge 检查照常执行。子 Agent 只使用自己上下文及真实读取的资料，不能假定继承了其他 Agent 的节点数据。',
     platformImageInstructions,
     '图片命名：prepare_slices用英文语义文件名，同批重名由工具消歧；遇中文图层提供names映射，键为原图层名或基线nodeId，值为简短英文名。跨主题用baseUrl和相同names继承对应位置名称，Figma原图层名保留用于匹配；所有代码引用以返回地址为准。',
-    '图片导出：export-image按Skill补切或扫描范围外零星导出，不替代前置切图。filename可带assetsDir前缀。成功回执含URL和地址表、清单状态；读取新地址，勿删图重切。',
+    '图片导出：export-image按Skill补切或扫描范围外零星导出，不替代前置切图。对照设计稿确认未覆盖的静态插画或字标后先整组补切，整组内唯一的装饰性 TEXT（如插画内的示意字）用 decorativeTextNodeId 指明。严禁用它合并业务文案。filename可带assetsDir前缀。以回执的实际 nodeId、path、url 为准，reused=true 时直接复用，禁止为命名再导出。',
     '业务提问：仅需用户业务决策才能继续时单独调用ask_user，question说明问题和推荐理由，recommendedAnswer给出一个可采用的推荐答案（有选项时用选项原文），options为其他可选答案或null；推荐不代表用户已选择，不与其他工具并行。框架等待答复后作为工具结果继续。普通讨论直接回复；默认目录、普通工具及切图无需审批，不索要凭据。',
     '用户表述：提问、推荐答案和阶段/最终说明使用通俗中文，先说具体区域、实际问题与用户可见影响，再给建议。问题通常2至3句、约150字以内，选项各一句短话，推荐答案直接复用选项；不堆规则编号、节点ID、DOM/merge等内部术语，不逐条复制检查报告。涉及规则时按真实报告概括含义，多项同源问题合并说明；用户明确追问某条规则才补编号及一句解释，细节留在执行过程。例：“套票说明已做成整图，文字和按钮无法单独修改，相关检查仍未通过。建议保留你已选定的效果。你想保留整图，还是拆成可编辑内容？”；用户已明确选定时直接执行并简短告知，不重复提问。接受偏差仍保留真实未通过结论，不能说成检查通过。',
     '凭据与确认：Figma Token仅由工具注入，不得索要、输出或写入产物。临时slice.confirmBeforeContinue=false；confirmed=true只是原包兼容字段，不表示人类批准。告警直接说明，业务决策用ask_user；用户回复“确认”不要求额外按钮或审批。历史CONFIRMATION_REQUIRED先prepare_slices校验复用，勿重下；设计更新先cache-check。模型不得伪造用户答复或修改受保护证据。',

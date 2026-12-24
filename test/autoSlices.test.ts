@@ -1,3 +1,9 @@
+import { supplementalArtwork } from '../src/functions/d2c/run/autoSlices';
+import {
+  reconcileMergedImages,
+  reusablePng,
+  prioritizeMergedSlice,
+} from '../src/functions/d2c/run/mergedSlices';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -242,5 +248,109 @@ test('nearby or touching controls stay separate even without prototype metadata'
       { absoluteBoundingBox: box(40 + gap, 20) },
     );
     for (const target of ['h5', 'rn']) assert.deepEqual(plan([controls], target).items, []);
+  }
+});
+
+test('supplemental student illustration allows only one explicitly identified decorative label', () => {
+  const photo = vector('1:556', {
+    type: 'RECTANGLE',
+    fills: [{ type: 'IMAGE', imageRef: 'photo' }],
+  });
+  const label = vector('1:567', { type: 'TEXT', characters: 'XXX学校' });
+  const make = (text: Node, ...extra: Node[]) =>
+    group('1:409', [group('1:554', [photo, group('1:562', [vector('1:564'), text]), ...extra])]);
+  const root = make(label);
+  assert.equal(supplementalArtwork(root, '1:554'), undefined);
+  assert.equal(supplementalArtwork(root, '1:554', '1:564'), undefined);
+  assert.deepEqual(supplementalArtwork(root, '1:554', label.id)?.coveredNodeIds, [
+    '1:556',
+    '1:562',
+    '1:564',
+    '1:567',
+  ]);
+  for (const bad of [
+    make({ ...label, characters: '￥99' }),
+    make({ ...label, boundVariables: { characters: {} } }),
+    make(label, { ...label, id: '1:568' }),
+    make(label, vector('1:569', { name: 'btn-go' })),
+    make(label, vector('1:570', { animations: [{}] })),
+    make(label, vector('1:571', { name: 'img-logo' })),
+  ]) {
+    assert.equal(supplementalArtwork(bad, '1:554', label.id), undefined);
+  }
+});
+
+test('supplemental wordmark wins over earlier inner slices, without consuming shared or missing assets', () => {
+  const root = group('1:0', [
+    group('1:1', [vector('1:2', { type: 'RECTANGLE' }), vector('1:3')], {
+      absoluteBoundingBox: box(144, 30),
+    }),
+  ]);
+  const artwork = supplementalArtwork(root, '1:1');
+  assert.deepEqual(artwork?.coveredNodeIds, ['1:2', '1:3']);
+  const child = { nodeId: '1:3', filepath: 'a.png', filename: 'a.png' };
+  const parent = { ...artwork, nodeId: '1:1', filepath: 'b.png', filename: 'b.png', scale: 2 };
+  const other = { ...child, nodeId: '1:8' };
+  const manifest = {
+    themes: [{ hit: 3, entries: [child, other, parent] }],
+    history: { entries: [] },
+    paint: [{ nodeId: '1:2', name: 'layer' }],
+  };
+  prioritizeMergedSlice(manifest, parent);
+  assert.deepEqual(manifest.themes[0], { hit: 2, entries: [other, parent] });
+  assert.deepEqual(manifest.history.entries, []);
+  assert.deepEqual(manifest.paint, []);
+  assert.equal(reusablePng(manifest, '1:3', {}), undefined);
+  const urls = { 'b.png': 'https://example.test/b.png' };
+  assert.equal(reusablePng(manifest, '1:3', urls), parent);
+  assert.equal(reusablePng(manifest, '1:1', urls, 3), undefined);
+  assert.equal(reusablePng(manifest, '1:1', urls, 2), parent);
+  assert.equal(reusablePng(manifest, '1:8', urls), undefined);
+});
+
+test('only actual parent references reconcile fixed R16 and forward R21 in H5 and native JSX', () => {
+  const entries = [
+    { nodeId: '1:3', filepath: 'hero.png', filename: 'hero.png', coveredNodeIds: ['1:4', '1:5'] },
+  ];
+  const url = 'https://example.test/hero.png';
+  const urls = { 'hero.png': url };
+  const keep = [
+    { rule: 'R21', nodeId: '1:4', file: '(jsx)' },
+    { rule: 'R16', nodeId: '1:9' },
+    { rule: 'OTHER', nodeId: '1:5' },
+  ];
+  const report = JSON.stringify({
+    ok: false,
+    violations: [
+      { rule: 'R16', nodeId: '1:3' },
+      { rule: 'R21', nodeId: '1:5', file: '(missing in jsx)' },
+      ...keep,
+    ],
+    checked: ['R16', 'R21', 'OTHER'],
+    skipped: [],
+  });
+  for (const target of ['web', 'native'] as const) {
+    const tag =
+      target === 'web'
+        ? '<img data-node-id="1:3" src={art} />'
+        : '<Image data-node-id="1:3" source={{uri:art}} />';
+    const check = (body: string) =>
+      reconcileMergedImages(
+        report,
+        entries,
+        urls,
+        [
+          {
+            path: 'index.tsx',
+            content: `import {Image} from 'react-native'; const art='${url}'; const page=<>${body}</>`,
+          },
+        ],
+        target,
+      );
+    assert.deepEqual(check(tag).violations, keep);
+    assert.equal(check(tag.replace('art', "'wrong'")), undefined);
+    assert.equal(check(tag.replace('1:3', '1:5')), undefined);
+    assert.equal(check(tag + tag), undefined);
+    assert.equal(check('{/* ' + tag + ' */}'), undefined);
   }
 });

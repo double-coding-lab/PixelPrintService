@@ -21,6 +21,7 @@ export type DesignPaintNode = Omit<FigmaSliceNode, 'fills' | 'children'> &
     strokeAlign?: string;
     strokeDashes?: number[];
     effects?: { visible?: boolean; type?: string }[];
+    characters?: string;
     interactions?: unknown[];
     reactions?: unknown[];
     animations?: unknown[];
