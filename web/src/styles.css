@@ -943,7 +943,7 @@ summary::-webkit-details-marker {
 }
 .markdown-message p,
 .markdown-message blockquote,
-.markdown-message pre,
+.markdown-message .markdown-code-block,
 .markdown-message .markdown-table {
   margin: 0.85em 0;
 }
@@ -1000,11 +1000,44 @@ summary::-webkit-details-marker {
   color: #58636c;
   overflow-wrap: anywhere;
 }
-.markdown-message pre {
-  padding: 13px 15px;
+.markdown-code-block {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: #f8f9fa;
+}
+.markdown-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 4px 14px;
+  border-bottom: 1px solid var(--line);
+  color: #58636c;
+  font-size: 0.875em;
+  user-select: none;
+}
+.markdown-code-toolbar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.markdown-code-toolbar .markdown-code-copy {
+  flex-shrink: 0;
+  padding: 4px 7px;
+  gap: 4px;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+}
+.markdown-code-toolbar .markdown-code-copy:hover:not(:disabled) {
+  color: var(--accent);
+  background: #e9efff;
+}
+.markdown-message pre {
+  margin: 0;
+  padding: 13px 15px;
   overflow-x: auto;
   white-space: pre;
 }

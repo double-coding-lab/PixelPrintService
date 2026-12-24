@@ -3,6 +3,8 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "代码块复制",
+    "复制代码",
     "自动合并切图",
     "装饰性文字",
     "装饰字",

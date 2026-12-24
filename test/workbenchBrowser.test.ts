@@ -325,6 +325,17 @@ test(
     assert.equal(await reply.locator('strong').textContent(), '已更新');
     assert.equal(await reply.locator('p code').textContent(), 'Button');
     assert.match(await reply.locator('pre code.language-js').innerText(), /const styles/);
+    await page.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => { document.body.dataset.copied = text; } }
+    }); void 0`);
+    const copyCode = reply.getByRole('button', { name: '复制代码' });
+    await copyCode.click();
+    await copyCode.getByText('已复制').waitFor();
+    assert.equal(
+      await page.locator('body').getAttribute('data-copied'),
+      (await reply.locator('pre code').textContent())!.replace(/\n$/, ''),
+    );
     assert.ok(
       await reply
         .locator('pre')

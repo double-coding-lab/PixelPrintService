@@ -3,6 +3,7 @@ import { Image } from 'antd';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Element, ElementContent } from 'hast';
+import Icon from './Icon';
 
 const ImageLayoutContext = createContext<(() => void) | undefined>(undefined);
 const imageBase = 'https://markdown.invalid/';
@@ -61,8 +62,53 @@ function containsImage(node: Element | ElementContent): boolean {
   return node.type === 'element' && (node.tagName === 'img' || node.children.some(containsImage));
 }
 
+/** 只读取当前 pre，排除工具栏和 Markdown 自动补的末尾换行。 */
+function MarkdownCodeBlock({ node, children }: React.ComponentProps<'pre'> & { node?: Element }) {
+  const pre = React.useRef<HTMLPreElement>(null);
+  const [status, setStatus] = React.useState('');
+  const code = node?.children[0];
+  const classes = code?.type === 'element' && code.properties.className;
+  const language = Array.isArray(classes)
+    ? classes.find((name) => typeof name === 'string' && name.startsWith('language-'))
+    : null;
+
+  React.useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(''), 2200);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  /** 剪贴板不可用时选中当前代码，方便直接手动复制。 */
+  async function copy() {
+    const block = pre.current;
+    if (!block) return;
+    try {
+      await navigator.clipboard.writeText((block.textContent ?? '').replace(/\n$/, ''));
+      setStatus('已复制');
+    } catch {
+      if (!block.isConnected) return;
+      window.getSelection()?.selectAllChildren(block);
+      setStatus('请手动复制');
+    }
+  }
+
+  return (
+    <div className="markdown-code-block">
+      <div className="markdown-code-toolbar">
+        <span>{typeof language === 'string' ? language.slice(9) : '代码'}</span>
+        <button type="button" className="markdown-code-copy" onClick={copy} aria-label="复制代码">
+          <Icon name="copy" />
+          <span aria-live="polite">{status || '复制代码'}</span>
+        </button>
+      </div>
+      <pre ref={pre}>{children}</pre>
+    </div>
+  );
+}
+
 /** 所有 renderer 都在模块级创建，避免流式快照或布局回调变化时重挂图片。 */
 const markdownComponents: Components = {
+  pre: MarkdownCodeBlock,
   a: ({ href, children }) =>
     href ? (
       <a href={href} target="_blank" rel="noopener noreferrer">
