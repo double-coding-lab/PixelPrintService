@@ -1,0 +1,24 @@
+test/workbenchBrowser.test.ts
+  s_f084de538b079d::t_fe4099ae0d6ea0 154-164,166-170,323-336
+  s_f084de538b079d::t_24abd6b84a457b 165
+.Knowledge/index.md
+  s_f084de538b079d::t_c0dd3e7597d2dc 46
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_4823ad43bb727e 3,243-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "4692fd16579ed74a8d66edb0eef1ac53af98802b",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
