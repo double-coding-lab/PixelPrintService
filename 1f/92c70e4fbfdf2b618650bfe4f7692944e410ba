@@ -1,0 +1,41 @@
+.Knowledge/index.md
+  s_f084de538b079d::t_78fb3234991c81 46
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_f084de538b079d::t_5cd4e6dd273aa4 199-200
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_955d9988ba029e 3,243-244
+test/sessionBranchesBrowser.test.ts
+  s_f084de538b079d::t_c29fd67b4450dc 117,279-281,471,477,489-498
+test/sessionPreviewLoadingBrowser.test.ts
+  s_f084de538b079d::t_c433307d75e2fb 34-35,39-46,173-193
+web/src/workspace/ConversationView.tsx
+  s_f084de538b079d::t_e48b4f7fd4c29a 1,24,30,97,134-162,173
+web/src/workspace/FilesPanel.tsx
+  s_f084de538b079d::t_f7405524cb39b1 23,34,138
+web/src/workspace/PhonePreview.tsx
+  s_f084de538b079d::t_71d9507b175a0c 74,172,179,365
+web/src/workspace/PreviewInspector.tsx
+  s_f084de538b079d::t_42501c860e6a43 528-529,534-535,705-709,812
+web/src/workspace/SessionPanel.tsx
+  s_f084de538b079d::t_b6337483239782 219-220,311,348,382,399-406,414-417,865,986-992,996-1000,1030,1215-1238
+web/src/workspace/SessionPreviewPanel.tsx
+  s_f084de538b079d::t_13846ed3e5c39d 89,98-101,120-124,362-376,380-409
+web/src/workspace/phonePreview.css
+  s_f084de538b079d::t_dc157773bd801e 224-259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "1f92c70e4fbfdf2b618650bfe4f7692944e410ba",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
