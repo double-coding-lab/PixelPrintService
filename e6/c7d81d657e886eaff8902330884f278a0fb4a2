@@ -1,0 +1,32 @@
+web/src/styles.css
+  s_f084de538b079d::t_018741192f4c31 946,1003-1005,1009-1040
+test/workbenchBrowser.test.ts
+  s_f084de538b079d::t_b87df1e3be922e 332-338
+  s_f084de538b079d::t_81cfb579a106ad 328-331
+web/src/components/MarkdownMessage.tsx
+  s_f084de538b079d::t_018741192f4c31 6,65-108,111
+.Knowledge/index.md
+  s_f084de538b079d::t_29600884e17da7 46
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_f084de538b079d::t_e638aafb783dbc 6-7
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_f084de538b079d::t_cd493f759addcb 7-8
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_9e4d38d6562ca4 3,243
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "e6c7d81d657e886eaff8902330884f278a0fb4a2",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
