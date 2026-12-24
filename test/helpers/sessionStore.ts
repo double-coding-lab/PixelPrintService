@@ -183,6 +183,12 @@ export function sessionStore() {
   /** 仅模拟预览轻量投影使用的固定 JSON 表达式，不执行任意 SQL。 */
   function projectedField(row: Row, field: any) {
     if (typeof field === 'string') return row[field];
+    if (field?.fn === 'JSON_UNQUOTE') {
+      assert.equal(field.args[0]?.fn, 'JSON_EXTRACT');
+      assert.equal(field.args[0].args[0]?.col, 'displayPayload');
+      assert.equal(field.args[0].args[1], '$.queueId');
+      return row.displayPayload?.queueId;
+    }
     if (field?.fn === 'JSON_OBJECT') {
       assert.equal(field.args[0]?.val, "'entryPath'");
       assert.equal(field.args[1]?.fn, 'JSON_EXTRACT');
@@ -313,6 +319,7 @@ export function sessionStore() {
             createdAt: new Date(),
             updatedAt: new Date(),
             ...(table === 'D2cSession' ? { id: String(tables[table].length + 1) } : {}),
+            ...(table === 'D2cTimeline' ? { id: tables[table].length + 1 } : {}),
             ...(table === 'D2cWorkspace' ? { teamId: null } : {}),
             ...clone(values),
           };

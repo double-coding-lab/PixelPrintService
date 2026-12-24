@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 61
+revision: 62
 summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -71,7 +71,7 @@ confidence: inferred
 - 文件使用原会话或版本范围内的pathHash，时间线使用会话内seq，检查点使用namespaceHash/checkpointId。全局领取锚点只读取workspaceId；普通轻量投影不增加正文读取。存储位置、表结构及数据库参数沿用部署配置。
 - ER_OUT_OF_SORTMEMORY可由带大字段的查询排序触发，不能仅据STORAGE_FAILED判断为写库失败。后台和HTTP日志保留白名单数据库码、数值错误号及合法SQLState；SQL、绑定值、凭据和异常正文保持私有。
 
-跨会话队列候选扫描使用全局唯一的entryId作为分页与正文回填标识；只有已按sessionId限定范围的时间线读取才可使用seq，避免不同会话同序号记录相互覆盖。
+跨会话队列候选扫描按时间线自增主键 `id` 分页，只对页内的 stage 主键筛选队列事件。只有已按sessionId限定范围的时间线读取才可使用seq，避免不同会话同序号记录相互覆盖。
 
 ## 会话导航高度与滚动
 

@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 85
+revision: 86
 summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -452,3 +452,9 @@ H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样�
 - 内置规则只记录结论。关联候选在事务中重新校验作用域、版本和状态，按 auto_report 写入已有误报表。按规则版本与历史反馈合并，同轮只计一次。启用期间两轮误报退回观察，观察期间另两轮停用。停用需人工恢复。
 
 实现见 src/functions/d2c/rules/hitReview.ts、automatic.ts 和 test/hitReview.test.ts。
+
+## 排队消息发现与慢 SQL
+
+- Worker 在 `session/queueDiscovery.ts` 按 `d2c_timeline.id` 分页，每页最多 256 个主键。只有本页的 stage 记录参与队列 JSON 过滤。直接对 JSON 条件使用 LIMIT 只能限制返回条数。
+- 启动先查最新页，后续追新增并向前补查。历史读完后间隔 60 秒再回查，覆盖自增主键与事务提交乱序。忙会话轮转重试，内存仅缓存定位信息。后续状态按会话和序号复核，最终投递沿用事务内的权限校验与 FIFO。
+- 回归见 `test/queueDiscovery.test.ts` 和 `test/messageQueue.test.ts`。

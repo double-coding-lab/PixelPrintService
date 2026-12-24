@@ -66,7 +66,7 @@ test('空分页不读取正文、不返回其他会话记录', async () => {
   assert.equal(queries, 1);
 });
 
-test('跨会话队列用全局标识回填，同seq的消息不会覆盖且游标继续推进', async (t) => {
+test('跨会话队列按主键推进，同 seq 消息互不覆盖且失效会话不重复重试', async (t) => {
   const f = await messageFixture();
   const visited: string[] = [];
   const { createMessageQueueService } = await import('../src/functions/d2c/session/queue');
@@ -78,6 +78,7 @@ test('跨会话队列用全局标识回填，同seq的消息不会覆盖且游�
   });
   for (const key of ['a', 'b'])
     f.tables.D2cTimeline.push({
+      id: f.tables.D2cTimeline.length + 1,
       entryId: `entry-${key}`,
       sessionId: `session-${key}`,
       seq: 7,
@@ -87,6 +88,7 @@ test('跨会话队列用全局标识回填，同seq的消息不会覆盖且游�
   await service.promote(2);
   assert.deepEqual(visited, ['session-a', 'session-b']);
   f.tables.D2cTimeline.push({
+    id: f.tables.D2cTimeline.length + 1,
     entryId: 'entry-c',
     sessionId: 'session-c',
     seq: 7,
@@ -94,5 +96,6 @@ test('跨会话队列用全局标识回填，同seq的消息不会覆盖且游�
     displayPayload: { action: 'message_queue', status: 'queued', queueId: 'queue-c' },
   });
   await service.promote(1);
+  await service.promote(3);
   assert.deepEqual(visited, ['session-a', 'session-b', 'session-c']);
 });

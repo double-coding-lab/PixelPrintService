@@ -1,3 +1,4 @@
+import { createQueueDiscovery } from './queueDiscovery';
 import { findOrderedRows, findOrderedOne } from '../utils/orderedRead';
 import { randomUUID } from 'node:crypto';
 import { Op, type Sequelize, type Transaction } from 'sequelize';
@@ -87,7 +88,7 @@ function publicItem(item: QueueState): QueueItem {
 export function createMessageQueueService(mysql: Sequelize, options: MessageServiceOptions) {
   const runs = mysql.models.D2cRun as typeof D2cRun;
   const messages = createMessageService(mysql, options);
-  let promotionCursor = '';
+  const discovery = createQueueDiscovery(mysql.models.D2cTimeline as typeof D2cTimeline);
   /** Notify only after the queue event and any Run/message have committed. */
   async function save(session: D2cSession, transaction: Transaction, item: QueueState) {
     const { branchBaseline, ...displayPayload } = item;
@@ -294,41 +295,15 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
     },
     /** Existing worker ticks discover persisted queues across browser/process restarts. */
     async promote(limit = 20) {
-      const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
-      /** Scan only persisted queue events. The cursor bounds each tick and wraps after exhaustion. */
-      const candidates = await findOrderedRows(timeline, 'entryId', {
-        where: {
-          kind: 'stage',
-          'displayPayload.action': 'message_queue',
-          'displayPayload.status': { [Op.in]: ['queued', 'guidance_pending'] },
-          entryId: { [Op.gt]: promotionCursor },
-        },
-        attributes: ['entryId', 'sessionId', 'seq', 'displayPayload'],
-        order: [['entryId', 'ASC']],
-        limit,
-      });
-      promotionCursor = candidates.at(-1)?.entryId ?? '';
-      const visited = new Set<string>();
-      for (const event of candidates) {
-        if (!event.sessionId || visited.has(event.sessionId)) continue;
-        /** Historical pending events may have a later tombstone. Skip those before any owner/row locks. */
-        const latestEvent = await timeline.findOne({
-          where: {
-            sessionId: event.sessionId,
-            kind: 'stage',
-            'displayPayload.action': 'message_queue',
-            'displayPayload.queueId': event.displayPayload!.queueId,
-          },
-          attributes: ['seq'],
-          order: [['seq', 'DESC']],
-        });
-        if (latestEvent?.seq !== event.seq) continue;
-        visited.add(event.sessionId);
+      for (const sessionId of await discovery.candidates(limit)) {
         const candidate = await (mysql.models.D2cSession as typeof D2cSession).findOne({
-          where: { sessionId: event.sessionId },
+          where: { sessionId },
           attributes: ['sessionId', 'workspaceId', 'activeRunId'],
         });
-        if (!candidate) continue;
+        if (!candidate) {
+          discovery.forget(sessionId);
+          continue;
+        }
         try {
           await mysql.transaction(async (transaction) => {
             /** Worker 先按既有锁序锁定队列容器；每条投递仍以真实发起人重新授权。 */

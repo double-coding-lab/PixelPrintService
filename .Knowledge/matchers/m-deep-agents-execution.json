@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "消息队列",
+    "message_queue",
+    "队列慢 SQL",
     "MODEL_VIEW_REPLAY",
     "重复写入",
     "占位说明",
