@@ -1,0 +1,53 @@
+.Knowledge/index.md
+  s_cf05011a651109::t_e71c0056bca1df 46
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_cf05011a651109::t_a1f4ecaf6e069e 7-9
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_7951c5a518e292 48
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_216ba105a69026 3,22-26
+src/functions/d2c/run/autoSlices.ts
+  s_cf05011a651109::t_95d167e7e1ea3b 72-117,122-130,134,136,146,156-157,159-160,163,174-181,199,217,238,258,261
+src/functions/d2c/run/designPaint.ts
+  s_cf05011a651109::t_2f692285b000c2 25-26
+src/functions/d2c/run/instructions.ts
+  s_cf05011a651109::t_08169c05540fda 3,47
+src/functions/d2c/run/mergedSlices.ts
+  s_cf05011a651109::t_0a8cc33814d4e0 1-2,13,22-50,57-68,133-137
+src/functions/d2c/run/rnImageReferences.ts
+  s_cf05011a651109::t_27b6fa4a72f1b6 22,291,308,348-351
+src/functions/d2c/run/ruleScan/adapters.ts
+  s_cf05011a651109::t_2f2b81089bf305 102
+src/functions/d2c/run/ruleScan/index.ts
+  s_cf05011a651109::t_b9301ca084f5c4 17,328,361-365
+src/functions/d2c/run/sliceCache.ts
+  s_cf05011a651109::t_51fd6e10e73eff 64
+src/functions/d2c/run/slicePlan.ts
+  s_cf05011a651109::t_df21ed84670375 29
+src/functions/d2c/run/slices.ts
+  s_cf05011a651109::t_6f93f27679e147 41,604
+src/functions/d2c/run/tools.ts
+  s_cf05011a651109::t_26a294d359327d 6,211-212,374-380,785-789,1514-1518,1530,1533,1594-1626,2350-2351,2362
+test/autoSlices.test.ts
+  s_cf05011a651109::t_b654713547ac23 4-5,356-357,361-475
+test/exportImage.test.ts
+  s_cf05011a651109::t_9e3e17f2654bab 288-291,319-321,381-397
+test/sliceIncremental.test.ts
+  s_cf05011a651109::t_678d16d8e8ca42 421-458
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "548e5a15609ce65c41a2a6ad4be94b4a1a455578",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
