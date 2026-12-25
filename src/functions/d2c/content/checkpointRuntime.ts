@@ -155,10 +155,14 @@ export async function resolveCheckpointPayload(
   if (row.payload instanceof Uint8Array) return Buffer.from(row.payload);
   if (row.payload != null) throw new TextContentError('INVALID_TEXT');
   if (row.reference == null) return null;
-  if (!settings(mysql).schemaReady) throw new TextContentError('INVALID_CONFIG');
   const reference = parseCheckpointContentReference(row.reference);
   if (reference.scope !== expectedScope) throw new TextContentError('INVALID_REFERENCE');
+  return Buffer.from(await checkpointObjectStore(mysql).read(expectedScope, reference, { signal }));
+}
+
+/** 从已装配的数据库实例取得检查点对象存储；此操作不执行 SQL。 */
+export function checkpointObjectStore(mysql: Sequelize): BinaryStore {
+  if (!settings(mysql).schemaReady) throw new TextContentError('INVALID_CONFIG');
   const runtime = runtimes.get(mysql)!;
-  const store = typeof runtime.store === 'function' ? runtime.store() : runtime.store;
-  return Buffer.from(await store.read(expectedScope, reference, { signal }));
+  return typeof runtime.store === 'function' ? runtime.store() : runtime.store;
 }

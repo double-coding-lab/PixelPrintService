@@ -6,6 +6,7 @@ import {
   assertVersionAvailable,
   createVersionRetentionService,
   touchVersion,
+  retainSessionArtifacts,
   versionRetention,
   versionAvailableWhere,
   registerVersionObject,
@@ -85,6 +86,21 @@ function fixture() {
           return row ? instance(row) : null;
         },
         async findAll(input: Row) {
+          if (input.where.sessionId?.[Op.in]) {
+            assert.equal(input.lock, 'UPDATE');
+            assert.ok(input.transaction);
+            const generated = sql.selectQuery('d2c_version', { ...input }, queryModel);
+            assert.match(generated, /LOCATE\('auto:run:', `clientRequestId`\) = 1/);
+            return versions
+              .filter(
+                (row) =>
+                  row.workspaceId === input.where.workspaceId &&
+                  input.where.sessionId[Op.in].includes(row.sessionId) &&
+                  row.status === input.where.status &&
+                  row.clientRequestId?.startsWith('auto:run:'),
+              )
+              .map(instance);
+          }
           const ownerIds = input.where.versionId?.[Op.in];
           if (ownerIds) {
             assert.equal(input.lock, 'UPDATE');
@@ -291,6 +307,45 @@ test('手动和首次完成版本恒永久；旧版未标记的自动快照默�
     assert.doesNotThrow(() => assertVersionAvailable(row, at + DAY * 3));
     row.error = { reason: 'VERSION_DELETED' };
     assert.throws(() => assertVersionAvailable(row, at), { reason: 'VERSION_DELETED' });
+  }
+});
+
+test('删除来源时保留匹配的有效结果；过期扫描保留代码、ZIP和版本预览，继续清理无效结果', async () => {
+  const f = fixture();
+  try {
+    const result = f.add('result');
+    const zip = result.archiveObject;
+    const frozenFile = { versionId: 'result', pathHash: 'code', content: 'frozen' };
+    const preview = { versionId: 'result', previewId: 'final-preview' };
+    f.files.push(frozenFile);
+    f.previews.push(preview);
+    const expired = f.add('expired');
+    expired.configSnapshot.retention.expiresAt = f.time() - 1;
+    const baseline = f.add('baseline', 'auto:before:msg');
+    const otherSession = f.add('other-session');
+    otherSession.sessionId = 'other';
+    const otherWorkspace = f.add('other-workspace');
+    otherWorkspace.workspaceId = 'other';
+    const versionCount = f.versions.length;
+    const retain = () =>
+      f.mysql.transaction((tx) => retainSessionArtifacts(f.mysql, 'workspace', ['session'], tx));
+    await retain();
+    const writes = f.writes();
+    await retain();
+    assert.equal(f.writes(), writes);
+    assert.equal(f.versions.length, versionCount);
+    f.advance(2 * DAY);
+    await f.service().cleanup();
+    assert.equal(result.configSnapshot.retention.permanent, true);
+    assert.equal(result.clientRequestId, 'auto:run:result');
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.archiveObject, zip);
+    assert.deepEqual(f.files, [frozenFile]);
+    assert.deepEqual(f.previews, [preview]);
+    for (const other of [expired, baseline, otherSession, otherWorkspace])
+      assert.equal(other.error.reason, 'VERSION_EXPIRED');
+  } finally {
+    await f.close();
   }
 });
 

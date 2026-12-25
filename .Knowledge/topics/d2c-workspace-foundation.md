@@ -1,7 +1,7 @@
 ---
 id: d2c-workspace-foundation
-revision: 66
-summary: "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
+revision: 67
+summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
 ---
@@ -36,7 +36,7 @@ confidence: inferred
 
 `src/functions/d2c/workspace/`、`session/`、`run/tools.ts`、`run/persistence.ts`、`files.ts`、`version/` 和 `credential/`。
 
-工作区、会话软删除均校验归属。有权用户删除单个会话时，在工作区→会话锁事务内取消尚未结束的轮次，清空租约、等待回答和 activeRunId，再软删除会话。后台不能再领取、恢复或用旧租约写入。已结束轮次、历史对话和文件保留。删除整个工作区仍检查未结束轮次。具体执行恢复见 `deep-agents-execution`，预览编辑见 `d2c-preview-editing`，权限见 `d2c-team-collaboration`。
+工作区、会话软删除均校验归属。有权用户删除单个会话时，在工作区→会话锁事务内取消尚未结束的轮次，清空租约、等待回答和 activeRunId，再软删除会话。后台不能再领取、恢复或用旧租约写入。删除事务同时保留有效版本并写入 d2c_checkpoint_cleanup。后台分批清理对话、临时编辑草稿、检查点与中间写入，保留代码、版本和全部图片。读取版本仍校验归属和团队成员权限。删除整个工作区仍检查未结束轮次。具体执行恢复见 `deep-agents-execution`，预览编辑见 `d2c-preview-editing`，权限见 `d2c-team-collaboration`。
 
 ## 代码存储与数据库大字段
 

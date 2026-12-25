@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { z } from 'zod';
-import { verifyCheckpointRead } from './checkpointVerification';
+import { ContentDownloadError, verifyCheckpointRead } from './checkpointVerification';
 import {
   checkAbort,
   keyFor,
@@ -237,8 +237,9 @@ export function createBinaryContentStore(
               maxBytes: reference.storedSize,
               signal: operation.signal,
             });
-          } catch {
+          } catch (error) {
             checkAbort(operation.signal);
+            if (error instanceof ContentDownloadError) throw error;
             throw new TextContentError('DOWNLOAD_FAILED');
           }
           checkAbort(operation.signal);

@@ -1,3 +1,5 @@
+import type { CheckpointBackend } from './backend';
+import { ContentDownloadError } from './checkpointVerification';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { createBinaryContentStore, parseBinaryContentReference } from './binaryStore';
@@ -7,7 +9,6 @@ import {
   safeLocator,
   TextContentError,
   type ContentOperation,
-  type TextContentBackend,
   type TextContentKeys,
 } from './store';
 
@@ -60,9 +61,34 @@ function digest(value: Uint8Array) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+/** 读取和删除共用清单行身份、分块顺序与总大小校验。 */
+function manifestParts(reference: ChunkedReference, raw: Uint8Array) {
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(raw).toString('utf8'));
+  } catch {
+    throw new TextContentError('INTEGRITY_FAILED');
+  }
+  const checked = manifestSchema.safeParse(value);
+  if (!checked.success) throw new TextContentError('INTEGRITY_FAILED');
+  const { parts, ...header } = checked.data;
+  const { manifest: _manifest, ...expected } = reference;
+  if (JSON.stringify(header) !== JSON.stringify(expected))
+    throw new TextContentError('INTEGRITY_FAILED');
+  const refs = parts.map(parseBinaryContentReference);
+  let size = 0;
+  for (const [index, part] of refs.entries()) {
+    if (!part.size || part.scope !== partScope(reference, index))
+      throw new TextContentError('INTEGRITY_FAILED');
+    size += part.size;
+  }
+  if (size !== reference.size) throw new TextContentError('INTEGRITY_FAILED');
+  return refs;
+}
+
 /** 新写入受动态单对象限额控制，旧对象读取沿用固定物理能力；不依赖数据库回退。 */
 export function createCheckpointContentStore(
-  backend: TextContentBackend,
+  backend: CheckpointBackend,
   options: {
     maxBytes: number;
     maxObjectBytes: () => number;
@@ -139,6 +165,53 @@ export function createCheckpointContentStore(
         return { ...root, manifest };
       });
     },
+    /** 分块先删、清单最后删；只有确定的 GET 404 可跳过已经消失的对象。 */
+    async deleteObjects(
+      scope: string,
+      input: unknown,
+      operation: ContentOperation = {},
+      beforeManifestDelete?: () => Promise<void>,
+    ) {
+      checkAbort(operation.signal);
+      const reference = parseCheckpointContentReference(input);
+      if (
+        reference.scope !== scope ||
+        !/^checkpoint:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[a-f0-9]{64}$/.test(scope) ||
+        reference.size > options.maxBytes
+      )
+        throw new TextContentError('INVALID_REFERENCE');
+      const deletion = backend.checkpointDeletion?.bind(backend);
+      if (!deletion) throw new TextContentError('INVALID_CONFIG');
+
+      /** 定位先受存储命名空间限制，再用写入时的协议与密钥认证实际字节。 */
+      async function readPresent(ref: ReturnType<typeof parseBinaryContentReference>) {
+        try {
+          return await legacy.read(ref.scope, ref, operation);
+        } catch (error) {
+          if (error instanceof ContentDownloadError && error.statusCode === 404) return null;
+          throw error;
+        }
+      }
+      return limited(operation.signal, reference.size, async () => {
+        const root = reference.format === 'pixelprint.blob.v1' ? reference : reference.manifest;
+        const removeRoot = deletion(root.locator, root.objectId);
+        const bytes = await readPresent(root);
+        if (!bytes)
+          return reference.format === 'pixelprint.blob.v1'
+            ? ('already-absent' as const)
+            : ('manifest-missing' as const);
+        if (reference.format === 'pixelprint.checkpoint.v2') {
+          const parts = manifestParts(reference, bytes);
+          for (const part of parts) {
+            const removePart = deletion(part.locator, part.objectId);
+            if (await readPresent(part)) await removePart(operation);
+          }
+          await beforeManifestDelete?.();
+        }
+        await removeRoot(operation);
+        return 'deleted' as const;
+      });
+    },
     /** 旧单文件协议原样读取；新清单先认证，再顺序还原分块并核对完整原文。 */
     async read(
       scope: string,
@@ -157,27 +230,8 @@ export function createCheckpointContentStore(
           reference.manifest,
           operation,
         );
-        let value: unknown;
-        try {
-          value = JSON.parse(Buffer.from(raw).toString('utf8'));
-        } catch {
-          throw new TextContentError('INTEGRITY_FAILED');
-        }
-        const checked = manifestSchema.safeParse(value);
-        if (!checked.success) throw new TextContentError('INTEGRITY_FAILED');
-        const { parts, ...header } = checked.data;
-        const { manifest: _manifest, ...expected } = reference;
-        if (JSON.stringify(header) !== JSON.stringify(expected))
-          throw new TextContentError('INTEGRITY_FAILED');
-        const refs = parts.map(parseBinaryContentReference);
-        let size = 0;
-        for (const [index, part] of refs.entries()) {
-          if (!part.size || part.scope !== partScope(reference, index))
-            throw new TextContentError('INTEGRITY_FAILED');
-          size += part.size;
-        }
-        if (size !== reference.size) throw new TextContentError('INTEGRITY_FAILED');
-        const result = Buffer.allocUnsafe(size);
+        const refs = manifestParts(reference, raw);
+        const result = Buffer.allocUnsafe(reference.size);
         let offset = 0;
         for (const [index, part] of refs.entries()) {
           checkAbort(operation.signal);

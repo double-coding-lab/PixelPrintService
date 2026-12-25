@@ -11,6 +11,7 @@ const reasons = {
   INTEGRITY_FAILED: '正文对象校验失败',
   UPLOAD_FAILED: '正文对象保存失败',
   VERIFY_FAILED: '正文对象上传后核验失败',
+  DELETE_FAILED: '正文对象删除失败',
   DOWNLOAD_FAILED: '正文对象读取失败',
   BUSY: '正文存储并发队列已满',
 } as const;

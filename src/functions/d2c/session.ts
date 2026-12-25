@@ -1,3 +1,6 @@
+import { startCheckpointCleanup } from './session/checkpointCleanupQueue';
+import { startProcessRetention } from './session/processRetention';
+import { createDeletedSessionDraftCleaner } from './session/deletedConversationCleanup';
 import { registerRepository } from './repository/routes';
 import { recentHistory } from './session/recent';
 import { createRedisCommand } from './edit/store';
@@ -103,6 +106,8 @@ export default async function sessionRoutes(
       freezeBeforeMessage: async (...args) => (await getVersions()).freezeBeforeMessage(...args),
     }));
   }
+  let closeCheckpointCleanup: (() => Promise<void>) | undefined;
+  let closeProcessRetention: (() => Promise<void>) | undefined;
   let worker: { close(): Promise<void> } | undefined;
   let unsubscribePreview: (() => void) | undefined;
   /** 按首次消息请求装配，不让尚未配置执行器影响已有会话和文件读取。 */
@@ -160,6 +165,29 @@ export default async function sessionRoutes(
       consumer.start();
       versionService.start();
       versionRetention?.start();
+      closeCheckpointCleanup = startCheckpointCleanup(
+        app.mysql,
+        (sessionId, result, detail) => {
+          const entry = {
+            title: 'D2C 检查点回收',
+            message:
+              result === 'COMPLETED'
+                ? '会话对话及检查点已清理'
+                : result === 'CHECKPOINT_CLEANUP_MANIFEST_MISSING'
+                  ? '分块清单缺失且无匹配回执，分块清理状态未知，已保留数据库行'
+                  : '后台清理未完成，将自动重试',
+            addInfo: { sessionId, result, ...detail },
+          };
+          if (result === 'COMPLETED') app.logging.info(entry);
+          else app.logging.warn(entry);
+        },
+        app.hasDecorator('redis') ? createDeletedSessionDraftCleaner(app.redis) : undefined,
+      );
+      closeProcessRetention = startProcessRetention(app.mysql, (event, details) => {
+        const entry = { title: 'D2C 过程数据回收', message: event, addInfo: details };
+        if (event === 'RECLAIMED') app.logging.info(entry);
+        else app.logging.warn(entry);
+      });
     }
   });
   app.addHook('onRoute', (route) => {
@@ -169,6 +197,8 @@ export default async function sessionRoutes(
     versionCaptureAbort.abort();
     for (const controller of subscriptions) controller.abort();
     unsubscribePreview?.();
+    await closeCheckpointCleanup?.();
+    await closeProcessRetention?.();
     await worker?.close();
     if (versions) await (await versions).close();
     await versionRetention?.close();

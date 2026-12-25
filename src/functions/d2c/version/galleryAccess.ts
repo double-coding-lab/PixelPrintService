@@ -10,8 +10,15 @@ import {
   type WhereOptions,
 } from 'sequelize';
 import type { D2cVersion } from '@/models/D2cVersion';
-import { ownedSession, SessionError } from '../session/access';
-import { automaticVersionRequest, FIRST_GENERATION_REQUEST_ID } from '../version/firstGeneration';
+import type { D2cWorkspace } from '@/models/D2cWorkspace';
+import type { D2cSession } from '@/models/D2cSession';
+import { requireIdentifier, SessionError } from '../session/access';
+import { sameUser, requireTeamMember, TeamError } from '../team/access';
+import {
+  automaticVersionRequest,
+  beforeMessageVersion,
+  FIRST_GENERATION_REQUEST_ID,
+} from '../version/firstGeneration';
 
 export function automaticVersion(version: D2cVersion) {
   return automaticVersionRequest(version.clientRequestId);
@@ -24,7 +31,55 @@ function outsideRequestPrefix(prefix: string): WhereOptions {
   };
 }
 
-/** 自动快照使用当前来源权限；已删除、已迁移或不可读的来源统一隐藏。 */
+/** 仅用来源归属验证冻结产物；可见结果允许读取软删父记录，消息基线仍要求来源存活。 */
+export async function authorizeVersionSource(
+  mysql: Sequelize,
+  identity: string,
+  version: D2cVersion,
+  transaction?: Transaction,
+  lockSource = false,
+) {
+  requireIdentifier(identity);
+  if (automaticVersion(version)) {
+    const { sessionId, workspaceId } = version;
+    const missing = () => new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
+    if (!sessionId || !workspaceId) throw missing();
+    const query = {
+      transaction,
+      paranoid: beforeMessageVersion(version.clientRequestId),
+      ...(transaction && lockSource ? { lock: transaction.LOCK.UPDATE } : {}),
+    };
+    const workspace = await (mysql.models.D2cWorkspace as typeof D2cWorkspace).findOne({
+      ...query,
+      where: { workspaceId },
+      attributes: ['workspaceId', 'createdUserId', 'teamId'],
+    });
+    if (!workspace || workspace.workspaceId !== workspaceId) throw missing();
+    if (!sameUser(workspace.createdUserId, identity)) {
+      if (!workspace.teamId) throw missing();
+      try {
+        await requireTeamMember(
+          mysql,
+          identity,
+          workspace.teamId,
+          transaction,
+          lockSource ? 'write' : 'read',
+        );
+      } catch (error) {
+        if (error instanceof TeamError && [404, 422].includes(error.statusCode)) throw missing();
+        throw error;
+      }
+    }
+    const source = await (mysql.models.D2cSession as typeof D2cSession).findOne({
+      ...query,
+      where: { sessionId, workspaceId },
+      attributes: ['sessionId', 'workspaceId'],
+    });
+    if (source?.sessionId !== sessionId || source.workspaceId !== workspaceId) throw missing();
+  }
+}
+
+/** 有权访问的冻结版本仍须就绪且在有效期内。 */
 export async function authorizeVersion(
   mysql: Sequelize,
   identity: string,
@@ -32,26 +87,11 @@ export async function authorizeVersion(
   transaction?: Transaction,
   now = Date.now(),
 ) {
+  await authorizeVersionSource(mysql, identity, version, transaction);
   assertVersionAvailable(version, now);
-  if (!automaticVersion(version)) return;
-  if (version.sessionId && version.workspaceId) {
-    try {
-      const { session } = await ownedSession(
-        mysql,
-        identity,
-        version.sessionId,
-        transaction,
-        'read',
-      );
-      if (session.workspaceId === version.workspaceId) return;
-    } catch (error) {
-      if (!(error instanceof SessionError && [404, 422].includes(error.statusCode))) throw error;
-    }
-  }
-  throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
 }
 
-/** 页码、总数和封面共用同一筛选。手动版本可脱离来源；自动版本必须匹配存活的会话和工作区。 */
+/** 列表、计数和封面共用当前归属授权；软删除只关闭来源会话的访问。 */
 export function galleryVisibility(): WhereOptions {
   return {
     [Op.and]: [visibleVersion()],
@@ -65,9 +105,9 @@ export function galleryVisibility(): WhereOptions {
       { clientRequestId: null },
       literal(`EXISTS (
         SELECT 1 FROM d2c_session s
-        JOIN d2c_workspace w ON w.workspaceId = s.workspaceId AND w.deletedAt IS NULL
+        JOIN d2c_workspace w ON w.workspaceId = s.workspaceId
         WHERE s.sessionId = D2cVersion.sessionId AND w.workspaceId = D2cVersion.workspaceId
-          AND s.deletedAt IS NULL AND (
+          AND (
             LOWER(TRIM(w.createdUserId)) = :galleryViewer OR w.teamId = :publicTeam OR EXISTS (
               SELECT 1 FROM d2c_team t JOIN d2c_team_member m ON m.teamId = t.teamId
               WHERE t.teamId = w.teamId AND m.userId = :galleryViewer

@@ -37,7 +37,7 @@ test('自动留版只允许当前来源读者访问详情、冻结文件、ZIP�
     sourceFileRevision: 1,
     manifestHash: 'manifest',
     resourceRevisionId: 'r1',
-    configSnapshot: {},
+    configSnapshot: { chatContext: { messageId: 'secret-message-id', throughSeq: 99 } },
   };
   f.tables.D2cVersion.push(version);
   const pagePath = 'page.tsx',
@@ -58,10 +58,12 @@ test('自动留版只允许当前来源读者访问详情、冻结文件、ZIP�
       objectLocator: kind === 'source' ? null : object,
     });
   let reads = 0;
+  let duringDownload: (() => void) | undefined;
   const binary = () => ({
     uploadFile: async () => assert.fail('访问测试不上传文件'),
     downloadFile: async () => {
       reads++;
+      duringDownload?.();
       return bytes;
     },
   });
@@ -131,6 +133,47 @@ test('自动留版只允许当前来源读者访问详情、冻结文件、ZIP�
   assert.equal((await previews.get(owner, preview.previewId)).status, 'ready');
   const ownerToken = (await previews.ticket(owner, preview.previewId)).url.split('/')[3];
   f.tables.D2cSession[0].deletedAt = new Date();
+  for (const deletedWorkspace of [false, true]) {
+    if (deletedWorkspace) f.tables.D2cWorkspace[0].deletedAt = new Date();
+    const detail = await gallery.get(owner, versionId);
+    assert.equal(detail.sourceSession, null);
+    assert.ok(!JSON.stringify(detail).includes('secret-message-id'));
+    assert.deepEqual((await gallery.archive(owner, versionId)).content, bytes);
+    assert.equal((await gallery.file(owner, versionId, sha(pagePath))).content, bytes.toString());
+    assert.deepEqual((await gallery.asset(owner, versionId, sha(picturePath))).content, bytes);
+    assert.deepEqual((await readAsset(ownerToken)).content, bytes);
+    await assert.rejects(gallery.check(owner, versionId, f.id), { statusCode: 404 });
+    await assert.rejects(f.sessions.timeline(owner, f.id), { statusCode: 404 });
+    await denied('outsider');
+    await denied(member);
+  }
+  f.tables.D2cTeamMember.push({ teamId: 'team-a', userId: member });
+  assert.deepEqual((await readAsset(activeToken)).content, bytes);
+  // 转为个人归属后，旧团队成员仍持有有效票据也无法读取冻结产物。
+  for (const personalTeamId of [null, '']) {
+    f.tables.D2cWorkspace[0].teamId = personalTeamId;
+    assert.deepEqual((await gallery.archive(owner, versionId)).content, bytes);
+    await denied(member);
+    await assert.rejects(readAsset(activeToken), { statusCode: 404 });
+  }
+  f.tables.D2cWorkspace[0].teamId = 'team-a';
+  const legacyResult = {
+    ...version,
+    versionId: 'legacy-result',
+    createdAt: new Date(),
+    clientRequestId: 'auto:run:old',
+  };
+  f.tables.D2cVersion.push(legacyResult);
+  assert.deepEqual((await gallery.archive(member, legacyResult.versionId)).content, bytes);
+  duringDownload = () => {
+    f.tables.D2cTeamMember.length = 0;
+  };
+  await assert.rejects(readAsset(activeToken), { statusCode: 404 });
+  duringDownload = undefined;
+  const baseline = { ...version, versionId: 'baseline', clientRequestId: 'auto:before:message' };
+  f.tables.D2cVersion.push(baseline);
+  await assert.rejects(gallery.get(owner, baseline.versionId), { statusCode: 404 });
+  f.tables.D2cSession[0].workspaceId = 'migrated';
   await denied(owner);
   await assert.rejects(readAsset(ownerToken), { statusCode: 404 });
   // 相同来源的历史手动版本保留独立生命周期及原有长期预览。

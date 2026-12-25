@@ -18,13 +18,15 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 SELECT TABLE_NAME
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE()
-  AND TABLE_NAME IN ('d2c_session_share', 'd2c_saved_work', 'd2c_saved_work_file')
+  AND TABLE_NAME IN ('d2c_session_share', 'd2c_saved_work', 'd2c_saved_work_file',
+    'd2c_checkpoint_cleanup', 'd2c_process_cleanup')
 ORDER BY TABLE_NAME;
 
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
 FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = DATABASE()
-  AND TABLE_NAME IN ('d2c_session_share', 'd2c_saved_work', 'd2c_saved_work_file')
+  AND TABLE_NAME IN ('d2c_session_share', 'd2c_saved_work', 'd2c_saved_work_file',
+    'd2c_checkpoint_cleanup', 'd2c_process_cleanup')
 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;
 
 SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_DEFAULT, EXTRA

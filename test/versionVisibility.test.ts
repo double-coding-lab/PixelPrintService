@@ -110,6 +110,16 @@ test('生成作品库SQL允许独立手动版本，自动结果必须满足当�
     assert.deepEqual(f.read(where, 'employee-a'), ['first', 'legacy', 'manual-ready', 'result']);
     assert.deepEqual(f.read(where, 'outsider'), ['legacy', 'manual-ready']);
     f.db.exec("UPDATE d2c_session SET deletedAt = 'deleted'");
+    const results = ['first', 'legacy', 'manual-ready', 'result'];
+    assert.deepEqual(f.read(where, 'employee-a'), results);
+    f.db.exec("UPDATE d2c_workspace SET deletedAt = 'deleted', teamId = 'team'");
+    f.db.exec(
+      "INSERT INTO d2c_team VALUES ('team'); INSERT INTO d2c_team_member VALUES ('team','member')",
+    );
+    assert.deepEqual(f.read(where, 'member'), results);
+    f.db.exec('DELETE FROM d2c_team_member');
+    assert.deepEqual(f.read(where, 'member'), ['legacy', 'manual-ready']);
+    f.db.exec("UPDATE d2c_session SET workspaceId = 'migrated'");
     assert.deepEqual(f.read(where, 'employee-a'), ['legacy', 'manual-ready']);
   } finally {
     await f.close();

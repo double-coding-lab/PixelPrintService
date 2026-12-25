@@ -1074,13 +1074,19 @@ export function createPreviewService(
       }
       const file = manifest.files?.find((file) => file.path === path);
       if (!file) throw new SessionError(404, 'PREVIEW_FILE_NOT_FOUND', '预览资源不存在');
+      let content: Buffer;
       try {
-        const content = await options.binary().downloadFile(file.object!);
+        content = await options.binary().downloadFile(file.object!);
         if (content.length !== file.size || sha(content) !== file.sha256) throw new Error();
-        return { content, mimeType: file.mimeType };
       } catch {
         throw new SessionError(503, 'PREVIEW_READ_FAILED', '预览资源读取失败');
       }
+      if (!publicVersion) {
+        if (ticket!.expiresAt <= Date.now())
+          throw new SessionError(404, 'PREVIEW_NOT_FOUND', '预览链接已失效，请刷新预览');
+        await authorizeVersion(mysql, ticket!.ownerUserId!, await previewVersion(row));
+      }
+      return { content, mimeType: file.mimeType };
     },
     /** 数据库领取防止同一个构建被多实例重复执行，失效租约结算失败不重放。 */
     async work(signal: AbortSignal) {

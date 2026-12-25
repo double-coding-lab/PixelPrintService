@@ -43,6 +43,7 @@ export function sessionStore() {
     D2cAgentCheckpoint: [],
     D2cAgentWrite: [],
     D2cMessageAttachment: [],
+    D2cCheckpointCleanup: [],
   };
   let tail = Promise.resolve(),
     failure = '';
@@ -248,7 +249,7 @@ export function sessionStore() {
                         [
                           table === 'D2cMessageAttachment'
                             ? 'attachmentId'
-                            : table === 'D2cSession'
+                            : ['D2cSession', 'D2cCheckpointCleanup'].includes(table)
                               ? 'sessionId'
                               : table === 'D2cFile'
                                 ? 'fileId'
@@ -311,6 +312,13 @@ export function sessionStore() {
           const selected = rows(table, options);
           for (const row of selected) await instance(table, row).destroy(options);
           return selected.length;
+        },
+        async bulkCreate(values: Row[], options: Row) {
+          for (const value of values) {
+            checkWrite(table, options, value);
+            assertUnique(table, value);
+            tables[table].push(clone(value));
+          }
         },
         async create(values: Row, options: Row) {
           checkWrite(table, options, values);
@@ -381,6 +389,10 @@ export function sessionStore() {
         },
         async findAll(options: Row) {
           queries.push({ table, operation: 'findAll' });
+          if (options.lock && table === 'D2cSession') {
+            assert.ok(locks.includes('D2cWorkspace'));
+            locks.push(table);
+          }
           if (options.lock && table === 'D2cPreview') locks.push(table);
           if (options.transaction && ['D2cFile', 'D2cVersion', 'D2cVersionFile'].includes(table)) {
             assert.equal(options.lock, 'UPDATE');

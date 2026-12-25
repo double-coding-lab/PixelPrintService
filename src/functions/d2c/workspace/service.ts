@@ -1,3 +1,6 @@
+import { enqueueCheckpointCleanup } from '../session/checkpointCleanupQueue';
+import { retainSessionArtifacts } from '../version/retention';
+/** 工作区及其会话软删除与检查点清理任务同事务提交。 */
 import { findOrderedPage } from '../utils/orderedRead';
 import { randomUUID } from 'node:crypto';
 import { Op, UniqueConstraintError, type Sequelize, type Transaction } from 'sequelize';
@@ -245,9 +248,10 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
   async function noUnsettledRuns(row: D2cWorkspace, transaction: Transaction) {
     const children = await sessions.findAll({
       where: { workspaceId: row.workspaceId },
-      attributes: ['sessionId', 'activeRunId'],
+      attributes: ['sessionId', 'activeRunId', 'deletedAt'],
       paranoid: false,
       transaction,
+      lock: transaction.LOCK.UPDATE,
     });
     if (children.some((session) => session.activeRunId))
       throw new WorkspaceError(409, 'UNSETTLED_RUNS', '请先完成或明确结束工作区内的所有轮次');
@@ -266,6 +270,7 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
     ) {
       throw new WorkspaceError(409, 'UNSETTLED_RUNS', '请先完成或明确结束工作区内的所有轮次');
     }
+    return children.filter((session) => !session.deletedAt).map((session) => session.sessionId!);
   }
 
   return {
@@ -289,7 +294,6 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         );
       });
     },
-    /** 工作区与其会话同事务软删除；源码、历史、版本和对象存储文件完整保留。 */
     async remove(userId: string, id: string) {
       return mysql.transaction(async (transaction) => {
         const row = await owned(userId, id, transaction);
@@ -309,7 +313,9 @@ export function createWorkspaceService(mysql: Sequelize, options: WorkspaceServi
         }
         if (['preparing', 'updating'].includes(row.status))
           throw new WorkspaceError(409, 'WORKSPACE_BUSY', '工作区正在处理中，请稍后删除');
-        await noUnsettledRuns(row, transaction);
+        const newlyDeleted = await noUnsettledRuns(row, transaction);
+        await retainSessionArtifacts(mysql, id, newlyDeleted, transaction);
+        await enqueueCheckpointCleanup(mysql, newlyDeleted, transaction);
         await sessions.destroy({ where: { workspaceId: id }, transaction });
         await row.destroy({ transaction });
         return { workspaceId: id, deleted: true };

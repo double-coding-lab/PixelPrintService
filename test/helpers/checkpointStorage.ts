@@ -1,3 +1,4 @@
+import { ContentDownloadError } from '../../src/functions/d2c/content/checkpointVerification';
 import { randomBytes } from 'node:crypto';
 import type { Sequelize } from 'sequelize';
 import { createCheckpointContentStore } from '../../src/functions/d2c/content/checkpointStore';
@@ -23,7 +24,7 @@ export function enableCheckpointStorage(
     },
   });
   const objects = new Map<string, Buffer>();
-  const operations: Array<'put' | 'get'> = [];
+  const operations: Array<'put' | 'get' | 'delete'> = [];
   const backend = {
     maxObjectBytes: limits.maxObjectBytes ?? 2097152 + 36,
     async put(input: { key: string; bytes: Uint8Array; signal?: AbortSignal }) {
@@ -37,8 +38,18 @@ export function enableCheckpointStorage(
       if (input.signal?.aborted) throw new DOMException('cancelled', 'AbortError');
       operations.push('get');
       const bytes = objects.get(String(locator.key));
-      if (!bytes || bytes.length > input.maxBytes) throw new Error('object missing or oversized');
+      if (!bytes) throw new ContentDownloadError(Object.assign(new Error(), { statusCode: 404 }));
+      if (bytes.length > input.maxBytes) throw new Error('object oversized');
       return Buffer.from(bytes);
+    },
+    checkpointDeletion(locator: Record<string, unknown>, objectId: string) {
+      const key = `d2c-checkpoint-bodies/${objectId}.bin`;
+      if (locator.key !== key || locator.provider !== 'memory')
+        throw new Error('invalid test locator');
+      return async () => {
+        operations.push('delete');
+        objects.delete(key);
+      };
     },
   };
   const store = createCheckpointContentStore(backend, {

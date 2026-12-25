@@ -127,7 +127,7 @@
       "topics": [
         "d2c-workspace-foundation"
       ],
-      "summary": "工作区、会话、代码存储、数据库大字段、切图、凭据和版本"
+      "summary": "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
     },
     {
       "task": "deep-agents-execution",
@@ -136,7 +136,7 @@
       "topics": [
         "deep-agents-execution"
       ],
-      "summary": "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
+      "summary": "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
     },
     {
       "task": "d2c-preview-editing",

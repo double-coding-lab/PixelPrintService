@@ -36,8 +36,8 @@ const local = { ...projectConfig.storage };
 const runtime = () => ({ d2c: { storage: { enabled: true }, limits: { uploadBytes: 10000 } } });
 const input = {
   content: Buffer.from('actual bytes'),
-  fileName: 'nested/original.png',
-  contentType: 'image/png',
+  fileName: 'nested/original.zip',
+  contentType: 'application/zip',
 };
 const reason = (value: string) => (error: unknown) =>
   error instanceof StorageError && error.reason === value;
@@ -58,15 +58,15 @@ test('local: 实际删除临时文件，重复删除及不存在的父目录均�
   await client.deleteFile!(object);
   await client.deleteFile!({
     ...object,
-    fileName: 'missing/child.png',
-    url: local.publicUrl + 'missing/child.png',
+    fileName: 'missing/child.zip',
+    url: local.publicUrl + 'missing/child.zip',
   });
   await assert.rejects(lstat(path.join(local.directory, 'missing')), { code: 'ENOENT' });
 });
 
 test('local: 拒绝任意URL、目录穿越、其他provider/bucket和非法元数据，不影响原文件', async () => {
   const client = createStorageFileClient(runtime);
-  const object = await client.uploadFile({ ...input, fileName: 'safe/keep.png' });
+  const object = await client.uploadFile({ ...input, fileName: 'safe/keep.zip' });
   const invalid: unknown[] = [
     object.url,
     null,
@@ -75,15 +75,15 @@ test('local: 拒绝任意URL、目录穿越、其他provider/bucket和非法元�
     { ...object, bucket: 'other-bucket' },
     { ...object, sha256: 'invalid' },
     { ...object, size: -1 },
-    { ...object, url: 'https://external.invalid/files/safe/keep.png' },
+    { ...object, url: 'https://external.invalid/files/safe/keep.zip' },
     { ...object, url: object.url + '?other=1' },
-    { ...object, url: local.publicUrl + 'safe/extra/../keep.png' },
+    { ...object, url: local.publicUrl + 'safe/extra/../keep.zip' },
     ...[
       '../outside',
       '/absolute',
-      'safe/%2e%2e/keep.png',
-      'safe\\keep.png',
-      'safe//keep.png',
+      'safe/%2e%2e/keep.zip',
+      'safe\\keep.zip',
+      'safe//keep.zip',
       'https://other/key',
     ].map((fileName) => ({ ...object, fileName })),
   ];
@@ -94,19 +94,19 @@ test('local: 拒绝任意URL、目录穿越、其他provider/bucket和非法元�
 
 test('local: 拒绝父目录和叶子符号链接及目录对象，外部目标始终保留', async () => {
   const client = createStorageFileClient(runtime);
-  const object = await client.uploadFile({ ...input, fileName: 'link-template.png' });
+  const object = await client.uploadFile({ ...input, fileName: 'link-template.zip' });
   const outside = path.join(temporary, 'outside');
   await mkdir(outside);
-  await writeFile(path.join(outside, 'keep.png'), 'outside');
+  await writeFile(path.join(outside, 'keep.zip'), 'outside');
   await symlink(outside, path.join(local.directory, 'escape'));
-  await symlink(path.join(outside, 'keep.png'), path.join(local.directory, 'leaf.png'));
+  await symlink(path.join(outside, 'keep.zip'), path.join(local.directory, 'leaf.zip'));
   await mkdir(path.join(local.directory, 'directory'));
-  for (const key of ['escape/keep.png', 'leaf.png', 'directory'])
+  for (const key of ['escape/keep.zip', 'leaf.zip', 'directory'])
     await assert.rejects(
       client.deleteFile!({ ...object, fileName: key, url: local.publicUrl + key }),
       reason('INVALID_INPUT'),
     );
-  assert.equal((await readFile(path.join(outside, 'keep.png'))).toString(), 'outside');
+  assert.equal((await readFile(path.join(outside, 'keep.zip'))).toString(), 'outside');
   const originalRoot = projectConfig.storage.directory;
   const alias = path.join(temporary, 'root-alias');
   await symlink(local.directory, alias);
@@ -121,7 +121,7 @@ test('local: 拒绝父目录和叶子符号链接及目录对象，外部目标�
 
 test('local: 真实无写权限返回ACCESS_DENIED，不谎报成功，取消也保留原文件', async (t) => {
   const client = createStorageFileClient(runtime);
-  const object = await client.uploadFile({ ...input, fileName: 'protected/keep.png' });
+  const object = await client.uploadFile({ ...input, fileName: 'protected/keep.zip' });
   await assert.rejects(
     client.deleteFile!(object, { signal: AbortSignal.abort(new Error('private reason')) }),
     reason('ABORTED'),
@@ -137,7 +137,7 @@ test('local: 真实无写权限返回ACCESS_DENIED，不谎报成功，取消也
   } finally {
     await chmod(parent, 0o755);
   }
-  assert.deepEqual(await readFile(path.join(parent, 'keep.png')), input.content);
+  assert.deepEqual(await readFile(path.join(parent, 'keep.zip')), input.content);
 });
 
 test('S3: 使用现成DeleteObjectCommand固定配置bucket，404幂等但NoSuchBucket不伪造成功', async (t) => {
@@ -231,76 +231,58 @@ test('S3: 失败响应和传输取消保持真实错误分类', async (t) => {
   await assert.rejects(pending, reason('ABORTED'));
 });
 
-test('包装: 只清理已知WebP映射，原图及派生部分失败后可以重试', async (t) => {
-  if (process.getuid?.() === 0) {
-    t.skip('需要普通用户验证真实目录删除拒绝');
-    return;
-  }
+test('本地与包装入口永久保留原图、派生 WebP 和未知类型，不查询派生映射', async () => {
   const raw = createStorageFileClient(runtime);
-  const source = await raw.uploadFile({ ...input, fileName: 'wrapper/source.png' });
-  const derivative = await raw.uploadFile({
-    ...input,
-    fileName: 'wrapper-locked/mapped.webp',
-    contentType: 'image/webp',
-  });
-  const unrelated = await raw.uploadFile({
-    ...input,
-    fileName: 'wrapper/source.png_.webp',
-    contentType: 'image/webp',
-  });
-  const wrapped = withImageVariantDeletion(raw, () => ({
-    enqueue() {
-      assert.fail('删除不应补生成');
-    },
-    async existing(sources) {
-      assert.deepEqual(sources, [{ url: source.url, sha256: source.sha256 }]);
-      return [derivative];
-    },
-  }));
-  const protectedDirectory = path.dirname(path.join(local.directory, derivative.fileName));
-  await chmod(protectedDirectory, 0o555);
-  try {
-    await assert.rejects(wrapped.deleteFile!(source), reason('ACCESS_DENIED'));
-  } finally {
-    await chmod(protectedDirectory, 0o755);
+  const wrapped = withImageVariantDeletion(raw, () => assert.fail('删除不得查询或创建派生'));
+  for (const [key, mime] of [
+    ['art/image.PNG', 'application/octet-stream'],
+    ['art/thumb.png_.webp', 'application/octet-stream'],
+    ['art/original.bin', 'image/jpeg'],
+    ['art/mixed.zip', ' Image/WebP '],
+    ['art/unknown', 'application/octet-stream'],
+    ['art/original.heic', 'application/octet-stream'],
+  ]) {
+    const source = await raw.uploadFile({ ...input, fileName: key, contentType: mime.trim() });
+    for (const client of [raw, wrapped]) {
+      await assert.rejects(
+        client.deleteFile!({ ...source, mimeType: mime }),
+        reason('INVALID_INPUT'),
+      );
+      assert.deepEqual(await raw.downloadFile(source), input.content);
+    }
   }
-  await assert.rejects(lstat(path.join(local.directory, source.fileName)), { code: 'ENOENT' });
-  assert.ok((await lstat(path.join(local.directory, derivative.fileName))).isFile());
-  await wrapped.deleteFile!(source);
-  await wrapped.deleteFile!(source);
-  await assert.rejects(lstat(path.join(local.directory, derivative.fileName)), { code: 'ENOENT' });
-  assert.ok((await lstat(path.join(local.directory, unrelated.fileName))).isFile());
+  const plain = await raw.uploadFile({ ...input, fileName: 'wrapper/resource.zip' });
+  await wrapped.deleteFile!(plain);
+  await assert.rejects(raw.downloadFile(plain), reason('NOT_FOUND'));
 });
 
-test('包装: 无能力mock兼容，无映射不猜名，越provider或越公开前缀不删除目标', async () => {
+test('S3 图片和包装替身在下发 DELETE 前受保护；无删除能力的客户端保持兼容', async (t) => {
+  Object.assign(projectConfig.storage, {
+    driver: 's3',
+    publicUrl: 'https://cdn.example.test/files/',
+  });
+  t.after(() => Object.assign(projectConfig.storage, local));
+  t.mock.method(S3Client.prototype, 'send', () => assert.fail('图片不得发出 S3 请求'));
   const raw = createStorageFileClient(runtime);
   const mock: StorageFileClient = { uploadFile: raw.uploadFile, downloadFile: raw.downloadFile };
   assert.equal(withImageVariantDeletion(mock, () => undefined).deleteFile, undefined);
-  const source = await raw.uploadFile({ ...input, fileName: 'bounds/source.png' });
-  const keep = await raw.uploadFile({
-    ...input,
-    fileName: 'bounds/keep.webp',
-    contentType: 'image/webp',
-  });
-  for (const derivative of [
-    { ...keep, provider: 's3' as const },
-    { ...keep, url: 'https://external.invalid/file.webp' },
-  ]) {
-    const wrapped = withImageVariantDeletion(raw, () => ({
-      enqueue() {},
-      async existing() {
-        return [derivative];
-      },
-    }));
-    await assert.rejects(wrapped.deleteFile!(source), reason('INVALID_INPUT'));
-    assert.ok((await lstat(path.join(local.directory, keep.fileName))).isFile());
+  const wrapped = withImageVariantDeletion(
+    { ...mock, deleteFile: async () => assert.fail('包装不得转交图片') },
+    () => undefined,
+  );
+  const source: StorageFileObject = {
+    provider: 's3',
+    fileName: 'image.webp',
+    url: projectConfig.storage.publicUrl + 'image.webp',
+    sha256: 'a'.repeat(64),
+    size: 16,
+    mimeType: 'application/octet-stream',
+  };
+  for (const client of [raw, wrapped]) {
+    await assert.rejects(client.deleteFile!(source), reason('INVALID_INPUT'));
+    await assert.rejects(
+      client.deleteFile!({ ...source, fileName: 'document.zip' }),
+      reason('INVALID_INPUT'),
+    );
   }
-  const wrapped = withImageVariantDeletion(raw, () => ({
-    enqueue() {},
-    async existing() {
-      return [null];
-    },
-  }));
-  await wrapped.deleteFile!(source);
-  assert.ok((await lstat(path.join(local.directory, keep.fileName))).isFile());
 });

@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "过程数据回收",
+    "检查点清理",
+    "d2c_process_cleanup",
+    "lastRowId",
     "消息队列",
     "message_queue",
     "队列慢 SQL",

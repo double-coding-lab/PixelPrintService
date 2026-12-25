@@ -385,7 +385,7 @@ test('design cover integrity, safe URLs and numeric ordering are deterministic',
   );
 });
 
-test('自动留版在数据库按存活来源筛选后分页、计数和选择封面', async (t) => {
+test('自动留版按来源权限筛选后分页、计数和选择封面，软删除保留作品', async (t) => {
   const f = fixture();
   t.after(() => f.db.close());
   f.version('manual');
@@ -426,8 +426,13 @@ test('自动留版在数据库按存活来源筛选后分页、计数和选择�
   f.db.exec("UPDATE d2c_session SET deletedAt='now' WHERE sessionId='private'");
   f.db.exec("UPDATE d2c_workspace SET deletedAt='now' WHERE workspaceId='public'");
   f.db.exec("UPDATE d2c_version SET workspaceId='private' WHERE versionId='team'");
-  assert.deepEqual(
-    (await f.gallery.list('alice', 'all')).rows.map((r) => r.versionId),
-    ['manual'],
-  );
+  // 软删除保留可见产物，来源错配或没有个人工作区权限的版本仍不可见。
+  for (const [viewer, expected] of [
+    ['alice', ['manual', 'private', 'public']],
+    ['bob', ['manual', 'public']],
+  ] as const) {
+    const page = await f.gallery.list(viewer, 'all');
+    assert.equal(page.total, expected.length);
+    assert.deepEqual(page.rows.map((r) => r.versionId).sort(), expected);
+  }
 });

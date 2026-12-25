@@ -1,3 +1,5 @@
+import { enqueueCheckpointCleanup } from './checkpointCleanupQueue';
+import { retainSessionArtifacts } from '../version/retention';
 import { migrateSession, type SessionMigrationInput } from './migration';
 import { timelineSummaryPayload, type TimelineView } from '../sharing/overview';
 import { listActiveSessions, listAllSessions, sessionParticipants } from './active';
@@ -439,7 +441,9 @@ export function createSessionService(mysql: Sequelize) {
           },
         );
         if (session.activeRunId) await session.update({ activeRunId: null }, { transaction });
+        await retainSessionArtifacts(mysql, workspace.workspaceId!, [id], transaction);
         await session.destroy({ transaction });
+        await enqueueCheckpointCleanup(mysql, [id], transaction);
         return { sessionId: id, deleted: true };
       });
     },

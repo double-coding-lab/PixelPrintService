@@ -4,7 +4,7 @@ import {
   createStorageFileClient,
   StorageError,
   type StorageFileClient,
-  type StorageFileObject,
+  parseDeletableFile,
 } from './storage';
 import { createRedisCommand } from '@/functions/d2c/edit/store';
 import { createRedisImageVariantStore } from '@/functions/d2c/images/variantStore';
@@ -77,10 +77,10 @@ export function createImageFileClient(
   return withImageVariantDeletion(raw, () => imageVariantsFor(app, raw));
 }
 
-/** 删除只消费已就绪映射，不猜派生名，也不触发重新生成；上传仍保持后台非阻塞。 */
+/** 删除仅转交已校验的非图片文件；图片与派生映射永久保留。 */
 export function withImageVariantDeletion(
   binary: StorageFileClient,
-  variants: () => Pick<ImageVariants, 'enqueue' | 'existing'> | undefined,
+  variants: () => Pick<ImageVariants, 'enqueue'> | undefined,
 ): StorageFileClient {
   const wrapped = withImageVariants(binary, variants);
   if (!binary.deleteFile) return wrapped;
@@ -88,30 +88,7 @@ export function withImageVariantDeletion(
     ...wrapped,
     async deleteFile(value, options = {}) {
       if (options.signal?.aborted) throw new StorageError('delete', 'ABORTED', 499);
-      let source: StorageFileObject;
-      try {
-        source = structuredClone(value) as StorageFileObject;
-      } catch {
-        throw new StorageError('delete', 'INVALID_INPUT', 400);
-      }
-      await binary.deleteFile!(source, options);
-      if (options.signal?.aborted) throw new StorageError('delete', 'ABORTED', 499);
-      if (
-        !source ||
-        typeof source.url !== 'string' ||
-        typeof source.sha256 !== 'string' ||
-        !source.mimeType?.startsWith('image/')
-      )
-        return;
-      const derived = (
-        await variants()?.existing([{ url: source.url, sha256: source.sha256 }])
-      )?.[0];
-      if (!derived || derived.url === source.url) return;
-      if (derived.provider !== source.provider || derived.mimeType !== 'image/webp')
-        throw new StorageError('delete', 'INVALID_INPUT', 400);
-      if (derived.fileName === source.fileName) return;
-      if (options.signal?.aborted) throw new StorageError('delete', 'ABORTED', 499);
-      await binary.deleteFile!(derived, options);
+      await binary.deleteFile!(parseDeletableFile(value), options);
     },
   };
 }

@@ -14,7 +14,7 @@ import type { D2cPreview } from '@/models/D2cPreview';
 import type { D2cTimeline } from '@/models/D2cTimeline';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cSession } from '@/models/D2cSession';
-import { authorizeVersion } from './galleryAccess';
+import { authorizeVersion, authorizeVersionSource } from './galleryAccess';
 import { automaticVersionRequest, FIRST_GENERATION_REQUEST_ID } from './firstGeneration';
 import { ownedSession, requireIdentifier, SessionError } from '../session/access';
 import { sameUser } from '../team/access';
@@ -137,6 +137,33 @@ export async function retainReferencedVersion(
   );
 }
 
+/** 删除事务已锁定父记录；将仍有效的自动结果转为永久保留，保留原有访问范围。 */
+export async function retainSessionArtifacts(
+  mysql: Sequelize,
+  workspaceId: string,
+  sessionIds: readonly string[],
+  transaction: Transaction,
+) {
+  if (!sessionIds.length) return;
+  const versions = mysql.models.D2cVersion as typeof D2cVersion;
+  const rows = await versions.findAll({
+    where: {
+      workspaceId,
+      sessionId: { [Op.in]: [...sessionIds] },
+      status: 'ready',
+      [Op.and]: [sqlWhere(fn('LOCATE', 'auto:run:', col('clientRequestId')), 1)],
+    },
+    attributes: ['id', 'versionId', 'clientRequestId', 'createdAt', 'configSnapshot', 'error'],
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  const at = Date.now();
+  for (const row of rows) {
+    const { expiresAt } = versionRetention(row);
+    if (expiresAt !== null && expiresAt > at) await retainReferencedVersion(row, transaction, at);
+  }
+}
+
 /** 实际使用才续期；传入事务复用调用者的版本锁，永不延长已过期或已删除版本。 */
 export async function touchVersion(
   mysql: Sequelize,
@@ -146,7 +173,7 @@ export async function touchVersion(
 ): Promise<D2cVersion> {
   requireIdentifier(userId);
   requireIdentifier(versionId);
-  let sourceSessionId = options.sessionId;
+  let sourceVersion: D2cVersion | undefined;
   if (!options.transaction) {
     const initial = await (mysql.models.D2cVersion as typeof D2cVersion).findOne({
       where: { versionId },
@@ -154,13 +181,13 @@ export async function touchVersion(
     if (!initial) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
     const at = options.now ?? Date.now();
     await authorizeVersion(mysql, userId, initial, undefined, at);
-    assertVersionAvailable(initial, at);
-    if (versionRetention(initial).permanent && !sourceSessionId) return initial;
-    if (automaticVersionRequest(initial.clientRequestId))
-      sourceSessionId ??= initial.sessionId ?? undefined;
+    if (versionRetention(initial).permanent && !options.sessionId) return initial;
+    if (automaticVersionRequest(initial.clientRequestId)) sourceVersion = initial;
   }
   const run = async (transaction: Transaction) => {
-    if (sourceSessionId) await ownedSession(mysql, userId, sourceSessionId, transaction);
+    if (options.sessionId) await ownedSession(mysql, userId, options.sessionId, transaction);
+    else if (sourceVersion)
+      await authorizeVersionSource(mysql, userId, sourceVersion, transaction, true);
     const version = await (mysql.models.D2cVersion as typeof D2cVersion).findOne({
       where: { versionId, ...(options.sessionId ? { sessionId: options.sessionId } : {}) },
       transaction,
@@ -169,7 +196,6 @@ export async function touchVersion(
     if (!version) throw new SessionError(404, 'VERSION_NOT_FOUND', '暂存版本不存在');
     const now = options.now ?? Date.now();
     await authorizeVersion(mysql, userId, version, transaction, now);
-    assertVersionAvailable(version, now);
     const retention = versionRetention(version);
     if (!retention.permanent) {
       await version.update(

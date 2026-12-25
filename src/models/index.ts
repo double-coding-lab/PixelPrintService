@@ -16,6 +16,8 @@ import { initD2cPreview } from './D2cPreview';
 import { initD2cCredential } from './D2cCredential';
 import { initD2cAgentCheckpoint } from './D2cAgentCheckpoint';
 import { initD2cAgentWrite } from './D2cAgentWrite';
+import { initD2cCheckpointCleanup } from './D2cCheckpointCleanup';
+import { initD2cProcessCleanup } from './D2cProcessCleanup';
 import { initD2cMessageAttachment } from './D2cMessageAttachment';
 
 /** 模型注册器：连库后由 应用连接器 调用，把每个模型 init 到 sequelize.models。 */
@@ -38,6 +40,8 @@ const registry = [
   initD2cCredential,
   initD2cAgentCheckpoint,
   initD2cAgentWrite,
+  initD2cCheckpointCleanup,
+  initD2cProcessCleanup,
   initD2cMessageAttachment,
 ];
 

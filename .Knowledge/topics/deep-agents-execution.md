@@ -1,7 +1,7 @@
 ---
 id: deep-agents-execution
-revision: 87
-summary: "模型循环、检查点、摘要、子Agent、预算和诊断、规则中心"
+revision: 88
+summary: "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
 ---
@@ -46,6 +46,13 @@ confidence: inferred
 - `d2c_agent_checkpoint.checkpointPayload/metadataPayload` 与 `d2c_agent_write.writePayload` 保留LONGBLOB兼容读取，合格大载荷可独立切换加密外置引用；模型属性分别为 `checkpoint/metadata/value`。图状态及中间写可能包含消息、工具结果或代码片段。
 - `run/agent/archive.ts` 将 `/history/` 原文及工具归档保存到检查点表的独立namespace，正文位于 `channel_values.archive.content`，单归档正文上限8MiB。上下文摘要减少模型输入时，完整历史仍保存在数据库，Token量与存储占用分别计量。
 - `d2c_run.checkpoint` 保存文件修订与恢复控制等元数据。跨表占用以[存储字段说明](../stock-docs/d2c-workspace-foundation.md#数据库大字段与增长来源)为入口，单条最大字节、总字节和记录数分别核定，实际排名须查询目标库。
+
+## 执行过程回收
+
+- Worker 每小时发现已成功、失败或取消满 72 小时的轮次。每批复查会话和租约，跳过运行中、等待回答、暂停或中断待恢复的会话。
+- `session/timelineRetention.ts` 按对清理工具调用与结果，清理诊断阶段、子任务明细及冗余流式快照，保留用户对话、可见回复、截图及回放锚点。
+- `session/processRetention.ts` 按会话和轮次结束时间回收检查点和中间写入。保留后续更新、对话归档和保留检查点依赖的写入。数据库删除与待删引用同事务提交。仅回收经归属及密文校验的私有过程对象，失败重试。
+- `docs/sql/checkpoint-cleanup.sql` 定义删除队列与轮次队列。扫描进度使用 lastRowId，过程队列 availableAt 为空表示完成。
 
 ## 适用场景
 

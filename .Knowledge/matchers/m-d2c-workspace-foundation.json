@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "会话删除回收",
+    "产物保留",
+    "d2c_checkpoint_cleanup",
     "代码块复制",
     "复制代码",
     "自动合并切图",

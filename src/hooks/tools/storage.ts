@@ -95,6 +95,28 @@ function validKey(key: unknown): key is string {
   );
 }
 
+/** 原始客户端和包装客户端共用图片保护。未知后缀保留，定位快照贯穿整个删除操作。 */
+export function parseDeletableFile(value: unknown): StorageFileObject & { bucket?: unknown } {
+  try {
+    const object = structuredClone(value) as StorageFileObject & { bucket?: unknown };
+    const fileSuffix =
+      /\.(?:zip|bin|enc|html|js|css|json|txt|md|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i;
+    const url = new URL(object.url);
+    if (
+      !validKey(object.fileName) ||
+      !fileSuffix.test(object.fileName) ||
+      !fileSuffix.test(decodeURIComponent(url.pathname)) ||
+      typeof object.mimeType !== 'string' ||
+      !object.mimeType.trim() ||
+      object.mimeType.trim().toLowerCase().startsWith('image/')
+    )
+      throw new StorageError('delete', 'INVALID_INPUT', 400);
+    return object;
+  } catch {
+    throw new StorageError('delete', 'INVALID_INPUT', 400);
+  }
+}
+
 /** 按实际系统和 HTTP 状态分类；只有明确不存在才允许创建新对象。 */
 function failure(error: unknown, stage: 'upload' | 'download' | 'delete'): StorageError {
   if (error instanceof StorageError)
@@ -277,11 +299,10 @@ export function createStorageFileClient(
      */
     async deleteFile(value, options = {}) {
       const { base } = config();
-      const object = value as StorageFileObject & { bucket?: unknown };
+      const object = parseDeletableFile(value);
       if (
         !object ||
         object.provider !== settings.driver ||
-        !validKey(object.fileName) ||
         !Number.isSafeInteger(object.size) ||
         object.size < 1 ||
         !/^[a-f0-9]{64}$/.test(object.sha256) ||

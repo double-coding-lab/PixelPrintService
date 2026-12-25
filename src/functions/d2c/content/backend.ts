@@ -1,5 +1,5 @@
 import { ContentDownloadError } from './checkpointVerification';
-import type { TextContentBackend } from './store';
+import type { ContentOperation, TextContentBackend } from './store';
 import { TextContentError } from './store';
 
 /** 只依赖可信普通文件客户端；定位、主机和对象摘要仍由客户端校验。 */
@@ -14,6 +14,15 @@ export type BinaryTextClient = {
     locator: unknown,
     options?: { signal?: AbortSignal; maxBytes?: number },
   ): Promise<Uint8Array>;
+  deleteFile?(locator: unknown, options?: ContentOperation): Promise<void>;
+};
+
+/** 删除能力仅绑定到通过检查的不可变检查点定位。 */
+export type CheckpointBackend = TextContentBackend & {
+  checkpointDeletion?(
+    locator: Record<string, unknown>,
+    objectId: string,
+  ): (operation: ContentOperation) => Promise<void>;
 };
 
 /** 取消使用固定错误，不透传调用方reason或存储服务异常正文。 */
@@ -29,7 +38,7 @@ function checkAbort(signal?: AbortSignal): void {
 export function createBinaryTextBackend(
   client: BinaryTextClient,
   maxObjectBytes: number,
-): TextContentBackend {
+): CheckpointBackend {
   if (!Number.isSafeInteger(maxObjectBytes) || maxObjectBytes < 1)
     throw new TextContentError('INVALID_CONFIG');
   return {
@@ -52,6 +61,27 @@ export function createBinaryTextBackend(
         checkAbort(signal);
         throw new TextContentError('UPLOAD_FAILED');
       }
+    },
+    checkpointDeletion(locator, objectId) {
+      if (!client.deleteFile) throw new TextContentError('INVALID_CONFIG');
+      // 本地与 S3 上传回执都使用完整对象键。当前驱动和 URL 前缀由客户端在 GET/DELETE 时复核。
+      if (
+        (locator.provider !== 'local' && locator.provider !== 's3') ||
+        locator.fileName !== `d2c-checkpoint-bodies/${objectId}.bin` ||
+        locator.mimeType !== 'application/octet-stream' ||
+        Object.hasOwn(locator, 'bucket')
+      )
+        throw new TextContentError('INVALID_REFERENCE');
+      return async ({ signal }) => {
+        checkAbort(signal);
+        try {
+          await client.deleteFile!(locator, { signal });
+        } catch {
+          checkAbort(signal);
+          throw new TextContentError('DELETE_FAILED');
+        }
+        checkAbort(signal);
+      };
     },
     /** 请求前检查声明大小，客户端在流中执行相同限额及完整定位校验。 */
     async get(locator, { maxBytes, signal }) {

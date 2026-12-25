@@ -119,6 +119,10 @@ test('工作区级联软删除会话，其他工作区不受影响，资源和�
   ]);
   await assert.rejects(f.workspaces.remove('employee-b', 'workspace-a'), { statusCode: 404 });
   await f.workspaces.remove('employee-a', 'workspace-a');
+  assert.deepEqual(
+    f.tables.D2cCheckpointCleanup.map((j) => j.sessionId).sort(),
+    f.tables.D2cSession.map((s) => s.sessionId).sort(),
+  );
   assert.equal(f.tables.D2cWorkspace.length, 2);
   assert.ok(f.tables.D2cWorkspace[0].deletedAt instanceof Date);
   assert.equal(f.tables.D2cWorkspace[1].deletedAt, undefined);
@@ -174,6 +178,7 @@ test('删除事务失败整体回滚，准备与升级中的工作区不能删�
   const f = await fixture();
   f.failNext('D2cWorkspace');
   await assert.rejects(f.workspaces.remove('employee-a', 'workspace-a'));
+  assert.equal(f.tables.D2cCheckpointCleanup.length, 0);
   assert.equal(f.tables.D2cWorkspace[0].deletedAt, undefined);
   assert.equal(f.tables.D2cSession[0].deletedAt, undefined);
   const run = { runId: 'run-a', sessionId: f.id, status: 'running', leaseOwner: 'worker-a' };
@@ -208,4 +213,18 @@ test('删除会话撤销真实领取的租约，旧 Worker 无法续租、写入
   );
   assert.equal(await leases.settle(lease, 'succeeded'), false);
   assert.equal(f.tables.D2cRun[0].status, 'cancelled');
+});
+
+test('回收入队失败会回滚会话删除；先删单会话再删工作区只入队一次', async () => {
+  const f = await fixture();
+  f.failNext('D2cCheckpointCleanup');
+  await assert.rejects(f.sessions.remove('employee-a', f.id));
+  assert.ok(!f.tables.D2cSession[0].deletedAt);
+  assert.equal(f.tables.D2cCheckpointCleanup.length, 0);
+  await f.sessions.remove('employee-a', f.id);
+  await f.workspaces.remove('employee-a', 'workspace-a');
+  assert.deepEqual(
+    f.tables.D2cCheckpointCleanup.map((x) => x.sessionId),
+    [f.id],
+  );
 });

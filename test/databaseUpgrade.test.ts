@@ -5,6 +5,8 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Sequelize } from 'sequelize';
+import { initModels } from '../src/models';
 import { promisify } from 'node:util';
 import { createConnection, type RowDataPacket } from 'mysql2/promise';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -17,6 +19,36 @@ test('容器启动与发布均包含初始化及规则表 SQL', async () => {
   for (const file of ['scripts/deploy-server.sh', '.dockerignore']) {
     assert.match(await readFile(file, 'utf8'), /!docs\/sql\/rule-center\.sql/);
   }
+});
+
+test('清理队列的增量脚本、全量建表和注册模型保持一致', async (t) => {
+  const db = new Sequelize({ dialect: 'mysql', logging: false });
+  t.after(() => db.close());
+  const models = initModels(db);
+  const ddl = await readFile('docs/sql/checkpoint-cleanup.sql', 'utf8');
+  const schema = await readFile('docs/sql/schema.sql', 'utf8');
+  assert.ok(schema.includes(ddl.trim()));
+  for (const model of [models.D2cCheckpointCleanup, models.D2cProcessCleanup]) {
+    const name = String(model.getTableName());
+    const body = ddl.split('CREATE TABLE IF NOT EXISTS ' + name + ' (')[1]?.split(') ENGINE=')[0];
+    assert.ok(body, name);
+    assert.ok(body.includes('PRIMARY KEY (' + model.primaryKeyAttribute + ')'));
+    const columns = body
+      .trim()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => !/^(PRIMARY KEY|KEY) /.test(line));
+    assert.deepEqual(
+      columns.map((line) => line.split(' ')[0]),
+      Object.keys(model.getAttributes()),
+    );
+    for (const column of columns) {
+      assert.match(column, / DEFAULT .+ COMMENT '[^']+'/);
+      assert.doesNotMatch(column, /^cursor /i);
+    }
+  }
+  assert.match(ddl, /availableAt DATETIME\(3\) NOT NULL DEFAULT CURRENT_TIMESTAMP\(3\)/);
+  assert.match(ddl, /lastRowId BIGINT UNSIGNED NOT NULL DEFAULT 0/);
 });
 
 /** 仅连接本测试刚创建的容器，配置和数据均在退出时回收。 */
@@ -84,7 +116,12 @@ test(
     const rows = async (sql: string) => (await conn.query<RowDataPacket[]>(sql))[0];
     await init();
     const tables = await rows('SHOW TABLES');
-    assert.ok(tables.length >= 21);
+    assert.ok(tables.length >= 23);
+    for (const table of ['d2c_process_cleanup', 'd2c_checkpoint_cleanup'])
+      assert.ok(
+        tables.some((row) => Object.values(row).includes(table)),
+        table,
+      );
     await conn.query("INSERT INTO d2c_session(sessionId,name) VALUES ('legacy','keep')");
     await conn.query(
       'ALTER TABLE d2c_session DROP COLUMN repository,DROP COLUMN modelCredentialId,DROP INDEX idx_d2c_session_activeRunId,ADD customField INT DEFAULT 7',
