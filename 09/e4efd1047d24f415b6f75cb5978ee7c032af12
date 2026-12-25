@@ -1,0 +1,123 @@
+src/functions/d2c/version/galleryAccess.ts
+  s_f084de538b079d::t_00872d724d9e5b 13-21,34-82,90,94,108,110
+src/functions/d2c/version/retention.ts
+  s_f084de538b079d::t_00872d724d9e5b 17,140-166,176,184-185,188-190
+src/functions/d2c/content/store.ts
+  s_f084de538b079d::t_2fd096806bf95a 14
+src/functions/d2c/content/checkpointStore.ts
+  s_f084de538b079d::t_2fd096806bf95a 1-2,64-88,91,168-214,233-234
+src/functions/d2c/session/checkpointCleanupQueue.ts
+  s_f084de538b079d::t_bc718020fe6dcd 109
+  s_f084de538b079d::t_c1a320d7886d65 1-108,110-124
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_d83aacc2b77cf7 3-4,50-55
+  s_f084de538b079d::t_af724e4e976d7d 56
+test/helpers/checkpointStorage.ts
+  s_f084de538b079d::t_2fd096806bf95a 1,27,41-42,45-52
+src/hooks/tools/storage.ts
+  s_f084de538b079d::t_2fd096806bf95a 98-119,302
+src/hooks/tools/imageVariants.ts
+  s_f084de538b079d::t_2fd096806bf95a 7,80,83,91
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_f084de538b079d::t_d83aacc2b77cf7 6-9
+src/functions/d2c/preview/service.ts
+  s_f084de538b079d::t_00872d724d9e5b 1077,1079,1084-1089
+src/functions/d2c/content/binaryStore.ts
+  s_f084de538b079d::t_2fd096806bf95a 5,240,242
+.Knowledge/manifest-routing.json
+  s_f084de538b079d::t_d83aacc2b77cf7 130,139
+src/functions/d2c/content/backend.ts
+  s_f084de538b079d::t_2fd096806bf95a 2,17-23,25,41,65-84
+test/versionVisibility.test.ts
+  s_f084de538b079d::t_00872d724d9e5b 113-122
+test/timelineRetention.test.ts
+  s_f084de538b079d::t_6727654d3823bb 104-158
+  s_f084de538b079d::t_512336ce857a54 1-103,159-226
+.Knowledge/index.md
+  s_f084de538b079d::t_d83aacc2b77cf7 46-47
+test/deletedConversationCleanup.test.ts
+  s_f084de538b079d::t_d83aacc2b77cf7 173-175
+  s_f084de538b079d::t_b8bf117981a6a3 1-172,176-187
+test/checkpointCleanupQueue.test.ts
+  s_f084de538b079d::t_bc718020fe6dcd 47-84
+  s_f084de538b079d::t_124baf22ff5525 1-46,85-137
+src/functions/d2c/content/checkpointCleanup.ts
+  s_f084de538b079d::t_2fd096806bf95a 1-12
+test/versionRetention.test.ts
+  s_f084de538b079d::t_00872d724d9e5b 9,89-103,313-348
+src/functions/d2c/workspace/service.ts
+  s_f084de538b079d::t_1822563f5d02f2 1-2
+  s_f084de538b079d::t_6727654d3823bb 3
+  s_f084de538b079d::t_45dffa278f6319 251,254,273,316-318
+docs/sql/README.md
+  s_f084de538b079d::t_1822563f5d02f2 13,19
+  s_f084de538b079d::t_c47a3e4ce1add4 20
+test/automaticVersionAccess.test.ts
+  s_f084de538b079d::t_9618da148f77bc 137,154,159
+  s_f084de538b079d::t_114923c35a0b94 152-153,155-158
+  s_f084de538b079d::t_00872d724d9e5b 40,61,66,136,138-151,160-176
+src/functions/d2c/session/service.ts
+  s_f084de538b079d::t_1822563f5d02f2 1-2
+  s_f084de538b079d::t_ccf3741f1a5116 444,446
+src/functions/d2c/content/checkpointRuntime.ts
+  s_f084de538b079d::t_2fd096806bf95a 160-165,167
+docs/sql/schema.sql
+  s_f084de538b079d::t_1822563f5d02f2 477-502
+test/helpers/sessionStore.ts
+  s_f084de538b079d::t_1822563f5d02f2 316-322
+  s_f084de538b079d::t_995cc5c9cdf9cc 46,252,392-395
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_d83aacc2b77cf7 3-4,39
+src/functions/d2c/session.ts
+  s_f084de538b079d::t_1822563f5d02f2 1-3,109-110,168-185,200-201
+  s_f084de538b079d::t_6727654d3823bb 186-190
+src/models/D2cCheckpointCleanup.ts
+  s_f084de538b079d::t_d83aacc2b77cf7 23
+  s_f084de538b079d::t_325cead21c3230 1-22,24-61
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_f084de538b079d::t_d83aacc2b77cf7 6-8
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_f084de538b079d::t_d83aacc2b77cf7 13
+docs/sql/check-schema.sql
+  s_f084de538b079d::t_feb1b7493b3a13 21-22,28-29
+docs/sql/checkpoint-cleanup.sql
+  s_f084de538b079d::t_a981d62b7c2a49 1-25
+src/functions/d2c/session/checkpointCleanup.ts
+  s_f084de538b079d::t_a4f9ac25f5eeb7 1-191
+src/functions/d2c/session/deletedConversationCleanup.ts
+  s_f084de538b079d::t_4e34078cf82672 1-140
+src/functions/d2c/session/processRetention.ts
+  s_f084de538b079d::t_7626e063b38289 1-367
+src/functions/d2c/session/timelineRetention.ts
+  s_f084de538b079d::t_7794222ebdf130 1-114
+src/models/D2cProcessCleanup.ts
+  s_f084de538b079d::t_168fd90207a681 1-88
+src/models/index.ts
+  s_f084de538b079d::t_67ef38ca9ed8ea 19-20,43-44
+test/databaseUpgrade.test.ts
+  s_f084de538b079d::t_dc72d53450d1b2 8-9,24-53,119-124
+test/deletedSessionCheckpointCleanup.test.ts
+  s_f084de538b079d::t_53138a95e2a7f5 1-390
+test/libraryCover.test.ts
+  s_f084de538b079d::t_d693851066f3ee 388,429-437
+test/processRetention.test.ts
+  s_f084de538b079d::t_252d724802473a 1-215
+test/softDelete.test.ts
+  s_f084de538b079d::t_8a68713d64a74c 122-125,181,217-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "09e4efd1047d24f415b6f75cb5978ee7c032af12",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
