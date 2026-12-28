@@ -1,0 +1,71 @@
+.Knowledge/.last-sync.json
+  s_9d02786f4cf3a7::t_11d8061f497f3f 2
+.Knowledge/index.md
+  s_f084de538b079d::t_93bed29f19c302 47
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_f084de538b079d::t_afd58a4606c7f0 23-25
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_f084de538b079d::t_232f4fe35bd4cd 305-310
+.Knowledge/topics/deep-agents-execution.md
+  s_f084de538b079d::t_5b9f8b0feb6298 3,475-481
+preview-browser/capture.mjs
+  s_f084de538b079d::t_22659b3a7ba0e2 5,693-702,705,730-731
+preview-browser/layout.mjs
+  s_9d02786f4cf3a7::t_1c89a6f7199685 187-260
+src/functions/d2c/preview/capture.ts
+  s_f084de538b079d::t_5472adfb155708 8-9,40,352-353,398
+src/functions/d2c/preview/inspection.ts
+  s_f084de538b079d::t_932ac42465aa01 30,441-446,464
+src/functions/d2c/preview/interaction.ts
+  s_f084de538b079d::t_915338646831ba 330-369
+src/functions/d2c/preview/layoutBaseline.ts
+  s_f084de538b079d::t_cde80d974e1d28 87-88,93,101-102,104,108-112
+src/functions/d2c/rules/catalog.ts
+  s_f084de538b079d::t_2a904e06a948bc 1,7-27,72,94,121,133,142,152-154
+src/functions/d2c/rules/record.ts
+  s_f084de538b079d::t_4e2134e059d173 71,121-123
+src/functions/d2c/rules/routes.ts
+  s_f084de538b079d::t_cf65deba1e1440 104
+src/functions/d2c/rules/visual.ts
+  s_9d02786f4cf3a7::t_4649a98eb82209 1-300
+src/functions/d2c/run/execute.ts
+  s_9d02786f4cf3a7::t_19d9021aafa71f 10,297-301
+src/shared/executionRules.ts
+  s_f084de538b079d::t_0dde486b54ffba 79-100,109
+src/shared/ruleCenter.ts
+  s_f084de538b079d::t_a369b2de3dffdf 4-12,14,46
+test/previewLayoutBrowser.test.ts
+  s_f084de538b079d::t_7bdaba1e0e30ac 221-239
+test/ruleCenter.test.ts
+  s_f084de538b079d::t_ea203bb007eb53 14,17-26,106
+test/visualRules.test.ts
+  s_9d02786f4cf3a7::t_943ac6d9bb422e 1-266
+web/src/workspace/RuleCenter.tsx
+  s_f084de538b079d::t_540f4ad797bb51 23,81,492,496,537-539,625-626,642-643,666,802-803
+web/src/workspace/ruleCenter.css
+  s_f084de538b079d::t_c2cd3a9b715fbe 341,344
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "779e836f6ff4960e83c0da6e21b1eba2caa5ed0d",
+  "prompts": {},
+  "sessions": {
+    "s_9d02786f4cf3a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ba94-472a-75c0-94dc-b2d08748f6a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
