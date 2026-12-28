@@ -11,10 +11,19 @@ import { appPath, readAppRoute } from '../web/src/workspace/appRoutes';
 
 test('catalog deduplicates shared IDs but retains target differences', async () => {
   const list = await readCatalog('pixelprint');
-  assert.equal(list.length, 65);
+  assert.equal(list.length, 73);
   assert.equal(new Set(list.map((r) => r.id)).size, list.length);
   assert.equal(list.filter((r) => r.kind === 'automatic').length, 18);
-  assert.equal(list.filter((r) => r.kind === 'soft').length, 5);
+  assert.equal(list.filter((r) => r.kind === 'soft').length, 13);
+  assert.equal(list.filter((r) => r.kind === 'hard').length, 42);
+  assert.deepEqual(
+    ['visual', 'structure', 'assets', 'delivery', 'reliability'].map(
+      (c) => list.filter((r) => r.category === c).length,
+    ),
+    [51, 7, 6, 4, 5],
+  );
+  assert.equal(list.find((r) => r.id === 'SLICE-MERGE')?.category, 'visual');
+  assert.equal(list.find((r) => r.id === 'SLICE-SHARE')?.category, 'assets');
   const get = (id: string) => list.find((r) => r.id === id)!;
   assert.ok(get('R22').action.includes('不阻断'));
   assert.notEqual(get('R08').descriptions.h5, get('R08').descriptions.rn);
@@ -94,7 +103,7 @@ test('authenticated directory degrades safely and management rejects unrelated a
   app.register(ruleRoutes, { templateRoot: 'pixelprint' });
   const res = await app.inject('/rules');
   assert.equal(res.json().data.unavailable, true);
-  assert.equal(res.json().data.rules.length, 65);
+  assert.equal(res.json().data.rules.length, 73);
   const review = await app.inject({
     method: 'POST',
     url: '/rules/review',

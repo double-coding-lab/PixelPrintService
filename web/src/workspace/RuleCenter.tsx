@@ -20,6 +20,7 @@ import type {
   RuleStatus,
 } from '../../../src/shared/ruleCenter';
 import { data, id } from './api';
+import { ruleCategories } from '../../../src/shared/ruleCenter';
 import { executionName } from '../../../src/shared/executionRules';
 import { ruleGuide } from './ruleGuide';
 import Icon from '../components/Icon';
@@ -77,6 +78,7 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
         <code>{r.id}</code>
         <Badge status={r.status} />
         <span>{sources[r.source]}</span>
+        <span>{ruleCategories[r.category]}</span>
         <span>{kinds[r.kind]}</span>
         <span>{r.scopeName || '平台'}</span>
       </div>
@@ -487,10 +489,11 @@ export default function RuleCenter({
     return (
       (omit === 'status' || !get('status') || r.status === get('status')) &&
       (omit === 'source' || !get('source') || r.source === get('source')) &&
+      (omit === 'category' || !get('category') || r.category === get('category')) &&
       (omit === 'kind' || !get('kind') || r.kind === get('kind')) &&
       (omit === 'scope' || !get('scope') || (r.scope || 'platform') === get('scope')) &&
       (omit === 'target' || !get('target') || Object.hasOwn(r.descriptions, get('target'))) &&
-      [r.id, r.name, ...Object.values(r.descriptions)]
+      [r.id, r.name, ruleCategories[r.category], ...Object.values(r.descriptions)]
         .join(' ')
         .toLowerCase()
         .includes(get('q').trim().toLowerCase())
@@ -531,7 +534,9 @@ export default function RuleCenter({
                   ? Object.hasOwn(r.descriptions, value)
                   : key === 'scope'
                     ? (r.scope || 'platform') === value
-                    : r.kind === value),
+                    : key === 'category'
+                      ? r.category === value
+                      : r.kind === value),
             ).length,
         }))}
       />
@@ -617,7 +622,8 @@ export default function RuleCenter({
                   value={get('q')}
                   onChange={(e) => set('q', e.target.value, true)}
                 />
-                {filter('kind', '全部类型', kinds)}
+                {filter('category', '全部业务分类', ruleCategories)}
+                {filter('kind', '全部执行类型', kinds)}
                 {filter('target', '全部端', targets)}
                 {filter('scope', '全部范围', scopes)}
                 {query && (
@@ -633,7 +639,8 @@ export default function RuleCenter({
                       {[
                         '规则名称',
                         '来源',
-                        '类型',
+                        '业务分类',
+                        '执行类型',
                         '适用端',
                         '状态',
                         '检查 / 命中 · 30 天',
@@ -656,6 +663,7 @@ export default function RuleCenter({
                           {sources[r.source]}
                           {r.scopeName && <small>{r.scopeName}</small>}
                         </td>
+                        <td>{ruleCategories[r.category]}</td>
                         <td>{kinds[r.kind]}</td>
                         <td>
                           {Object.keys(r.descriptions)
@@ -791,7 +799,8 @@ export function RunRules({ session, run }: { session: string; run: string }) {
                 {events.map((e, i) => (
                   <p key={i}>
                     {e.mode === 'enabled' && e.result === 'hit' ? '重点关注 · ' : ''}
-                    {results[e.result]} {e.node} {e.expected !== undefined && '预期 ' + e.expected}{' '}
+                    {results[e.result]} {e.node} {e.detail}{' '}
+                    {e.expected !== undefined && '预期 ' + e.expected}{' '}
                     {e.actual !== undefined && '实测 ' + e.actual}{' '}
                     {e.revision && '版本 ' + e.revision}
                   </p>

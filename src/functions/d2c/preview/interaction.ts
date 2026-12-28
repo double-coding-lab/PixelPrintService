@@ -327,3 +327,43 @@ export const previewCoverageSchema = z
   })
   .strict();
 export type PreviewCoverage = z.infer<typeof previewCoverageSchema>;
+
+/** 预览组件可独立升级。旧版本缺少采样，或采样格式不合法时跳过视觉复核。 */
+const measurement = z.number().finite().min(-1e7).max(1e7);
+export const visualProbeSchema = z
+  .object({
+    wide: measurement.positive(),
+    narrow: measurement.positive().optional(),
+    nodes: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[\w:;./-]{1,80}$/),
+            x: measurement,
+            y: measurement,
+            width: measurement.positive(),
+            height: measurement.positive(),
+            text: z.boolean(),
+            fontSize: measurement.optional(),
+            fontWeight: measurement,
+            lineHeight: measurement.optional(),
+            letterSpacing: measurement.optional(),
+            wrap: z.boolean(),
+            clamp: measurement,
+            ellipsis: z.boolean(),
+            shadow: z.boolean(),
+            blur: z.boolean(),
+            opacity: measurement,
+            blend: z.string().regex(/^[a-z-]{1,32}$/),
+            border: measurement.optional(),
+            stroke: z.string().regex(/^[a-z -]{1,32}$/),
+            image: z.boolean(),
+            fit: z.enum(['cover', 'contain', 'fill', 'none', 'scale-down']).optional(),
+            naturalRatio: measurement.positive().optional(),
+          })
+          .strict(),
+      )
+      .max(96),
+  })
+  .strict();
+export type VisualProbe = z.infer<typeof visualProbeSchema>;

@@ -68,7 +68,7 @@ export function designFileDigest(address?: string | null) {
 /** Never persist prompts, arbitrary selectors, source fragments or raw tool responses. */
 function node(value: unknown) {
   if (typeof value !== 'string') return;
-  return /^(?:\[data-node-id=")?([\w:./-]{1,80})(?:"\])?$/.exec(value)?.[1];
+  return /^(?:\[data-node-id=")?([\w:;./-]{1,80})(?:"\])?$/.exec(value)?.[1];
 }
 export function ruleRecorder(
   run: Run,
@@ -118,6 +118,9 @@ export function ruleRecorder(
   }
   return {
     groups,
+    visual(events: import('./visual').VisualEvent[]) {
+      for (const event of events) add({ ...event, node: node(event.node) });
+    },
     match,
     check,
     /** 只在工具成功交付切图清单时调用，初始化恢复缓存不会产生事件。 */

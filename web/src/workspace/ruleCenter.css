@@ -338,10 +338,10 @@
   .rc-scroll td:nth-child(even) {
     grid-column: 1;
   }
-  .rc-scroll td:nth-child(6):before {
+  .rc-scroll td:nth-child(7):before {
     content: '检查 / 命中 ';
   }
-  .rc-scroll td:nth-child(7):before {
+  .rc-scroll td:nth-child(8):before {
     content: '更新 ';
   }
 }

@@ -2,7 +2,7 @@ import { compareRegion } from './comparison.mjs';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { collectLayout, validLayoutChecks } from './layout.mjs';
+import { collectLayout, collectVisual, validLayoutChecks } from './layout.mjs';
 
 /** Always resolve the pinned browser beside this script, independent of HOME or parent env. */
 process.env.PLAYWRIGHT_BROWSERS_PATH = fileURLToPath(new URL('./.browsers', import.meta.url));
@@ -690,8 +690,19 @@ try {
     truncated = true;
     errors.add('SCREENSHOT_BYTE_LIMIT');
   }
+  const diagnostics = [...errors].slice(0, 100).map((code) => ({ code }));
+  const missingAssets = [...missing];
+  const visual =
+    input.width === 375 &&
+    !focused &&
+    !input.inspection?.actions?.length &&
+    !diagnostics.length &&
+    !missingAssets.length
+      ? await collectVisual(page, !pair && !truncated).catch(() => undefined)
+      : undefined;
   process.stdout.write(
     JSON.stringify({
+      visual,
       image: image.toString('base64'),
       width: pair?.width ?? input.width,
       height: pair?.height ?? height,
@@ -716,8 +727,8 @@ try {
         nestedScroll: dimensions.nested,
         ...pair?.coverage,
       },
-      errors: [...errors].slice(0, 100).map((code) => ({ code })),
-      missingAssets: [...missing],
+      errors: diagnostics,
+      missingAssets,
     }),
   );
 } catch (error) {

@@ -5,6 +5,8 @@ import {
   previewInteractionResultSchema,
   previewCoverageSchema,
   previewLayoutResultSchema,
+  visualProbeSchema,
+  type VisualProbe,
   type PreviewLayoutResult,
   type PreviewInspectionOptions,
   type PreviewInteractionResult,
@@ -35,6 +37,7 @@ export interface PreviewCaptureResult {
   interaction?: PreviewInteractionResult;
   coverage?: PreviewCoverage;
   layout?: PreviewLayoutResult;
+  visual?: VisualProbe;
 }
 
 /** Fixed safe failures never expose stderr, generated code or host configuration. */
@@ -346,6 +349,8 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
     value.interaction === undefined
       ? undefined
       : previewInteractionResultSchema.safeParse(value.interaction);
+  const visual =
+    width === 375 && value.visual ? visualProbeSchema.safeParse(value.visual) : undefined;
   const layout =
     value.layout === undefined ? undefined : previewLayoutResultSchema.safeParse(value.layout);
   const coverage =
@@ -390,6 +395,7 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
     width: value.width,
     height: value.height,
     truncated: value.truncated,
+    ...(visual?.success ? { visual: visual.data } : {}),
     ...(layout?.success ? { layout: layout.data } : {}),
     ...(interaction?.success ? { interaction: interaction.data } : {}),
     ...(coverage?.success ? { coverage: coverage.data } : {}),

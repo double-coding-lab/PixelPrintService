@@ -27,6 +27,7 @@ export function createPreviewInspection(input: {
   assertLease: () => Promise<void>;
   capture?: typeof runPreviewCapture;
   layoutChecks?: () => Promise<PreviewLayoutCheck[]>;
+  onVisual?: (capture: PreviewCaptureResult) => Promise<import('../rules/visual').VisualEvent[]>;
   onEvidence?: (capture: PreviewCaptureResult, revision: number) => Promise<void>;
   onLayout?: (
     layout: NonNullable<PreviewCaptureResult['layout']>,
@@ -437,6 +438,12 @@ export function createPreviewInspection(input: {
           /** 最近四张已够一次视觉请求，避免长任务在进程内积累全部截图。 */
           while (images.size > 4) images.delete(images.keys().next().value!);
           if (capture.layout) input.onLayout?.(capture.layout, inspection.layoutChecks ?? []);
+          const visualWarnings =
+            generation === changeCount && !inspection.actions?.length && !inspection.focusSelector
+              ? (await input.onVisual?.(capture).catch(() => []))
+                  ?.filter((e) => e.result === 'warning')
+                  .slice(0, 8)
+              : undefined;
           if (generation === changeCount)
             await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
           recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
@@ -454,6 +461,7 @@ export function createPreviewInspection(input: {
             ...(capture.interaction ? { interaction: capture.interaction } : {}),
             ...(capture.coverage ? { coverage: capture.coverage } : {}),
             ...(capture.layout ? { layout: capture.layout } : {}),
+            ...(visualWarnings?.length ? { visualWarnings } : {}),
             errors: capture.errors,
             missingAssets: capture.missingAssets,
             message: capture.coverage?.comparison

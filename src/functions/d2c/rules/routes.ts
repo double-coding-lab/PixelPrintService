@@ -101,6 +101,7 @@ async function directory(
         : k
           ? '编辑后复查' + metrics[k]
           : '重点复核 · ' + soft!.name,
+      category: soft?.category ?? 'visual',
       kind: k ? 'hard' : 'soft',
       status: r.status,
       source: 'learned',

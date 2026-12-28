@@ -7,6 +7,7 @@ import { consumeRunGuidance, readMessageQueue } from '../session/queue';
 import { createRunScreenshotWriter } from './screenshots';
 import { editRegionTracker } from '../preview/editRegion';
 import { createPreviewInspection } from '../preview/inspection';
+import { visualEvidence } from '../rules/visual';
 import { cachedLayoutChecks } from '../preview/layoutBaseline';
 import type { PreviewService } from '../preview/service';
 import { resolveAttachmentImages } from '../session/attachments';
@@ -293,6 +294,11 @@ export async function executeGenerationRun(input: {
         requireWholePage: !editing,
         editRegion: regions ? (entry) => regions.resolve(feedback, entry) : undefined,
         onLayout: record.layout,
+        onVisual: async (capture) => {
+          const events = await visualEvidence(capture, restored.workspace, snapshot.figmaUrl);
+          record.visual(events);
+          return events;
+        },
         onEvidence: review?.capture,
         layoutChecks:
           target !== 'h5'

@@ -184,3 +184,77 @@ export async function collectLayout(frame, checks) {
   if (invalidInput) throw new Error('PREVIEW_CAPTURE_INVALID_INPUT');
   return layout;
 }
+
+/** 在固定截图完成后测量唯一节点。仅返回样式枚举和数字，不采集页面文本、链接或 HTML。 */
+export async function collectVisual(page, narrow) {
+  const result = await page.evaluate(() => {
+    const elements = document.querySelectorAll('[data-node-id]');
+    if (innerWidth !== 375 || elements.length > 5000) return;
+    const unique = new Map();
+    for (const el of elements) {
+      const id = el.getAttribute('data-node-id');
+      if (/^[\w:;./-]{1,80}$/.test(id)) unique.set(id, unique.has(id) ? null : el);
+    }
+    const nodes = [];
+    const px = (v) => (v.endsWith('px') ? parseFloat(v) : undefined);
+    for (const [id, el] of unique) {
+      if (nodes.length >= 96) break;
+      if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      const { x, y, width, height } = el.getBoundingClientRect();
+      if (!width || !height || x + width <= 0 || x >= innerWidth || y + height <= 0) continue;
+      const s = getComputedStyle(el);
+      const img = el instanceof HTMLImageElement;
+      // RN Web 的 Image 通常把缩放模式放在背景层，原图尺寸可从同一组件的 img 读取。
+      const source = img ? el : el.querySelector(':scope > img');
+      const background =
+        source &&
+        !img &&
+        Array.from(el.children)
+          .slice(0, 8)
+          .map((child) => getComputedStyle(child))
+          .find(
+            (style) =>
+              style.backgroundImage.startsWith('url(') &&
+              style.backgroundImage.includes(source.currentSrc),
+          );
+      const fit = img ? s.objectFit : background?.backgroundSize;
+      nodes.push({
+        id,
+        x: x + scrollX,
+        y: y + scrollY,
+        width,
+        height,
+        fontSize: px(s.fontSize),
+        fontWeight: Number(s.fontWeight),
+        lineHeight: px(s.lineHeight),
+        letterSpacing: s.letterSpacing === 'normal' ? 0 : px(s.letterSpacing),
+        text: el.childElementCount === 0 && !!el.textContent?.trim(),
+        wrap: !['nowrap', 'pre'].includes(s.whiteSpace),
+        clamp: parseInt(s.webkitLineClamp, 10) || 0,
+        ellipsis: s.textOverflow === 'ellipsis',
+        opacity: Number(s.opacity),
+        blend: s.mixBlendMode,
+        shadow:
+          s.boxShadow !== 'none' || s.textShadow !== 'none' || s.filter.includes('drop-shadow('),
+        blur: s.filter.includes('blur(') || s.backdropFilter?.includes('blur(') === true,
+        border: px(s.borderWidth),
+        stroke: s.borderStyle,
+        image: img || !!background || s.backgroundImage.includes('url('),
+        fit: ['cover', 'contain', 'fill', 'none', 'scale-down'].includes(fit) ? fit : undefined,
+        naturalRatio: source?.naturalHeight
+          ? source.naturalWidth / source.naturalHeight
+          : undefined,
+      });
+    }
+    return { nodes, wide: document.documentElement.scrollWidth };
+  });
+  if (result && narrow) {
+    // The original raster, layout assertions and diagnostics are already frozen.
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.waitForTimeout(60);
+    result.narrow = await page.evaluate(() =>
+      innerWidth === 320 ? document.documentElement.scrollWidth : undefined,
+    );
+  }
+  return result;
+}

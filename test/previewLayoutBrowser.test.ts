@@ -218,3 +218,22 @@ test(
     ]);
   },
 );
+
+test(
+  'real Chromium: read computed style once per unique visible node and probe narrow width after capture',
+  { skip: !browser },
+  async () => {
+    const result = await capture(
+      '<div data-node-id="1:2" style="font-size:18px;line-height:24px;width:355px;border:1px dashed">private text</div><span data-node-id="a">x</span><span data-node-id="a">y</span><span hidden data-node-id="b">z</span>',
+    );
+    const { visualProbeSchema } = await import('../src/functions/d2c/preview/interaction');
+    const data = visualProbeSchema.parse((result as Capture & { visual: unknown }).visual);
+    assert.equal(result.width, 375);
+    assert.equal(data.wide, 375);
+    assert.equal(data.narrow, 357);
+    assert.equal(data.nodes.length, 1);
+    assert.equal(data.nodes[0].stroke, 'dashed');
+    assert.equal(data.nodes[0].fontSize, 18);
+    assert.ok(!JSON.stringify(data).includes('private'));
+  },
+);

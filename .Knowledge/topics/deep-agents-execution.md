@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 89
+revision: 90
 summary: "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -472,3 +472,10 @@ H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样�
 - 规则中心由 rules/catalog.ts 合并冻结模板的 R、RN 编号、基础布局实测和 src/shared/executionRules.ts 的平台检查与自动处理。后者按适用端提供给审核模型。规则目录和真实执行位置须同时维护，新增项需验证对应的检查报告、切图清单、成功写入或实测证据。
 - rules/record.ts 将检查和自动处理分别汇总到 d2c_rule_event。跳过、未测到不计检查。自动处理按轮次和规则对同一设计节点或文件去重，使用 matched，独立于违规和纠错提炼。读取历史缓存本身不产生应用记录。
 - 规则中心按有权访问的空间聚合近 30 天的记录，可按端查看。本次规则使用每轮汇总计数，单条规则最多显示 32 份脱敏明细。历史缺失证据不回填。验证见 test/executionRules.test.ts 和 test/blockRuleScope.test.ts。
+
+## 规则业务分类与预览实测
+
+- 规则中心按业务分类、执行类型、来源、端和范围交叉筛选。业务分类为 UI 视觉还原、代码质量与内容结构、图片资源管理、工程合并与交付、平台执行保障。分类由 rules/catalog.ts 分配，执行类型仍为硬规则、软规则、自动处理。学习规则继承所复核规则的分类，视觉纠错候选归入 UI 视觉还原。
+- src/shared/executionRules.ts 的 visualChecks 登记八项软规则。预览通过 preview-browser/layout.mjs 在截图完成后采集唯一可见节点的样式和几何值，最多 96 个。规则检查复用设计缓存，按 375 px 基准核对排版、相邻间距与对齐、视觉效果、统一描边、图片缩放及多行换行。缺少对应关系或实测依据的属性跳过。
+- 整页预览在原始截图完成后测量 320 px 窄屏，两种宽度下横向溢出超过 3 px 时提示。局部双栏截图按相同节点取样，RGB 平均绝对差超过 24 的采样点占比超过 15% 时提示。交互过程、资源缺失、截图不完整及重复使用已缓存的截图不新增检查。旧截图服务不提供样式及窄屏数据时，只使用已有的局部双栏对比证据。
+- rules/visual.ts 生成实际证据，rules/record.ts 按规则和轮次记录检查与告警，偏差不阻断交付。预览工具最多反馈 8 条偏差。测试见 test/visualRules.test.ts 和 test/previewLayoutBrowser.test.ts。

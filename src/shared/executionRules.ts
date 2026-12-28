@@ -76,6 +76,28 @@ export const strategies = {
   'H5-SYNC': ['区块修改同步页面', '可确认对应关系时，将区块修改和页面副本一起保存。', 'h5'],
 } as const satisfies Record<string, Definition>;
 
+/** 仅在预览有实测依据时记录，偏差作为提示。 */
+export const visualChecks = {
+  'UI-TYPE': ['文字排版', '按画板宽度换算字号、行高和字间距，核对字重。忽略混合样式和自动行高。'],
+  'UI-SPACING': [
+    '元素间距与对齐',
+    '在水平或垂直自动布局中核对相邻元素的间距和交叉轴偏移，容差 3 px。',
+  ],
+  'UI-EFFECT': [
+    '阴影、模糊与透明度',
+    '核对代码绘制图层的阴影、模糊效果是否存在，以及不透明度和混合模式。',
+  ],
+  'UI-STROKE': ['边框与描边', '核对矩形的统一描边宽度和实线、虚线样式。'],
+  'UI-IMAGE-FIT': ['图片裁剪与缩放', '核对直接使用原图时的填满裁剪和等比完整展示模式。'],
+  'UI-WRAP': ['多行换行与截断', '核对设计指定的最大行数、省略处理与多行文本的换行能力。'],
+  'UI-RESPONSIVE': ['窄屏自适应', '分别测量 375 px 和 320 px 视口下的页面横向溢出，容差 3 px。'],
+  'UI-REGION': [
+    '局部截图差异',
+    '对比同一节点的局部设计图与运行截图。RGB 平均差超过 24 的采样点占比超过 15% 时提示复核。',
+  ],
+} as const satisfies Record<string, Definition>;
+export type VisualId = keyof typeof visualChecks;
+
 export type CheckId = keyof typeof checks;
 export type StrategyId = keyof typeof strategies;
 export function applies(definition: Definition, target: RuleTarget) {
@@ -84,5 +106,6 @@ export function applies(definition: Definition, target: RuleTarget) {
 
 export function executionName(id: string) {
   if (Object.hasOwn(strategies, id)) return strategies[id as StrategyId][0];
+  if (Object.hasOwn(visualChecks, id)) return visualChecks[id as VisualId][0];
   if (Object.hasOwn(checks, id)) return checks[id as CheckId][0];
 }

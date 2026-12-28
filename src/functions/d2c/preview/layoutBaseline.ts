@@ -84,13 +84,13 @@ export function layoutChecksFromCache(value: Node, rootId: string): PreviewLayou
 }
 
 /** Read only an existing canonical cache path; cache gaps fall back to explicit assertions. */
-export async function cachedLayoutChecks(workspace: string, figmaUrl: string | null) {
-  if (!figmaUrl) return [];
+export async function cachedDesignTree(workspace: string, figmaUrl: string | null) {
+  if (!figmaUrl) return;
   try {
     const url = new URL(figmaUrl);
     const key = url.pathname.match(/^\/(?:design|file)\/([A-Za-z0-9]+)\//)?.[1];
     const id = url.searchParams.get('node-id')?.replace(/-/g, ':');
-    if (!key || !id || !/^\d+:\d+$/.test(id)) return [];
+    if (!key || !id || !/^\d+:\d+$/.test(id)) return;
     const filename = path.join(
       workspace,
       '.d2c-cache',
@@ -98,11 +98,15 @@ export async function cachedLayoutChecks(workspace: string, figmaUrl: string | n
       'nodes',
       `${id.replace(':', '_')}.json`,
     );
-    if ((await fs.stat(filename)).size > 16 * 1024 * 1024) return [];
-    return layoutChecksFromCache(JSON.parse(await fs.readFile(filename, 'utf8')), id);
+    if ((await fs.stat(filename)).size > 16 * 1024 * 1024) return;
+    return { value: JSON.parse(await fs.readFile(filename, 'utf8')) as Node, id };
   } catch (error) {
-    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
-      return [];
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
+}
+
+export async function cachedLayoutChecks(workspace: string, figmaUrl: string | null) {
+  const tree = await cachedDesignTree(workspace, figmaUrl);
+  return tree ? layoutChecksFromCache(tree.value, tree.id) : [];
 }

@@ -1,8 +1,29 @@
-import { checks, strategies, applies } from '../../../shared/executionRules';
+import { checks, strategies, visualChecks, applies } from '../../../shared/executionRules';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { RuleEntry, RuleMetric } from '../../../shared/ruleCenter';
+
+/** 按业务用途归类，执行类型与适用端独立维护。 */
+function category(id: string): RuleEntry['category'] {
+  if (['R12', 'R15', 'RN01', 'RN04', 'R16', 'R21', 'SLICE-COVERAGE'].includes(id))
+    return 'structure';
+  if (
+    [
+      'IMG-reconcile',
+      'INVALID_ASSET_URL',
+      'SLICE-PARENT',
+      'SLICE-SHARE',
+      'SLICE-FALLBACK',
+      'NATIVE-IMAGE-URL',
+    ].includes(id)
+  )
+    return 'assets';
+  if (['H5-BLOCK-DEPENDENCY', 'DELIVERY-SOURCE', 'H5-STYLES', 'H5-SYNC'].includes(id))
+    return 'delivery';
+  if (id.startsWith('GATE-') || id === 'RULES_REPORT_INVALID') return 'reliability';
+  return 'visual';
+}
 
 export const semantic: Record<string, RegExp> = {
   R07: /多层填充|渐变|叠色/,
@@ -48,7 +69,7 @@ export const metricKeys = Object.keys(metrics) as RuleMetric[];
 
 /** 自动审核使用与规则中心相同的适用端，避免重复提炼已有能力。 */
 export function runtimeRuleIndex(target: import('../../../shared/ruleCenter').RuleTarget) {
-  return Object.entries({ ...checks, ...strategies })
+  return Object.entries({ ...checks, ...strategies, ...visualChecks })
     .filter(([, d]) => applies(d, target))
     .map(([id, [name]]) => id + ' ' + name)
     .join('\n');
@@ -70,6 +91,7 @@ export async function readCatalog(root: string) {
       const kind = classification.includes('软') ? 'soft' : 'hard';
       const entry: RuleEntry = entries.get(id) ?? {
         id,
+        category: category(id),
         name: title,
         kind,
         source: 'builtin',
@@ -96,6 +118,7 @@ export async function readCatalog(root: string) {
     const text = '在预览中测量' + metrics[metric] + '与设计预期的偏差。需要唯一可见的目标元素。';
     entries.set(id, {
       id,
+      category: category(id),
       name: '实测' + metrics[metric],
       kind: 'hard',
       source: 'builtin',
@@ -107,6 +130,7 @@ export async function readCatalog(root: string) {
   }
   for (const [kind, definitions] of [
     ['hard', checks],
+    ['soft', visualChecks],
     ['automatic', strategies],
   ] as const) {
     for (const [id, definition] of Object.entries(definitions)) {
@@ -115,6 +139,7 @@ export async function readCatalog(root: string) {
         if (applies(definition, target)) descriptions[target] = definition[1];
       entries.set(id, {
         id,
+        category: category(id),
         name: definition[0],
         descriptions,
         source: 'builtin',
@@ -124,7 +149,9 @@ export async function readCatalog(root: string) {
         action:
           kind === 'automatic'
             ? '按本轮实际采用的节点或文件去重统计，命中表示自动处理。'
-            : '记录实际检查结果，违规或告警计为命中。',
+            : kind === 'soft'
+              ? '预览实测有偏差时提示复核，不阻断交付。未测量时不计数。'
+              : '记录实际检查结果，违规或告警计为命中。',
       });
     }
   }

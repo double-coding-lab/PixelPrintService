@@ -1,7 +1,17 @@
 export type RuleStatus = 'pending' | 'observe' | 'enabled' | 'disabled';
 export type RuleTarget = 'h5' | 'rn';
 export type RuleMetric = 'centerX' | 'centerY' | 'width' | 'height';
+export const ruleCategories = {
+  visual: 'UI 视觉还原',
+  structure: '代码质量与内容结构',
+  assets: '图片资源管理',
+  delivery: '工程合并与交付',
+  reliability: '平台执行保障',
+} as const;
+export type RuleCategory = keyof typeof ruleCategories;
+
 export type RuleEntry = {
+  category: RuleCategory;
   id: string;
   name: string;
   source: 'builtin' | 'learned';
@@ -33,6 +43,7 @@ export type RuleEvidence = {
     | 'reviewed'
     | 'unmeasured';
   node?: string;
+  detail?: string;
   constraint?: string;
   expected?: number;
   actual?: number;
