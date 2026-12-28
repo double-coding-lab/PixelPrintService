@@ -123,7 +123,7 @@ const networkPrelude = createScriptNetworkPrelude();
 export async function createGenerationTools(input: {
   ruleRecord?: Pick<
     ReturnType<typeof import('../rules/record').ruleRecorder>,
-    'report' | 'review' | 'match' | 'check' | 'slices'
+    'report' | 'review' | 'match' | 'check' | 'slices' | 'timing'
   >;
   restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle' | 'missingImages'>;
   assetUrls?: () => Record<string, string>;
@@ -2877,7 +2877,12 @@ export async function createGenerationTools(input: {
     figma: (...[command, args, scope]: Parameters<GenerationTools['figma']>) =>
       runScriptAction(() => tools.figma(command, args, scope)),
     rules: (...[relative, mode, scope]: Parameters<GenerationTools['rules']>) =>
-      runScriptAction(() => tools.rules(relative, mode, scope)),
+      runScriptAction(() => {
+        const run = () => tools.rules(relative, mode, scope);
+        return input.ruleRecord
+          ? input.ruleRecord.timing.measure(mode === 'merge' ? 'merge' : 'block', run)
+          : run();
+      }),
     slices: (...[slug, options]: Parameters<GenerationTools['slices']>) =>
       runScriptAction(() => tools.slices(slug, options)),
   };

@@ -186,8 +186,9 @@ export async function collectLayout(frame, checks) {
 }
 
 /** 在固定截图完成后测量唯一节点。仅返回样式枚举和数字，不采集页面文本、链接或 HTML。 */
-export async function collectVisual(page, narrow) {
-  const result = await page.evaluate(() => {
+export async function collectVisual(page, narrow, scope) {
+  const start = performance.now();
+  const result = await page.evaluate((scope) => {
     const elements = document.querySelectorAll('[data-node-id]');
     if (innerWidth !== 375 || elements.length > 5000) return;
     const unique = new Map();
@@ -195,11 +196,18 @@ export async function collectVisual(page, narrow) {
       const id = el.getAttribute('data-node-id');
       if (/^[\w:;./-]{1,80}$/.test(id)) unique.set(id, unique.has(id) ? null : el);
     }
+    const target = scope ? unique.get(scope) : undefined;
+    if (scope && !target) return;
     const nodes = [];
     const px = (v) => (v.endsWith('px') ? parseFloat(v) : undefined);
     for (const [id, el] of unique) {
       if (nodes.length >= 96) break;
-      if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      if (
+        !el ||
+        (target && !target.contains(el)) ||
+        !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      )
+        continue;
       const { x, y, width, height } = el.getBoundingClientRect();
       if (!width || !height || x + width <= 0 || x >= innerWidth || y + height <= 0) continue;
       const s = getComputedStyle(el);
@@ -247,14 +255,17 @@ export async function collectVisual(page, narrow) {
       });
     }
     return { nodes, wide: document.documentElement.scrollWidth };
-  });
-  if (result && narrow) {
+  }, scope);
+  if (result) result.probeMs = performance.now() - start;
+  if (result && narrow && !scope) {
+    const began = performance.now();
     // The original raster, layout assertions and diagnostics are already frozen.
     await page.setViewportSize({ width: 320, height: 900 });
     await page.waitForTimeout(60);
     result.narrow = await page.evaluate(() =>
       innerWidth === 320 ? document.documentElement.scrollWidth : undefined,
     );
+    if (result.narrow !== undefined) result.narrowMs = performance.now() - began;
   }
   return result;
 }

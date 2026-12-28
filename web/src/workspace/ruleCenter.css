@@ -29,7 +29,7 @@
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 12px;
-  margin: 20px 0;
+  margin: 10px 0 18px;
 }
 .rc-counts button,
 .rc-surface {
@@ -38,7 +38,7 @@
   border-radius: 12px;
 }
 .rc-counts button {
-  padding: 16px 20px;
+  padding: 14px 16px;
   text-align: left;
   color: #59657c;
   cursor: pointer;
@@ -56,7 +56,52 @@
   margin-top: 8px;
   line-height: 1.15;
 }
-.rc-counts i,
+.rc-category-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+.rc-category-head h2 {
+  font-size: 15px;
+  margin: 0;
+  color: #253049;
+}
+.rule-center .rc-category-head button {
+  background: transparent;
+  color: #586580;
+  border: 0;
+  cursor: pointer;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.rule-center .rc-category-head button:is([aria-pressed='true'], :hover) {
+  color: #245bdc;
+  background: #eaf1ff;
+  border-radius: 6px;
+}
+.rc-counts .icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #3766da;
+}
+.rc-counts button:nth-child(2) .icon {
+  color: #7657c4;
+}
+.rc-counts button:nth-child(3) .icon {
+  color: #078563;
+}
+.rc-counts button:nth-child(4) .icon {
+  color: #b26813;
+}
+.rc-counts button:nth-child(5) .icon {
+  color: #40758e;
+}
+.rc-costs {
+  font-variant-numeric: tabular-nums;
+}
+
 .rc-state:before {
   content: '';
   display: inline-block;
@@ -271,9 +316,7 @@
   .rc-counts b {
     font-size: 20px;
   }
-  .rc-counts i {
-    display: none;
-  }
+
   .rc-surface {
     padding: 0 10px;
   }
@@ -303,8 +346,32 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 @media (max-width: 760px) {
+  .rule-center .rc-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
   .rule-center .rc-counts button {
-    padding: 10px 0;
+    padding: 10px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    white-space: normal;
+    text-align: left;
+  }
+  .rc-counts button span {
+    gap: 4px;
+  }
+  .rc-counts b {
+    margin: 0;
+    font-size: 16px;
+  }
+  .rc-counts button:last-child {
+    grid-column: 1/-1;
+  }
+  .rc-counts .icon {
+    width: 14px;
+    height: 14px;
   }
   .rule-center .rc-tabs button {
     gap: 4px;

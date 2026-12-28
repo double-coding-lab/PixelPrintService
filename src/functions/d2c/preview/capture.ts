@@ -405,6 +405,7 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
 }
 
 export interface PreviewCaptureInput {
+  visualNodeId?: string;
   region?: import('./editRegion').EditRegion;
   fontFaces?: readonly FontFace[];
   files: Array<{ path: string; content: Buffer; mimeType: string }>;
@@ -484,7 +485,7 @@ async function runCapture(
     if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
     const region = input.region;
     const { fullPage, ...options } = inspection.data;
-    const attempt = async (local: boolean) => {
+    const attempt = async (local: boolean, scoped = true) => {
       const payload = JSON.stringify({
         assets: cdn.assets,
         fontUrls: fonts.assets.map((asset) => asset.url),
@@ -493,6 +494,9 @@ async function runCapture(
           : {
               inspection: {
                 ...options,
+                ...(scoped && input.visualNodeId && !local
+                  ? { visualNodeId: input.visualNodeId }
+                  : {}),
                 ...(local && region
                   ? { comparison: { ...region, image: region.image.toString('base64') } }
                   : {}),
@@ -513,16 +517,17 @@ async function runCapture(
     };
     const local = !!region && !fullPage && !options.focusSelector && width === 375;
     const result = await attempt(local).catch((error) => {
-      // Old isolated renderers reject the optional comparison field.
+      // Older renderers may reject either optional field. Keep server-side scope on fallback.
       if (
-        !local ||
         controller.signal.aborted ||
         !(error instanceof PreviewCaptureError) ||
-        error.cleanupFailed ||
-        !['PREVIEW_CAPTURE_INVALID_INPUT', 'PREVIEW_CAPTURE_FAILED'].includes(error.reason)
+        error.cleanupFailed
       )
         throw error;
-      return attempt(false);
+      const unsupported =
+        error.reason === 'PREVIEW_CAPTURE_INVALID_INPUT' && (local || input.visualNodeId);
+      if (!unsupported && !(local && error.reason === 'PREVIEW_CAPTURE_FAILED')) throw error;
+      return attempt(false, false);
     });
     if (input.inspection !== undefined) {
       const actions = inspection.data.actions ?? [];

@@ -264,3 +264,39 @@ test(
     assert.ok(!JSON.stringify(events).includes('Example'));
   },
 );
+
+test(
+  'Chromium: 单独指定视觉范围时跳过窄屏，只测量目标和子节点，旁支不消耗测量名额',
+  { skip: process.env.PREVIEW_CAPTURE_LOCAL_TEST !== '1' },
+  async () => {
+    const { runLocalPreviewCapture } = await import('../src/functions/d2c/preview/capture');
+    const siblings = Array.from(
+      { length: 100 },
+      (_, i) => '<span data-node-id="2:' + i + '">a</span>',
+    ).join('');
+    const result = await runLocalPreviewCapture({
+      target: 'h5',
+      signal: new AbortController().signal,
+      inspection: {},
+      visualNodeId: '1:2',
+      files: [
+        {
+          path: 'index.html',
+          mimeType: 'text/html',
+          content: Buffer.from(
+            '<!doctype html>' +
+              siblings +
+              '<section data-node-id="1:2"><span data-node-id="1:3">target</span></section>',
+          ),
+        },
+      ],
+    });
+    assert.deepEqual(
+      result.visual?.nodes.map((n) => n.id),
+      ['1:2', '1:3'],
+    );
+    assert.ok((result.visual?.probeMs ?? -1) >= 0);
+    assert.equal(result.visual?.narrow, undefined);
+    assert.equal(result.visual?.narrowMs, undefined);
+  },
+);

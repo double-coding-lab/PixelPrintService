@@ -148,6 +148,13 @@ try {
   const input = await readInput();
   const comparison = input.inspection?.comparison;
   if (comparison) delete input.inspection.comparison;
+  const visualNodeId = comparison?.nodeId ?? input.inspection?.visualNodeId;
+  if (
+    visualNodeId !== undefined &&
+    (typeof visualNodeId !== 'string' || !/^[\w:;/-]{1,200}$/.test(visualNodeId))
+  )
+    throw new Error('PREVIEW_CAPTURE_INVALID_INPUT');
+  if (input.inspection) delete input.inspection.visualNodeId;
   if (input.inspection !== undefined && !validInspection(input.inspection))
     throw new Error('PREVIEW_CAPTURE_INVALID_INPUT');
   const assetBase = new URL(input.assetBase);
@@ -698,7 +705,7 @@ try {
     !input.inspection?.actions?.length &&
     !diagnostics.length &&
     !missingAssets.length
-      ? await collectVisual(page, !pair && !truncated).catch(() => undefined)
+      ? await collectVisual(page, !visualNodeId && !truncated, visualNodeId).catch(() => undefined)
       : undefined;
   process.stdout.write(
     JSON.stringify({

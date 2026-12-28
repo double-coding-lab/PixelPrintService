@@ -50,8 +50,24 @@ export type RuleEvidence = {
   revision?: string;
 };
 export type RuleDirectory = { rules: RuleEntry[]; unavailable: boolean };
+export const ruleStages = {
+  block: '区块规则检查',
+  merge: '页面合并检查',
+  baseline: '布局基准读取',
+  layout: '浏览器布局检查',
+  probe: '视觉样式采集',
+  narrow: '窄屏测量',
+  visual: '设计与预览比对',
+  review: '后台误报复核',
+} as const;
+export type RuleStage = keyof typeof ruleStages;
+export type RuleCosts = {
+  stages: Partial<Record<RuleStage, { calls: number; totalMs: number; maxMs: number }>>;
+  limited: number;
+};
 export type RuleRun = {
   learning?: {
+    costs?: RuleCosts;
     audits?: string[];
     reason: string;
     rules: string[];

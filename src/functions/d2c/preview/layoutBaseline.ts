@@ -22,7 +22,11 @@ type Node = {
 };
 
 /** Reuse one cached root; bounded traversal never requests Figma or invents missing geometry. */
-export function layoutChecksFromCache(value: Node, rootId: string): PreviewLayoutCheck[] {
+export function layoutChecksFromCache(
+  value: Node,
+  rootId: string,
+  focus?: string,
+): PreviewLayoutCheck[] {
   let root: Node | undefined;
   const pending = [value];
   for (let count = 0; pending.length && count < 2000; count++) {
@@ -42,12 +46,15 @@ export function layoutChecksFromCache(value: Node, rootId: string): PreviewLayou
   if (!root || !box || !(box.width > 0) || !Number.isFinite(box.width)) return [];
   const ratio = 375 / box.width;
   const checks: PreviewLayoutCheck[] = [];
-  const queue: Array<{ node: Node; parent?: Node }> = [{ node: root }];
+  const queue: Array<{ node: Node; parent?: Node; inside: boolean }> = [
+    { node: root, inside: !focus },
+  ];
   for (let count = 0; queue.length && count < 2000 && checks.length < 32; count++) {
-    const { node, parent } = queue.shift()!;
+    const { node, parent, inside } = queue.shift()!;
+    const active = inside || node.id === focus;
     if (node.visible === false || /^(?:bg|img|x)(?:-|$)/.test(node.name ?? '')) continue;
     const b = node.absoluteBoundingBox;
-    if (b && node.id && /^[\d:;]+$/.test(node.id)) {
+    if (active && b && node.id && /^[\d:;]+$/.test(node.id)) {
       const check: PreviewLayoutCheck = { selector: `[data-node-id="${node.id}"]`, tolerance: 3 };
       // FILL/HUG and text dimensions remain layout-driven; measure only explicit FIXED axes.
       if (node.type !== 'TEXT') {
@@ -78,7 +85,8 @@ export function layoutChecksFromCache(value: Node, rootId: string): PreviewLayou
       const valid = previewLayoutCheckSchema.safeParse(check);
       if (valid.success) checks.push(valid.data);
     }
-    for (const child of node.children ?? []) queue.push({ node: child, parent: node });
+    for (const child of node.children ?? [])
+      queue.push({ node: child, parent: node, inside: active });
   }
   return checks;
 }
@@ -106,7 +114,11 @@ export async function cachedDesignTree(workspace: string, figmaUrl: string | nul
   }
 }
 
-export async function cachedLayoutChecks(workspace: string, figmaUrl: string | null) {
+export async function cachedLayoutChecks(
+  workspace: string,
+  figmaUrl: string | null,
+  focus?: string,
+) {
   const tree = await cachedDesignTree(workspace, figmaUrl);
-  return tree ? layoutChecksFromCache(tree.value, tree.id) : [];
+  return tree ? layoutChecksFromCache(tree.value, tree.id, focus) : [];
 }

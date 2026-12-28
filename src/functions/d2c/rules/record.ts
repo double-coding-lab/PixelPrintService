@@ -5,6 +5,7 @@ import {
   type StrategyId,
   type CheckId,
 } from '../../../shared/executionRules';
+import { rulePerformance } from './performance';
 import type { PaintPlan } from '../run/designPaint';
 import { createHash } from 'node:crypto';
 import { QueryTypes, type Sequelize } from 'sequelize';
@@ -74,6 +75,7 @@ export function ruleRecorder(
   run: Run,
   review?: ReturnType<typeof import('./hitReview').createHitReview>,
 ) {
+  const timing = rulePerformance();
   const groups = new Map<string, { checks: number; hits: number; events: RuleEvidence[] }>();
   const active = new Map<string, Candidate>();
   const hints: { text: string; id: string; revision: string }[] = [];
@@ -118,6 +120,7 @@ export function ruleRecorder(
   }
   return {
     groups,
+    timing,
     visual(events: import('./visual').VisualEvent[]) {
       for (const event of events) add({ ...event, node: node(event.node) });
     },
@@ -425,12 +428,15 @@ export function ruleRecorder(
         }
         if (review && options?.judge) {
           try {
-            const results = await review.finish(options.judge, (e) =>
-              autoReview(db, run.scope, e.id, undefined, {
-                runId: run.runId,
-                actor: account,
-                revision: Number(e.revision),
-              }),
+            const judge = options.judge;
+            const results = await review.finish(
+              (items) => timing.measure('review', () => judge(items)),
+              (e) =>
+                autoReview(db, run.scope, e.id, undefined, {
+                  runId: run.runId,
+                  actor: account,
+                  revision: Number(e.revision),
+                }),
             );
             if (results.length) (log.audits ??= []).push(...results);
           } catch {
@@ -616,6 +622,8 @@ export function ruleRecorder(
       } catch {
         errors(log.reason);
       } finally {
+        if (Object.keys(timing.costs.stages).length || timing.costs.limited)
+          log.costs = timing.costs;
         try {
           await db.query(
             "INSERT INTO d2c_rule_event (runId,sessionId,scopeKey,ruleId,target,resource,design,checks,hits,evidence) VALUES (:runId,:sessionId,:scope,'learning',:target,:resource,:design,0,0,:log) ON DUPLICATE KEY UPDATE evidence=VALUES(evidence)",

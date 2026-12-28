@@ -292,10 +292,17 @@ export async function executeGenerationRun(input: {
         signal,
         assertLease,
         requireWholePage: !editing,
-        editRegion: regions ? (entry) => regions.resolve(feedback, entry) : undefined,
+        timing: record.timing,
+        editScope: regions ? (entry) => regions.scope(feedback, entry) : undefined,
+        editRegion: regions ? (entry, id) => regions.resolve(feedback, entry, id) : undefined,
         onLayout: record.layout,
-        onVisual: async (capture) => {
-          const events = await visualEvidence(capture, restored.workspace, snapshot.figmaUrl);
+        onVisual: async (capture, focus) => {
+          const events = await visualEvidence(
+            capture,
+            restored.workspace,
+            snapshot.figmaUrl,
+            focus,
+          );
           record.visual(events);
           return events;
         },
@@ -305,10 +312,12 @@ export async function executeGenerationRun(input: {
             ? undefined
             : !editing
               ? () => cachedLayoutChecks(restored.workspace, snapshot.figmaUrl)
-              : async () => {
+              : async (focus) => {
                   if (!record.enabled()) return [];
                   return record.select(
-                    await cachedLayoutChecks(restored.workspace, snapshot.figmaUrl).catch(() => []),
+                    await cachedLayoutChecks(restored.workspace, snapshot.figmaUrl, focus).catch(
+                      () => [],
+                    ),
                   );
                 },
         saveCapture: (value) => boundary('STORAGE_FAILED', 'storage', () => saveScreenshot(value)),

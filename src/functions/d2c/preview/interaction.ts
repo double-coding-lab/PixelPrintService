@@ -334,6 +334,8 @@ export const visualProbeSchema = z
   .object({
     wide: measurement.positive(),
     narrow: measurement.positive().optional(),
+    probeMs: measurement.nonnegative().optional(),
+    narrowMs: measurement.nonnegative().optional(),
     nodes: z
       .array(
         z

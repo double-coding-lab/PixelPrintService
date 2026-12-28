@@ -274,15 +274,16 @@ export async function visualEvidence(
   c: PreviewCaptureResult,
   workspace: string,
   url: string | null,
+  focus = c.coverage?.comparison?.nodeId,
 ) {
   const events: VisualEvent[] = [];
   if (c.truncated || c.errors.length || c.missingAssets.length || c.interaction?.passed === false)
     return events;
-  const pair = inspectPair(c);
+  const pair = !focus || focus === c.coverage?.comparison?.nodeId ? inspectPair(c) : undefined;
   if (pair) events.push(pair);
   const probe = c.visual;
   if (!probe) return events;
-  if (!c.coverage?.comparison && probe.narrow !== undefined) {
+  if (!focus && !c.coverage?.comparison && probe.narrow !== undefined) {
     const delta = Math.max(0, probe.wide - 375, probe.narrow - 320);
     events.push({
       id: 'UI-RESPONSIVE',
@@ -294,7 +295,7 @@ export async function visualEvidence(
   }
   if (probe.nodes.length) {
     const tree = await cachedDesignTree(workspace, url).catch(() => undefined);
-    if (tree) events.push(...inspectDesign(tree, probe, c.coverage?.comparison?.nodeId));
+    if (tree) events.push(...inspectDesign(tree, probe, focus));
   }
   return events;
 }

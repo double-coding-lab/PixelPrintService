@@ -575,3 +575,51 @@ test('最终截图后仅更新说明不触发重验，源码图片字体变动�
   }
   await inspection.close();
 });
+
+test('没有设计截图时保留节点范围，命中缓存不重发纠偏，显式整页检查独立执行', async () => {
+  const { rulePerformance } = await import('../src/functions/d2c/rules/performance');
+  const timing = rulePerformance();
+  const captures: Array<string | undefined> = [],
+    baselines: Array<string | undefined> = [],
+    compared: Array<string | undefined> = [];
+  const inspection = createPreviewInspection({
+    service: service(),
+    eid: 'e',
+    sessionId: 's',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    timing,
+    editScope: () => '1:2',
+    layoutChecks: async (id) => {
+      baselines.push(id);
+      return [];
+    },
+    capture: async (input) => {
+      captures.push(input.visualNodeId);
+      return {
+        image: Buffer.from('png'),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        errors: [],
+        missingAssets: [],
+        truncated: false,
+      };
+    },
+    onVisual: async (_capture, id) => {
+      compared.push(id);
+      return [{ id: 'UI-TYPE', node: '1:2', result: 'warning' }];
+    },
+  });
+  inspection.changed();
+  assert.equal(JSON.parse(await inspection.tools.inspect()).visualWarnings.length, 1);
+  assert.equal(JSON.parse(await inspection.tools.inspect()).visualWarnings, undefined);
+  assert.equal(timing.costs.limited, 1);
+  await inspection.tools.inspect(undefined, { fullPage: true });
+  assert.deepEqual(captures, ['1:2', undefined]);
+  assert.deepEqual(compared, captures);
+  assert.equal(baselines[0], '1:2');
+  assert.equal(baselines.at(-1), undefined);
+  assert.equal(timing.costs.stages.visual?.calls, 2);
+  await inspection.close();
+});

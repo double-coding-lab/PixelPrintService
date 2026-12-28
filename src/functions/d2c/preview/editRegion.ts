@@ -274,19 +274,28 @@ export function editRegionTracker(
 ) {
   const files = new Map(originals.filter((f) => !!f.content).map((f) => [f.path, f.content!]));
   const changes = new Map<string, string>();
+  /** 源码定位与设计截图是否可用相互独立。 */
+  function scope(request: string, entry: string) {
+    if (!address || request.length >= 1500) return;
+    try {
+      for (const name of changes.keys())
+        if (!name.startsWith(path.posix.dirname(entry) + '/')) return;
+      return editNode(files, changes, request);
+    } catch {
+      return;
+    }
+  }
   return {
     track(path: string, content: string) {
       if (!participates({ path, kind: 'source' }) || /\/rule-hits\.json$/.test(path)) return;
       if (files.get(path) === content) changes.delete(path);
       else changes.set(path, content);
     },
-    async resolve(request: string, entry: string) {
-      if (!address || request.length >= 1500) return;
+    scope,
+    async resolve(request: string, entry: string, id = scope(request, entry)) {
+      if (!address || !id) return;
       try {
-        for (const name of changes.keys())
-          if (!name.startsWith(path.posix.dirname(entry) + '/')) return;
-        const id = editNode(files, changes, request);
-        if (id) return await region(workspace, address, id);
+        return await region(workspace, address, id);
       } catch {
         /* 缓存或解析失败时继续使用整页验证。 */
       }

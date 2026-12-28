@@ -1,3 +1,4 @@
+import { rulePerformance, visualFeedback } from '../rules/performance';
 import { participates } from './sourcePaths';
 import { defaultFontFaces, fontFacesSchema } from '@/config/fontFaces';
 import { previewCaptureFingerprint, previewCaptureRevision } from './fingerprint';
@@ -26,15 +27,23 @@ export function createPreviewInspection(input: {
   signal: AbortSignal;
   assertLease: () => Promise<void>;
   capture?: typeof runPreviewCapture;
-  layoutChecks?: () => Promise<PreviewLayoutCheck[]>;
-  onVisual?: (capture: PreviewCaptureResult) => Promise<import('../rules/visual').VisualEvent[]>;
+  timing?: ReturnType<typeof rulePerformance>;
+  editScope?: (entry: string) => string | undefined;
+  layoutChecks?: (focus?: string) => Promise<PreviewLayoutCheck[]>;
+  onVisual?: (
+    capture: PreviewCaptureResult,
+    focus?: string,
+  ) => Promise<import('../rules/visual').VisualEvent[]>;
   onEvidence?: (capture: PreviewCaptureResult, revision: number) => Promise<void>;
   onLayout?: (
     layout: NonNullable<PreviewCaptureResult['layout']>,
     checks: PreviewLayoutCheck[],
   ) => void;
   requireWholePage?: boolean;
-  editRegion?: (entry: string) => Promise<import('./editRegion').EditRegion | undefined>;
+  editRegion?: (
+    entry: string,
+    id?: string,
+  ) => Promise<import('./editRegion').EditRegion | undefined>;
   saveCapture?: (value: {
     previewId: string;
     fileRevision: number;
@@ -43,6 +52,8 @@ export function createPreviewInspection(input: {
     inspectionKey?: string;
   }) => Promise<{ imageRef: string; image: AgentImage }>;
 }) {
+  const timing = input.timing ?? rulePerformance();
+  const filterFeedback = visualFeedback();
   let dirty = false;
   let changeCount = 0;
   let lastPass:
@@ -284,9 +295,39 @@ export function createPreviewInspection(input: {
         const explicit = previewInspectionOptionsSchema.parse(options);
         // An explicit page check must not reuse a previous focused viewport.
         if (explicit.fullPage) delete explicit.focusSelector;
+        const generation = changeCount;
+        const result = await ready(entryPath);
+        if (generation === changeCount) {
+          dirty = false;
+          if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
+        }
+        if (!result.ok) {
+          if ('entryPath' in result) failedInspectionEntry = result.entryPath;
+          return JSON.stringify(result);
+        }
+        const preview = result.preview;
+        const fileRevision = preview.validatedFileRevision ?? preview.fileRevision;
+        if (fileRevision === null) throw new Error('会话预览缺少源码修订');
+        const fontFaces = fontFacesSchema.parse(
+          input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
+        );
+        const local =
+          generation &&
+          !input.requireWholePage &&
+          !explicit.fullPage &&
+          !explicit.focusSelector &&
+          !explicit.actions?.length;
+        const scopedId = local ? input.editScope?.(preview.entryPath) : undefined;
+        const region =
+          local && (!input.editScope || scopedId)
+            ? await input.editRegion?.(preview.entryPath, scopedId)
+            : undefined;
+        const focus = region?.nodeId ?? scopedId;
         const baseline =
           !explicit.actions?.length && !explicit.focusSelector
-            ? ((await input.layoutChecks?.()) ?? [])
+            ? input.layoutChecks
+              ? await timing.measure('baseline', () => input.layoutChecks!(focus))
+              : []
             : [];
         const inspection = previewInspectionOptionsSchema.parse({
           ...explicit,
@@ -304,26 +345,6 @@ export function createPreviewInspection(input: {
         });
         if (!inspection.actions?.length) delete inspection.actions;
         if (!inspection.layoutChecks?.length) delete inspection.layoutChecks;
-        const generation = changeCount;
-        const result = await ready(entryPath);
-        if (generation === changeCount) {
-          dirty = false;
-          if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
-        }
-        if (!result.ok) {
-          if ('entryPath' in result) failedInspectionEntry = result.entryPath;
-          return JSON.stringify(result);
-        }
-        const preview = result.preview;
-        const fileRevision = preview.validatedFileRevision ?? preview.fileRevision;
-        if (fileRevision === null) throw new Error('会话预览缺少源码修订');
-        const fontFaces = fontFacesSchema.parse(
-          input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
-        );
-        const region =
-          generation && !input.requireWholePage && !explicit.fullPage && !explicit.focusSelector
-            ? await input.editRegion?.(preview.entryPath)
-            : undefined;
         const revision = await previewCaptureRevision();
         async function readInputs(mode: 'files' | 'manifest') {
           const bundle = await input.service.captureInputs(input.userId, preview.previewId, mode);
@@ -344,7 +365,9 @@ export function createPreviewInspection(input: {
                   region.designWidth,
                   region.designHeight,
                 ])
-              : revision,
+              : focus
+                ? JSON.stringify([revision, focus])
+                : revision,
           });
           return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
         }
@@ -394,6 +417,13 @@ export function createPreviewInspection(input: {
             ) {
               recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
               if (value.ok) recordPassingCapture(value);
+              if (value.visualWarnings?.length) {
+                timing.costs.limited += value.visualWarnings.length;
+                delete value.visualWarnings;
+                value.visualNotice =
+                  '同一修订已提供视觉提示。复用上次结果，不要为相同偏差反复修改。';
+                return JSON.stringify(value);
+              }
               return cached;
             }
             checked.delete(captureKey);
@@ -420,6 +450,7 @@ export function createPreviewInspection(input: {
             width: 375,
             inspection,
             ...(region ? { region } : {}),
+            ...(focus ? { visualNodeId: focus } : {}),
           });
           await input.assertLease();
           input.signal.throwIfAborted();
@@ -438,12 +469,25 @@ export function createPreviewInspection(input: {
           /** 最近四张已够一次视觉请求，避免长任务在进程内积累全部截图。 */
           while (images.size > 4) images.delete(images.keys().next().value!);
           if (capture.layout) input.onLayout?.(capture.layout, inspection.layoutChecks ?? []);
-          const visualWarnings =
-            generation === changeCount && !inspection.actions?.length && !inspection.focusSelector
-              ? (await input.onVisual?.(capture).catch(() => []))
-                  ?.filter((e) => e.result === 'warning')
-                  .slice(0, 8)
-              : undefined;
+          if (capture.layout?.checked) timing.sample('layout', capture.layout.durationMs);
+          const probe = capture.visual;
+          if (probe?.probeMs !== undefined) timing.sample('probe', probe.probeMs);
+          if (probe?.narrowMs !== undefined) timing.sample('narrow', probe.narrowMs);
+          const events =
+            generation === changeCount &&
+            input.onVisual &&
+            !inspection.actions?.length &&
+            !inspection.focusSelector
+              ? await timing
+                  .measure('visual', () => input.onVisual!(capture, focus))
+                  .catch(() => [])
+              : [];
+          const { warnings: visualWarnings, limited } = filterFeedback(
+            preview.entryPath,
+            fileRevision,
+            events,
+          );
+          timing.costs.limited += limited;
           if (generation === changeCount)
             await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
           recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
@@ -461,7 +505,13 @@ export function createPreviewInspection(input: {
             ...(capture.interaction ? { interaction: capture.interaction } : {}),
             ...(capture.coverage ? { coverage: capture.coverage } : {}),
             ...(capture.layout ? { layout: capture.layout } : {}),
-            ...(visualWarnings?.length ? { visualWarnings } : {}),
+            ...(visualWarnings.length ? { visualWarnings } : {}),
+            ...(limited
+              ? {
+                  visualNotice:
+                    '相同视觉偏差未改善，已停止重复提示。保留未解决项，不要继续为这些偏差改写或截图。',
+                }
+              : {}),
             errors: capture.errors,
             missingAssets: capture.missingAssets,
             message: capture.coverage?.comparison

@@ -20,13 +20,25 @@ import type {
   RuleStatus,
 } from '../../../src/shared/ruleCenter';
 import { data, id } from './api';
-import { ruleCategories } from '../../../src/shared/ruleCenter';
+import {
+  ruleStages,
+  ruleCategories,
+  type RuleStage,
+  type RuleCategory,
+} from '../../../src/shared/ruleCenter';
 import { executionName } from '../../../src/shared/executionRules';
 import { ruleGuide } from './ruleGuide';
 import Icon from '../components/Icon';
 
 const states = { enabled: '已启用', observe: '观察中', pending: '待审核', disabled: '已停用' };
 const sources = { builtin: '平台内置', learned: '系统生成' };
+const categoryIcons = {
+  visual: 'layers',
+  structure: 'code',
+  assets: 'image',
+  delivery: 'upload',
+  reliability: 'activity',
+} as const;
 const kinds = { hard: '硬规则', soft: '软规则', automatic: '自动处理' };
 const targets = { h5: 'H5', rn: 'RN' };
 const results = {
@@ -507,6 +519,7 @@ export default function RuleCenter({
       ? '已应用 ' + stats.hits + ' 次'
       : stats.checks + ' / ' + stats.hits;
   }
+  const categoryBase = all.filter((r) => matches(r, 'category'));
   const rows = all
     .filter((r) => matches(r))
     .sort((a, b) => Object.keys(states).indexOf(a.status) - Object.keys(states).indexOf(b.status));
@@ -534,8 +547,8 @@ export default function RuleCenter({
                   ? Object.hasOwn(r.descriptions, value)
                   : key === 'scope'
                     ? (r.scope || 'platform') === value
-                    : key === 'category'
-                      ? r.category === value
+                    : key === 'status'
+                      ? r.status === value
                       : r.kind === value),
             ).length,
         }))}
@@ -583,21 +596,29 @@ export default function RuleCenter({
       ) : (
         directory && (
           <>
-            <div className="rc-counts">
-              {Object.entries({ '': '全部规则', ...states }).map(([v, title]) => (
-                <button
-                  key={v}
-                  aria-pressed={get('status') === v}
-                  onClick={() => (v ? set('status', get('status') === v ? '' : v) : navigate(''))}
-                >
-                  <span>
-                    {v && <i className={'rc-' + v} />}
-                    {title}
-                  </span>
-                  <b>{all.filter((r) => !v || r.status === v).length}</b>
+            <section aria-label="一级分类">
+              <div className="rc-category-head">
+                <h2>一级分类</h2>
+                <button aria-pressed={!get('category')} onClick={() => set('category', '')}>
+                  全部分类 · {categoryBase.length}
                 </button>
-              ))}
-            </div>
+              </div>
+              <div className="rc-counts">
+                {(Object.keys(ruleCategories) as RuleCategory[]).map((key) => (
+                  <button
+                    key={key}
+                    aria-pressed={get('category') === key}
+                    onClick={() => set('category', get('category') === key ? '' : key)}
+                  >
+                    <span>
+                      <Icon name={categoryIcons[key]} />
+                      {ruleCategories[key]}
+                    </span>
+                    <b>{categoryBase.filter((r) => r.category === key).length}</b>
+                  </button>
+                ))}
+              </div>
+            </section>
             <div className="rc-surface">
               <div className="rc-tabs">
                 {Object.entries({ '': '全部', ...sources }).map(([v, title]) => (
@@ -622,7 +643,7 @@ export default function RuleCenter({
                   value={get('q')}
                   onChange={(e) => set('q', e.target.value, true)}
                 />
-                {filter('category', '全部业务分类', ruleCategories)}
+                {filter('status', '全部状态', states)}
                 {filter('kind', '全部执行类型', kinds)}
                 {filter('target', '全部端', targets)}
                 {filter('scope', '全部范围', scopes)}
@@ -754,6 +775,20 @@ export function RunRules({ session, run }: { session: string; run: string }) {
           <p>
             {targets[value.target]} · 资源版本 {value.resource}
           </p>
+          {value.learning?.costs && (
+            <section className="rc-costs">
+              <h4>规则耗时</h4>
+              {Object.entries(value.learning.costs.stages).map(([key, stat]) => (
+                <p key={key}>
+                  <strong>{ruleStages[key as RuleStage]}</strong> · {stat.calls} 次 · 累计{' '}
+                  {stat.totalMs} ms · 最长 {stat.maxMs} ms
+                </p>
+              ))}
+              {value.learning.costs.limited > 0 && (
+                <p>已省略 {value.learning.costs.limited} 条重复视觉提示，检查结果仍保留。</p>
+              )}
+            </section>
+          )}
           <h4>规则学习日志</h4>
           {value.learning ? (
             <>
