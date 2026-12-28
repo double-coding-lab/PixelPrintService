@@ -1,0 +1,71 @@
+.Knowledge/.last-sync.json
+  s_9d02786f4cf3a7::t_74ea45a2c2bf80 2
+.Knowledge/index.md
+  s_9d02786f4cf3a7::t_0b2bb6b5408442 47
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_9d02786f4cf3a7::t_31b6615763970c 23-24
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_9d02786f4cf3a7::t_b90b4537a1cba5 311-316
+.Knowledge/topics/deep-agents-execution.md
+  s_9d02786f4cf3a7::t_1142530ca651ad 3,482-487
+preview-browser/capture.mjs
+  s_f084de538b079d::t_dbc041b8847a69 151-157,708
+preview-browser/layout.mjs
+  s_f084de538b079d::t_93ffac20aa71fc 189-191,199-200,205-210,258-261,268
+src/functions/d2c/preview/capture.ts
+  s_f084de538b079d::t_214db5291d5841 408,488,497-499,520,524,527-530
+src/functions/d2c/preview/editRegion.ts
+  s_f084de538b079d::t_4f0d9bf5abe4e2 277-287,294-296,298
+src/functions/d2c/preview/inspection.ts
+  s_f084de538b079d::t_3abeadac54f3ec 1,30-36,43-46,55-56,298-325,328-330,368-370,420-426,453,472-490,508-514
+src/functions/d2c/preview/interaction.ts
+  s_f084de538b079d::t_188ed99dae008a 337-338
+src/functions/d2c/preview/layoutBaseline.ts
+  s_f084de538b079d::t_dda74e6eea54b0 25-29,49-51,53-54,57,88-89,117-121,123
+src/functions/d2c/rules/performance.ts
+  s_f084de538b079d::t_7f9ad94f24bb90 1-50
+src/functions/d2c/rules/record.ts
+  s_f084de538b079d::t_d6d40080cbfa0d 8,78,123,431-439,625-626
+src/functions/d2c/rules/visual.ts
+  s_f084de538b079d::t_983d5027519d1a 277,282,286,298
+src/functions/d2c/run/execute.ts
+  s_f084de538b079d::t_bea87ab3ccda1f 295-297,299-305,315,318-320
+src/functions/d2c/run/tools.ts
+  s_f084de538b079d::t_b1cbb1a1a7aa3b 126,2880-2885
+src/shared/ruleCenter.ts
+  s_f084de538b079d::t_ff7cbe4a5938b3 53-67,70
+test/previewInspection.test.ts
+  s_f084de538b079d::t_40d33d2d99d434 578-625
+test/rulePerformance.test.ts
+  s_f084de538b079d::t_49ce4cb1916828 1-81
+test/visualRules.test.ts
+  s_f084de538b079d::t_2996c0215d072d 267-302
+web/src/workspace/RuleCenter.tsx
+  s_f084de538b079d::t_494e58075c614f 23-28,35-41,522,550-551,599-603,605-621,646,778-791
+web/src/workspace/ruleCenter.css
+  s_f084de538b079d::t_a3cfbdd2575eb6 32,41,59-104,319,349-352,354-374
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "61349f6c1fa3c651e58714f6e35c3869ad50e59e",
+  "prompts": {},
+  "sessions": {
+    "s_9d02786f4cf3a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ba94-472a-75c0-94dc-b2d08748f6a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
