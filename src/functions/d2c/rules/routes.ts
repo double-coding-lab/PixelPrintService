@@ -64,9 +64,16 @@ async function directory(
     select<Candidate>(db, 'SELECT * FROM d2c_rule_candidate WHERE scopeKey IN (:scopes)', {
       scopes,
     }),
-    select<{ scopeKey: string; ruleId: string; checks: number; hits: number; latest: string }>(
+    select<{
+      scopeKey: string;
+      ruleId: string;
+      target: RuleRun['target'];
+      checks: number;
+      hits: number;
+      latest: string;
+    }>(
       db,
-      'SELECT scopeKey,ruleId,SUM(checks) checks,SUM(hits) hits,MAX(createdAt) latest FROM d2c_rule_event WHERE scopeKey IN (:scopes) AND createdAt>=DATE_SUB(NOW(),INTERVAL 30 DAY) GROUP BY scopeKey,ruleId',
+      'SELECT scopeKey,ruleId,target,SUM(checks) checks,SUM(hits) hits,MAX(createdAt) latest FROM d2c_rule_event WHERE scopeKey IN (:scopes) AND createdAt>=DATE_SUB(NOW(),INTERVAL 30 DAY) GROUP BY scopeKey,ruleId,target',
       { scopes },
     ),
     select<{ scopeKey: string; ruleId: string; samples: number; reports: number }>(
@@ -135,6 +142,13 @@ async function directory(
     const rule = find(c.scopeKey, c.ruleId);
     if (!rule) continue;
     const stats = (rule.stats ??= { checks: 0, hits: 0, reports: 0, latest: c.latest });
+    if (Object.hasOwn(rule.descriptions, c.target)) {
+      rule.byTarget ??= {};
+      const perTarget = (rule.byTarget[c.target] ??= { checks: 0, hits: 0, latest: c.latest });
+      perTarget.checks += Number(c.checks);
+      perTarget.hits += Number(c.hits);
+      if (c.latest > perTarget.latest) perTarget.latest = c.latest;
+    }
     stats.checks += Number(c.checks);
     stats.hits += Number(c.hits);
     if (c.latest > stats.latest) stats.latest = c.latest;
@@ -273,10 +287,15 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
     const scope = scopeKey(workspace.teamId, workspace.createdUserId!);
     const args = { scope, run, session };
     const rows = await select<
-      Pick<RuleRun, 'resource' | 'target'> & { evidence: RuleRun['events'] | null; ruleId: string }
+      Pick<RuleRun, 'resource' | 'target'> & {
+        evidence: RuleRun['events'] | null;
+        ruleId: string;
+        checks: number;
+        hits: number;
+      }
     >(
       app.mysql,
-      'SELECT resource,target,ruleId,evidence FROM d2c_rule_event WHERE sessionId=:session AND runId=:run AND scopeKey=:scope',
+      'SELECT resource,target,ruleId,evidence,checks,hits FROM d2c_rule_event WHERE sessionId=:session AND runId=:run AND scopeKey=:scope',
       args,
     );
     return { rows, args };
@@ -295,6 +314,11 @@ export default async function ruleRoutes(app: FastifyInstance, options: { templa
             resource: rows[0].resource,
             target: rows[0].target,
             learning: json(rows.find((r) => r.ruleId === 'learning')?.evidence ?? null)[0],
+            counts: Object.fromEntries(
+              rows
+                .filter((r) => r.ruleId !== 'learning')
+                .map((r) => [r.ruleId, { checks: Number(r.checks), hits: Number(r.hits) }]),
+            ),
             events: rows
               .filter((r) => r.ruleId !== 'learning')
               .flatMap((r) => json(r.evidence))

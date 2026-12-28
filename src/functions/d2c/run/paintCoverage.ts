@@ -2,7 +2,11 @@ import ts from 'typescript';
 import type { PaintPlan } from './designPaint';
 
 /** Check attributable static styles only. Dynamic themes and unmarked components need visual review. */
-export function paintCoverage(plans: PaintPlan[], sources: { path: string; content: string }[]) {
+export function paintCoverage(
+  plans: PaintPlan[],
+  sources: { path: string; content: string }[],
+  measured?: { add(id: 'DESIGN-GRADIENT' | 'DESIGN-RADIUS'): void },
+) {
   const byId = new Map(plans.map((p) => [p.nodeId, p]));
   const problems: {
     rule: string;
@@ -65,6 +69,8 @@ export function paintCoverage(plans: PaintPlan[], sources: { path: string; conte
         }
         const gradient = /Gradient$/.test(tag) || /gradient\s*\(/i.test(body);
         const image = /^(?:img|X?Image|ImageBackground)$/.test(tag) || /url\s*\(/.test(body);
+        if (plan.strategy && plan.strategy !== 'isolate' && (image || gradient))
+          measured?.add('DESIGN-GRADIENT');
         if (plan.shape && plan.strategy === 'linear' && image && !gradient)
           issue('DESIGN-GRADIENT', '规则矢量背景使用线性渐变组件', '使用图片');
         if (
@@ -91,6 +97,8 @@ export function paintCoverage(plans: PaintPlan[], sources: { path: string; conte
           .match(/border-radius\s*:\s*['"]?([\d.\w% ]+)/)?.[1]
           .trim()
           .split(/\s+/);
+        if (short || /border-(?:top|bottom)-(?:left|right)-radius/.test(normalized))
+          measured?.add('DESIGN-RADIUS');
         const missing = corners.filter((corner, i) => {
           if (!plan.radii![i]) return false;
           const local = normalized.match(

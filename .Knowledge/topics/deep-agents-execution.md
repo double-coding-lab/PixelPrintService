@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 88
+revision: 89
 summary: "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -466,3 +466,9 @@ H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样�
 - Worker 在 `session/queueDiscovery.ts` 按 `d2c_timeline.id` 分页，每页最多 256 个主键。只有本页的 stage 记录参与队列 JSON 过滤。直接对 JSON 条件使用 LIMIT 只能限制返回条数。
 - 启动先查最新页，后续追新增并向前补查。历史读完后间隔 60 秒再回查，覆盖自增主键与事务提交乱序。忙会话轮转重试，内存仅缓存定位信息。后续状态按会话和序号复核，最终投递沿用事务内的权限校验与 FIFO。
 - 回归见 `test/queueDiscovery.test.ts` 和 `test/messageQueue.test.ts`。
+
+## 内置规则与实际命中
+
+- 规则中心由 rules/catalog.ts 合并冻结模板的 R、RN 编号、基础布局实测和 src/shared/executionRules.ts 的平台检查与自动处理。后者按适用端提供给审核模型。规则目录和真实执行位置须同时维护，新增项需验证对应的检查报告、切图清单、成功写入或实测证据。
+- rules/record.ts 将检查和自动处理分别汇总到 d2c_rule_event。跳过、未测到不计检查。自动处理按轮次和规则对同一设计节点或文件去重，使用 matched，独立于违规和纠错提炼。读取历史缓存本身不产生应用记录。
+- 规则中心按有权访问的空间聚合近 30 天的记录，可按端查看。本次规则使用每轮汇总计数，单条规则最多显示 32 份脱敏明细。历史缺失证据不回填。验证见 test/executionRules.test.ts 和 test/blockRuleScope.test.ts。

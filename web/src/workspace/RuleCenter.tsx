@@ -20,14 +20,16 @@ import type {
   RuleStatus,
 } from '../../../src/shared/ruleCenter';
 import { data, id } from './api';
+import { executionName } from '../../../src/shared/executionRules';
 import { ruleGuide } from './ruleGuide';
 import Icon from '../components/Icon';
 
 const states = { enabled: '已启用', observe: '观察中', pending: '待审核', disabled: '已停用' };
 const sources = { builtin: '平台内置', learned: '系统生成' };
-const kinds = { hard: '硬规则', soft: '软规则' };
+const kinds = { hard: '硬规则', soft: '软规则', automatic: '自动处理' };
 const targets = { h5: 'H5', rn: 'RN' };
 const results = {
+  matched: '已应用',
   passed: '通过',
   failed: '违规',
   warning: '警告',
@@ -118,7 +120,23 @@ function Detail({ rule: r, refresh }: { rule: RuleEntry; refresh: () => void }) 
       <h3>近 30 天</h3>
       {r.stats ? (
         <p>
-          检查 {r.stats.checks} 次 · 命中 {r.stats.hits} 次 · 误报记录 {r.stats.reports} 轮<br />
+          {r.kind === 'automatic' ? (
+            <>已应用 {r.stats.hits} 次</>
+          ) : (
+            <>
+              检查 {r.stats.checks} 次 · 命中 {r.stats.hits} 次 · 误报记录 {r.stats.reports} 轮
+            </>
+          )}
+          <br />
+          {Object.entries(r.byTarget ?? {}).map(([target, stats]) => (
+            <React.Fragment key={target}>
+              {targets[target as keyof typeof targets]} ·{' '}
+              {r.kind === 'automatic'
+                ? '已应用 ' + stats.hits + ' 次'
+                : '检查 ' + stats.checks + ' 次 · 命中 ' + stats.hits + ' 次'}
+              <br />
+            </React.Fragment>
+          ))}
           最近记录于 {date(r.stats.latest)}
         </p>
       ) : (
@@ -478,6 +496,14 @@ export default function RuleCenter({
         .includes(get('q').trim().toLowerCase())
     );
   }
+  function activity(r: RuleEntry) {
+    const target = get('target') as keyof typeof targets;
+    const stats = target ? r.byTarget?.[target] : r.stats;
+    if (!stats) return '未记录';
+    return r.kind === 'automatic'
+      ? '已应用 ' + stats.hits + ' 次'
+      : stats.checks + ' / ' + stats.hits;
+  }
   const rows = all
     .filter((r) => matches(r))
     .sort((a, b) => Object.keys(states).indexOf(a.status) - Object.keys(states).indexOf(b.status));
@@ -639,7 +665,7 @@ export default function RuleCenter({
                         <td>
                           <Badge status={r.status} />
                         </td>
-                        <td>{r.stats ? r.stats.checks + ' / ' + r.stats.hits : '未记录'}</td>
+                        <td>{activity(r)}</td>
                         <td>{date(r.updated)}</td>
                       </tr>
                     ))}
@@ -742,6 +768,13 @@ export function RunRules({ session, run }: { session: string; run: string }) {
           )}
           {Array.from(new Set(value.events.map((e) => e.id))).map((k) => {
             const events = value.events.filter((e) => e.id === k);
+            const counts = value.counts?.[k];
+            const summary =
+              !counts || k.startsWith('audit-')
+                ? events.length + ' 条记录'
+                : events[0].result === 'matched'
+                  ? '已应用 ' + counts.hits + ' 次'
+                  : '检查 ' + counts.checks + ' 次 · 命中 ' + counts.hits + ' 次';
             return (
               <details key={k}>
                 <summary>
@@ -749,9 +782,12 @@ export function RunRules({ session, run }: { session: string; run: string }) {
                     ? '审核样例 · ' + k.slice(6)
                     : k.startsWith('review-')
                       ? '语义复核 · ' + k.slice(7)
-                      : k}{' '}
-                  · {events.length} 条记录 {events[0].mode && states[events[0].mode]}
+                      : executionName(k)
+                        ? executionName(k) + ' · ' + k
+                        : k}{' '}
+                  · {summary} {events[0].mode && states[events[0].mode]}
                 </summary>
+                {counts && counts.checks > events.length && <p>保留 {events.length} 条明细</p>}
                 {events.map((e, i) => (
                   <p key={i}>
                     {e.mode === 'enabled' && e.result === 'hit' ? '重点关注 · ' : ''}

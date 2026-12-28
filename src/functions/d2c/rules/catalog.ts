@@ -1,3 +1,4 @@
+import { checks, strategies, applies } from '../../../shared/executionRules';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -44,6 +45,14 @@ export const metrics: Record<RuleMetric, string> = {
   height: '固定高度',
 };
 export const metricKeys = Object.keys(metrics) as RuleMetric[];
+
+/** 自动审核使用与规则中心相同的适用端，避免重复提炼已有能力。 */
+export function runtimeRuleIndex(target: import('../../../shared/ruleCenter').RuleTarget) {
+  return Object.entries({ ...checks, ...strategies })
+    .filter(([, d]) => applies(d, target))
+    .map(([id, [name]]) => id + ' ' + name)
+    .join('\n');
+}
 
 /** Use the shipped rule indexes; never return the full skill prompt. */
 export async function readCatalog(root: string) {
@@ -95,6 +104,29 @@ export async function readCatalog(root: string) {
       descriptions: { h5: text, rn: text },
       action: '预览复验，发现偏差时反馈修复',
     });
+  }
+  for (const [kind, definitions] of [
+    ['hard', checks],
+    ['automatic', strategies],
+  ] as const) {
+    for (const [id, definition] of Object.entries(definitions)) {
+      const descriptions: RuleEntry['descriptions'] = {};
+      for (const target of ['h5', 'rn'] as const)
+        if (applies(definition, target)) descriptions[target] = definition[1];
+      entries.set(id, {
+        id,
+        name: definition[0],
+        descriptions,
+        source: 'builtin',
+        kind,
+        status: 'enabled',
+        revision: '',
+        action:
+          kind === 'automatic'
+            ? '按本轮实际采用的节点或文件去重统计，命中表示自动处理。'
+            : '记录实际检查结果，违规或告警计为命中。',
+      });
+    }
   }
   for (const entry of entries.values())
     entry.revision = createHash('sha256').update(JSON.stringify(entry)).digest('hex').slice(0, 12);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { ruleRecorder } from '../src/functions/d2c/rules/record';
 import { createGenerationTools } from '../src/functions/d2c/run/tools';
 import { ToolIssue } from '../src/functions/d2c/run/toolFeedback';
 
@@ -155,6 +156,13 @@ async function fixture(t: TestContext, target: 'h5' | 'rn', frozenChecker?: stri
     }
     return JSON.parse(output);
   };
+  const record = ruleRecorder({
+    target,
+    resource: 'rev',
+    scope: 'p:e',
+    sessionId: 's',
+    runId: 'r',
+  });
   const runtime = (
     figmaUrl = 'https://www.figma.com/design/design/Page?node-id=1-2',
     cachedFetch = false,
@@ -162,6 +170,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn', frozenChecker?: stri
     trackLocalEditEvidence = false,
   ) =>
     createGenerationTools({
+      ruleRecord: record,
       restored: {
         directory,
         workspace,
@@ -198,7 +207,7 @@ async function fixture(t: TestContext, target: 'h5' | 'rn', frozenChecker?: stri
       remove: async () => {},
       assertLease: async () => {},
     });
-  return { workspace, source, design, write, calls, check, runtime };
+  return { workspace, source, design, write, calls, check, runtime, record };
 }
 
 /** 运行工具失败信封保留的仍是真实检查报告。 */
@@ -260,7 +269,12 @@ for (const target of ['h5', 'rn'] as const) {
       (error) => error instanceof ToolIssue && error.feedback.code === 'INVALID_ARGUMENT',
     );
     assert.equal((await f.calls()).length, 2, 'invalid merge must not invoke any script');
+    assert.ok(!f.record.groups.has('IMG-reconcile'));
     const merged = report(await runtime.tools.rules('page', 'merge'));
+    assert.equal(f.record.groups.get('IMG-reconcile')?.checks, 1);
+    assert.equal(f.record.groups.get('GATE-cache-truncation')?.checks, 2);
+    if (target === 'h5') assert.equal(f.record.groups.get('H5-BLOCK-DEPENDENCY')?.hits, 1);
+    else assert.equal(f.record.groups.get('RN-IMAGE-COVERAGE')?.checks, 1);
     assert.equal(
       merged.violations.some((hit) => hit.rule === 'H5-BLOCK-DEPENDENCY'),
       target === 'h5',

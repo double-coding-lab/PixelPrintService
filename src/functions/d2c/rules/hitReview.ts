@@ -6,6 +6,7 @@ import type { PreviewCaptureResult } from '../preview/capture';
 import { designReferencePaths } from '../run/designReference';
 import { designTarget } from '../run/sliceCache';
 import { resolveWorkspacePath } from '../utils/paths';
+import { executionName } from '../../../shared/executionRules';
 import { metrics, native, titles } from './catalog';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -328,11 +329,13 @@ export function createHitReview(
             continue;
           }
           const axis = e.id.replace(/^(edit|layout)-/, '');
-          const rule = Object.hasOwn(metrics, axis)
-            ? metrics[axis as keyof typeof metrics]
-            : (axis.startsWith('RN') ? native : titles)[
-                Number(axis.replace(/^review-/, '').replace(/^RN?/, '')) - 1
-              ];
+          const rule =
+            executionName(e.id) ??
+            (Object.hasOwn(metrics, axis)
+              ? metrics[axis as keyof typeof metrics]
+              : (axis.startsWith('RN') ? native : titles)[
+                  Number(axis.replace(/^review-/, '').replace(/^RN?/, '')) - 1
+                ]);
           if (!rule) continue;
           const fills = layer.fills?.filter((f) => f.visible !== false);
           hit.facts = {

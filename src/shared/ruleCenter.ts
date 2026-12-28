@@ -5,7 +5,7 @@ export type RuleEntry = {
   id: string;
   name: string;
   source: 'builtin' | 'learned';
-  kind: 'soft' | 'hard';
+  kind: 'soft' | 'hard' | 'automatic';
   status: RuleStatus;
   descriptions: Partial<Record<RuleTarget, string>>;
   action: string;
@@ -16,12 +16,14 @@ export type RuleEntry = {
   updated?: string;
   samples?: number;
   history?: { status: RuleStatus; at: string; reason: string; automatic?: boolean }[];
+  byTarget?: Partial<Record<RuleTarget, { checks: number; hits: number; latest: string }>>;
   stats?: { checks: number; hits: number; reports: number; latest: string };
 };
 export type RuleEvidence = {
   id: string;
   mode?: 'enabled' | 'observe';
   result:
+    | 'matched'
     | 'applied'
     | 'passed'
     | 'failed'
@@ -48,6 +50,7 @@ export type RuleRun = {
   };
   target: RuleTarget;
   resource: string;
+  counts?: Record<string, { checks: number; hits: number }>;
   events: RuleEvidence[];
   reported: string[];
 };

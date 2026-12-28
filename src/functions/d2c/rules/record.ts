@@ -1,3 +1,11 @@
+import {
+  checks as runtimeChecks,
+  strategies,
+  applies,
+  type StrategyId,
+  type CheckId,
+} from '../../../shared/executionRules';
+import type { PaintPlan } from '../run/designPaint';
 import { createHash } from 'node:crypto';
 import { QueryTypes, type Sequelize } from 'sequelize';
 import type { RuleEvidence, RuleTarget } from '../../../shared/ruleCenter';
@@ -70,6 +78,22 @@ export function ruleRecorder(
   const active = new Map<string, Candidate>();
   const hints: { text: string; id: string; revision: string }[] = [];
   const reviews = new Set<string>();
+  const matches = new Set<string>();
+  /** 不保存文件路径、地址或任意工具输出。相同处理在同轮重试时仅记一次。 */
+  function match(id: StrategyId, identity: string, nodeId?: string) {
+    if (!applies(strategies[id], run.target) || !identity) return;
+    const key = id + ':' + identity;
+    if (matches.has(key)) return;
+    matches.add(key);
+    add({ id, node: node(nodeId), result: 'matched' });
+  }
+  function check(
+    id: CheckId,
+    result: 'passed' | 'failed' | 'warning' | 'unmeasured',
+    nodeId?: string,
+  ) {
+    if (applies(runtimeChecks[id], run.target)) add({ id, result, node: node(nodeId) });
+  }
   function semanticEvent(id: string, nodeId: unknown, hit: boolean) {
     if (!Object.hasOwn(semantic, id)) return;
     const n = node(nodeId);
@@ -86,14 +110,72 @@ export function ruleRecorder(
   function add(e: RuleEvidence) {
     const group = groups.get(e.id) ?? { checks: 0, hits: 0, events: [] };
     if (e.result !== 'skipped' && e.result !== 'unmeasured') group.checks++;
-    if (['failed', 'warning', 'hit'].includes(e.result)) group.hits++;
+    if (['failed', 'warning', 'hit', 'matched'].includes(e.result)) group.hits++;
     if (group.events.length === 32) group.events.splice(1, 1);
     group.events.push(e);
-    review?.hit(e);
+    if (e.result !== 'matched') review?.hit(e);
     groups.set(e.id, group);
   }
   return {
     groups,
+    match,
+    check,
+    /** 只在工具成功交付切图清单时调用，初始化恢复缓存不会产生事件。 */
+    slices(
+      fileKey: string,
+      manifest: {
+        themes: {
+          entries: Array<{
+            nodeId: string;
+            coveredNodeIds?: string[];
+            decorativeTextNodeIds?: string[];
+            sharedFrom?: string;
+            scale?: number;
+            scaleFallback?: boolean;
+            supplemental?: boolean;
+            background?: { crop?: unknown };
+            sizeWarning?: string | null;
+            bboxWidth?: number | null;
+            bboxHeight?: number | null;
+          }>;
+        }[];
+        paint?: PaintPlan[];
+      },
+    ) {
+      for (const e of manifest.themes[0].entries) {
+        if (!e || typeof e.nodeId !== 'string' || !e.nodeId) continue;
+        const key = fileKey + '/' + e.nodeId;
+        const use = (id: StrategyId) => match(id, key, e.nodeId);
+        if (e.coveredNodeIds?.length) {
+          use('SLICE-MERGE');
+          if (e.decorativeTextNodeIds?.length) use('SLICE-DECORATION');
+        }
+        if (e.sharedFrom) use('SLICE-SHARE');
+        if (!e.supplemental && e.scale === 3) use('SLICE-HD');
+        if (e.scaleFallback) use('SLICE-FALLBACK');
+        if (e.background) use('BG-GEOMETRY');
+        if (e.background?.crop) use('BG-TRIM');
+        if (
+          e.bboxWidth != null &&
+          e.bboxHeight != null &&
+          e.sizeWarning !== undefined &&
+          !matches.has('size:' + key)
+        ) {
+          matches.add('size:' + key);
+          check('SLICE-SIZE', e.sizeWarning ? 'warning' : 'passed', e.nodeId);
+        }
+      }
+      if (!Array.isArray(manifest.paint)) return;
+      for (const p of manifest.paint) {
+        if (!p || typeof p.nodeId !== 'string' || !p.nodeId) continue;
+        const use = (id: StrategyId) => match(id, fileKey + '/' + p.nodeId, p.nodeId);
+        if (p.strategy === 'linear' || p.strategy === 'css') use('PAINT-GRADIENT');
+        if (p.shape && p.strategy === 'linear') use('PAINT-VECTOR');
+        if (p.strategy === 'slice') use('PAINT-SLICE');
+        if (p.strategy === 'isolate') use('PAINT-ISOLATE');
+        if (p.clip && p.radii?.length) use('PAINT-CLIP');
+      }
+    },
     guidance() {
       for (const { id, revision } of hints)
         if (!groups.has(id)) add({ id, revision, result: 'applied', mode: 'enabled' });
@@ -135,7 +217,7 @@ export function ruleRecorder(
         (c) => c.ruleId.startsWith('edit-') && c.status === 'enabled',
       );
     },
-    report(output: string) {
+    report(output: string, mode?: 'merge' | 'block', measured: CheckId[] = []) {
       try {
         const r = JSON.parse(output);
         if (
@@ -145,22 +227,53 @@ export function ruleRecorder(
           !Array.isArray(r.failed)
         )
           return;
-        for (const id of new Set<string>([...r.checked, ...r.skipped, ...r.failed])) {
-          if (typeof id !== 'string' || !/^RN?\d{2}$/.test(id)) continue;
+        const warnings: {
+          rule: string;
+          reason?: string;
+          nodeId?: string;
+          detail?: { nodeId?: string };
+        }[] = Array.isArray(r.warnings) ? r.warnings : [];
+        const imageWarnings = warnings.filter((w) => w?.rule === 'IMG-reconcile');
+        const skippedImage = (w: { reason?: string }) => /跳过/.test(w.reason ?? '');
+        const gates = new Set<CheckId>(measured);
+        if (mode) {
+          gates.add('GATE-cache-truncation');
+          gates.add('GATE-rule-hits');
+          if (mode === 'merge') {
+            gates.add('IMG-reconcile');
+            if (!imageWarnings.some(skippedImage)) gates.add('GATE-slice-confirm');
+          }
+        }
+        for (const id of new Set<string>([
+          ...r.checked,
+          ...r.skipped,
+          ...r.failed,
+          ...(Array.isArray(r.violations)
+            ? r.violations.map((v: { rule: string }) => v?.rule)
+            : []),
+          ...gates,
+          ...warnings.map((w) => w?.rule),
+        ])) {
+          if (typeof id !== 'string') continue;
+          if (
+            !/^RN?\d{2}$/.test(id) &&
+            (!Object.hasOwn(runtimeChecks, id) ||
+              !applies(runtimeChecks[id as CheckId], run.target))
+          )
+            continue;
           const issue = r.violations?.find((v: { rule: string }) => v?.rule === id);
-          const warning = r.warnings?.find((v: { rule: string }) => v?.rule === id);
+          const warning = warnings.find((v) => v?.rule === id);
+          let result: RuleEvidence['result'] = 'unmeasured';
+          if (r.skipped.includes(id)) result = 'skipped';
+          else if (r.failed.includes(id) || issue) result = 'failed';
+          else if (warning)
+            result =
+              id === 'IMG-reconcile' && imageWarnings.every(skippedImage) ? 'skipped' : 'warning';
+          else if (r.passed.includes(id) || gates.has(id as CheckId)) result = 'passed';
           add({
             id,
-            result: r.skipped.includes(id)
-              ? 'skipped'
-              : r.failed.includes(id)
-                ? 'failed'
-                : warning
-                  ? 'warning'
-                  : r.passed.includes(id)
-                    ? 'passed'
-                    : 'unmeasured',
-            node: node(issue?.nodeId ?? warning?.nodeId),
+            result,
+            node: node(issue?.nodeId ?? warning?.nodeId ?? warning?.detail?.nodeId),
           });
         }
       } catch {
@@ -185,6 +298,33 @@ export function ruleRecorder(
             (i) =>
               (i.selector === c.selector || i.selector === c.container) &&
               !/(mismatch|overflow)$/.test(i.code),
+          );
+        if (c.color) {
+          const failed = layout.issues.some(
+            (i) => i.selector === c.selector && i.code === 'color_mismatch',
+          );
+          const matched = layout.colors?.some(
+            (v) =>
+              v.selector === c.selector &&
+              v.expected === c.color?.toLowerCase() &&
+              v.matched &&
+              v.actual === v.expected,
+          );
+          check(
+            'layout-color',
+            failed ? 'failed' : blocked || !matched ? 'unmeasured' : 'passed',
+            c.selector,
+          );
+        }
+        if (c.overflow)
+          check(
+            'layout-overflow',
+            layout.issues.some((i) => i.selector === c.selector && i.code === 'overflow')
+              ? 'failed'
+              : blocked
+                ? 'unmeasured'
+                : 'passed',
+            c.selector,
           );
         for (const k of metricKeys) {
           if (c[k] === undefined || c[k] === false) continue;
@@ -248,8 +388,10 @@ export function ruleRecorder(
         const replacements: Record<string, unknown> = { ...run, design: run.design ?? '' };
         const observed = new Set<string>();
         const rows = [...groups].map(([id, g], i) => {
-          log.checks += g.checks;
-          log.hits += g.hits;
+          if (!Object.hasOwn(strategies, id)) {
+            log.checks += g.checks;
+            log.hits += g.hits;
+          }
           const learned = active.get(id);
           if (learned?.status === 'observe' && completed && g.checks) observed.add(id);
           Object.assign(replacements, {
@@ -345,7 +487,9 @@ export function ruleRecorder(
           }
         }
         await checkObserved(new Set([...proposals].filter((id) => needsAudit(run.scope, id))));
-        const hits = [...groups].filter(([, g]) => g.hits).map(([id]) => id);
+        const hits = [...groups]
+          .filter(([id, g]) => g.hits && !Object.hasOwn(strategies, id))
+          .map(([id]) => id);
         let draft: Draft | null = null;
         const others = new Map<string, Draft>();
         if (options?.audit) {

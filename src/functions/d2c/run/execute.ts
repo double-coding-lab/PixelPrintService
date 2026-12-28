@@ -1,3 +1,4 @@
+import { runtimeRuleIndex } from '../rules/catalog';
 import { createHitReview } from '../rules/hitReview';
 import { createHitJudge, createAuditor, changeTracker, distill } from '../rules/learning';
 import { designFileDigest, ruleRecorder, scopeKey } from '../rules/record';
@@ -679,7 +680,7 @@ export async function executeGenerationRun(input: {
               `templates/skills/${target === 'h5' ? 'pp-d2c' : 'pp-d2c-rn'}/rules/README.md`,
           )
         : undefined;
-    const catalog = catalogFile
+    const templateRules = catalogFile
       ? Buffer.from(catalogFile.content, 'base64')
           .toString('utf8')
           .split('\n')
@@ -688,6 +689,7 @@ export async function executeGenerationRun(input: {
           .slice(0, 8000)
       : '';
 
+    const catalog = templateRules ? templateRules + '\n' + runtimeRuleIndex(target) : '';
     void record
       .save(
         input.mysql,

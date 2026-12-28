@@ -11,7 +11,9 @@ import { appPath, readAppRoute } from '../web/src/workspace/appRoutes';
 
 test('catalog deduplicates shared IDs but retains target differences', async () => {
   const list = await readCatalog('pixelprint');
-  assert.equal(list.length, 32);
+  assert.equal(list.length, 65);
+  assert.equal(new Set(list.map((r) => r.id)).size, list.length);
+  assert.equal(list.filter((r) => r.kind === 'automatic').length, 18);
   assert.equal(list.filter((r) => r.kind === 'soft').length, 5);
   const get = (id: string) => list.find((r) => r.id === id)!;
   assert.ok(get('R22').action.includes('不阻断'));
@@ -92,7 +94,7 @@ test('authenticated directory degrades safely and management rejects unrelated a
   app.register(ruleRoutes, { templateRoot: 'pixelprint' });
   const res = await app.inject('/rules');
   assert.equal(res.json().data.unavailable, true);
-  assert.equal(res.json().data.rules.length, 32);
+  assert.equal(res.json().data.rules.length, 65);
   const review = await app.inject({
     method: 'POST',
     url: '/rules/review',
@@ -136,6 +138,22 @@ test('directory keeps team and personal evidence separate and strips audit ident
         ];
       if (q.includes('FROM d2c_rule_event'))
         return [
+          {
+            scopeKey: mine,
+            ruleId: 'SLICE-MERGE',
+            target: 'h5',
+            checks: '3',
+            hits: '3',
+            latest: '2026-12-15',
+          },
+          {
+            scopeKey: mine,
+            ruleId: 'SLICE-MERGE',
+            target: 'rn',
+            checks: '2',
+            hits: '2',
+            latest: '2026-12-16',
+          },
           { scopeKey: mine, ruleId: 'edit-width', checks: '2', hits: '1', latest: '2026-12-15' },
         ];
       return [];
@@ -144,7 +162,12 @@ test('directory keeps team and personal evidence separate and strips audit ident
   app.register(ruleRoutes, { templateRoot: 'pixelprint' });
   const res = await app.inject('/rules');
   assert.equal(res.json().data.unavailable, false);
-  const generated = res.json().data.rules.slice(32);
+  const rules = res.json().data.rules;
+  const merge = rules.find((r: { id: string }) => r.id === 'SLICE-MERGE');
+  assert.equal(merge.stats.hits, 5);
+  assert.equal(merge.byTarget.rn.hits, 2);
+  assert.equal(merge.byTarget.h5.hits, 3);
+  const generated = rules.filter((r: { source: string }) => r.source === 'learned');
   assert.equal(generated.length, 2);
   assert.equal(generated[0].updated, candidate.datachange_lasttime);
   assert.equal(generated[0].stats.hits, 1);

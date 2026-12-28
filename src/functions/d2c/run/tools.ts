@@ -121,7 +121,10 @@ const networkPrelude = createScriptNetworkPrelude();
  * @returns SDK 工具和最终校验器；后续 mutation 会使已有 merge 报告失效。
  */
 export async function createGenerationTools(input: {
-  ruleRecord?: Pick<ReturnType<typeof import('../rules/record').ruleRecorder>, 'report' | 'review'>;
+  ruleRecord?: Pick<
+    ReturnType<typeof import('../rules/record').ruleRecorder>,
+    'report' | 'review' | 'match' | 'check' | 'slices'
+  >;
   restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle' | 'missingImages'>;
   assetUrls?: () => Record<string, string>;
   trackLocalEditEvidence?: boolean;
@@ -1168,19 +1171,24 @@ export async function createGenerationTools(input: {
             : undefined,
         );
       const expanded = content !== original;
+      const beforeFonts = content;
       if (!internal)
         content = injectFontFaces(relative, content, input.fontFaces ?? defaultFontFaces);
       const mapped =
         internal || input.target === 'h5'
           ? content
           : nativeImageSource(input.target, relative, content, input.assetUrls?.());
-      if (mapped === null || hasLocalImageUrl(relative, mapped))
+      const invalidImage = mapped === null || hasLocalImageUrl(relative, mapped);
+      if (!internal && (invalidImage || mapped !== content))
+        input.ruleRecord?.check('INVALID_ASSET_URL', invalidImage ? 'failed' : 'passed');
+      if (invalidImage)
         throw toolIssue(
           'INVALID_ASSET_URL',
           'VALIDATION_FAILED',
           { stage: 'tool', tool: 'write_file' },
           { path: relative },
         );
+      const addedFonts = beforeFonts !== content;
       const mappedImages = mapped !== content;
       content = mapped;
       const filename = await resolveWorkspacePath(restored.workspace, relative);
@@ -1249,6 +1257,10 @@ export async function createGenerationTools(input: {
           changedSources.add(file.path);
       }
       if (!document) mutation++;
+      if (expanded) input.ruleRecord?.match('H5-STYLES', relative);
+      if (addedFonts) input.ruleRecord?.match('H5-FONT', relative);
+      if (mappedImages) input.ruleRecord?.match('NATIVE-IMAGE-URL', relative);
+      if (pageChanged && pair) input.ruleRecord?.match('H5-SYNC', relative);
       if (expanded || mappedImages)
         return JSON.stringify({
           ok: true,
@@ -1516,6 +1528,10 @@ export async function createGenerationTools(input: {
         updated: boolean,
         manifest = slicePaths(sliceSlug!, sliceDesign).manifest,
       ) {
+        if (entry.nodeId !== nodeId && entry.coveredNodeIds?.includes(nodeId!))
+          input.ruleRecord?.match('SLICE-PARENT', fileKey + '/' + nodeId, nodeId);
+        if (updated && fileKey)
+          input.ruleRecord?.slices(fileKey, { themes: [{ entries: [entry] }] });
         return JSON.stringify({
           ok: true,
           data: {
@@ -1999,6 +2015,8 @@ export async function createGenerationTools(input: {
           theme.hit = entries.length;
           prioritizeMergedSlice(existingSlices.value, entries.at(-1));
           await persistExportManifest();
+          if (fileKey && artwork)
+            input.ruleRecord?.slices(fileKey, { themes: [{ entries: [entries.at(-1)] }] });
           manifest = slicePaths(sliceSlug, sliceDesign).manifest;
         }
         /** 成功回执只在上传、文件提交和地址表同步完成后返回。 */
@@ -2079,6 +2097,11 @@ export async function createGenerationTools(input: {
           stage: 'tool',
           tool: 'check_rules',
         });
+      const measured = new Set<import('../../../shared/executionRules').CheckId>();
+      const incompleteCache = () => {
+        input.ruleRecord?.check('GATE-cache-truncation', 'failed', defaultNode);
+        return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+      };
       const mergeProblems: { file: string; actual: string }[] = [];
       for (const file of await list()) {
         if (
@@ -2091,19 +2114,23 @@ export async function createGenerationTools(input: {
           'utf8',
         );
         if (flat && mode === 'merge') {
+          measured.add('H5-BLOCK-DEPENDENCY');
           const actual = flatProblem(file, source);
           if (actual) mergeProblems.push({ file, actual });
         }
         if (
           hasLocalImageUrl(file, source) ||
           (input.target !== 'h5' && nativeImageSource(input.target, file, source) === null)
-        )
+        ) {
+          input.ruleRecord?.check('INVALID_ASSET_URL', 'failed');
           throw toolIssue(
             'INVALID_ASSET_URL',
             'VALIDATION_FAILED',
             { stage: 'tool', tool: 'check_rules' },
             { path: file },
           );
+        }
+        measured.add('INVALID_ASSET_URL');
       }
       if (mode === 'merge') validationAttempted = true;
       /** 已知截断根或规则明确依赖的缺失主根最多补证一次，不为普通merge强制联网。 */
@@ -2173,7 +2200,7 @@ export async function createGenerationTools(input: {
             bound.rootNodeId !== defaultNode ||
             (!rootMissing && cache.node?.id !== defaultNode)
           )
-            return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+            return incompleteCache();
           input.signal.throwIfAborted();
           await input.assertLease();
           const prior = ruleRootFetches.get(key);
@@ -2208,8 +2235,7 @@ export async function createGenerationTools(input: {
             cache = await readRoot();
           }
         }
-        if (rootMissing && input.target !== 'h5' && mode === 'merge')
-          return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+        if (rootMissing && input.target !== 'h5' && mode === 'merge') return incompleteCache();
         if (
           key &&
           ruleRootFetches.has(key) &&
@@ -2219,7 +2245,7 @@ export async function createGenerationTools(input: {
             (cache.truncatedSuspects !== undefined &&
               (!Array.isArray(cache.truncatedSuspects) || cache.truncatedSuspects.length)))
         )
-          return JSON.stringify(toolFeedback('FIGMA_CACHE_INCOMPLETE'));
+          return incompleteCache();
       }
       /** 新原生报告必须对应当前输入并完成疑难项，文件存在本身不是有效扫描。 */
       for (const file of await list()) {
@@ -2256,6 +2282,7 @@ export async function createGenerationTools(input: {
         }
         const current = await scanRules(file, savedReport.context?.rootNodeId);
         const problems = nativeScanProblems(current, content);
+        input.ruleRecord?.check('GATE-native-rule-scan', problems.length ? 'failed' : 'passed');
         if (!problems.length) {
           input.ruleRecord?.review(savedReport);
           continue;
@@ -2370,6 +2397,7 @@ export async function createGenerationTools(input: {
         await input.assertLease();
         input.signal.throwIfAborted();
         const output = JSON.stringify(ruleImageMappingReport(error));
+        input.ruleRecord?.report(output);
         if (mode === 'merge')
           await saveRuleResult(normalized, checkedMutation, { code: 1, output });
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
@@ -2383,6 +2411,7 @@ export async function createGenerationTools(input: {
           cwd,
         );
       const invalidReport = async () => {
+        input.ruleRecord?.check('RULES_REPORT_INVALID', 'failed');
         await input.assertLease();
         input.signal.throwIfAborted();
         const detail =
@@ -2507,8 +2536,12 @@ export async function createGenerationTools(input: {
           sources,
           input.target === 'h5' ? 'web' : 'native',
         );
-        if (checked)
+        if (checked) {
+          for (const item of checked.mergedImageEvidence.resolved)
+            if (item.nodeId)
+              input.ruleRecord?.match('SLICE-COVERAGE', fileKey + '/' + item.nodeId, item.nodeId);
           result = { code: checked.ok ? 0 : 1, output: input.redact(JSON.stringify(checked)) };
+        }
       }
       if (input.target === 'rn' && mode === 'merge') {
         const checked = appendImageCoverage(result.output, await checkRnImageCoverage(normalized));
@@ -2543,7 +2576,7 @@ export async function createGenerationTools(input: {
               ),
             })),
           );
-          const issues = paintCoverage(paint, sources);
+          const issues = paintCoverage(paint, sources, measured);
           if (issues.length) {
             const checked = JSON.parse(result.output);
             checked.ok = false;
@@ -2574,7 +2607,8 @@ export async function createGenerationTools(input: {
         checked.failed = [...new Set(checked.violations.map((v: { rule: string }) => v.rule))];
         result = { code: 1, output: input.redact(JSON.stringify(checked)) };
       }
-      input.ruleRecord?.report(result.output);
+      measured.add('RULES_REPORT_INVALID');
+      input.ruleRecord?.report(result.output, mode, [...measured]);
       if (mode === 'merge') {
         await saveRuleResult(normalized, checkedMutation, result);
       }
@@ -2660,6 +2694,7 @@ export async function createGenerationTools(input: {
       const reused = await reuseSlices(slug, design);
       if (reused) {
         await publishAssetUrls(true, fileKey);
+        input.ruleRecord?.slices(fileKey, reused.value);
         return JSON.stringify({
           manifest: slicePaths(slug, design).manifest,
           assetUrls: assetUrlsPath,
@@ -2779,6 +2814,7 @@ export async function createGenerationTools(input: {
         );
       }
       await storeSliceCache(slug, inspected, design);
+      input.ruleRecord?.slices(fileKey, inspected.value);
       return JSON.stringify({
         manifest: relative,
         assetUrls: assetUrlsPath,
@@ -2899,7 +2935,13 @@ export async function createGenerationTools(input: {
               : {}),
           });
         }
-        return inspectGenerationDelivery(files, required, changedSources, flat);
+        const delivery = inspectGenerationDelivery(files, required, changedSources, flat);
+        if (required || changedSources.size)
+          input.ruleRecord?.check(
+            'DELIVERY-SOURCE',
+            delivery.problems.length ? 'failed' : 'passed',
+          );
+        return delivery;
       });
     },
     /** 显式复查需要保存新结论；普通讨论不覆盖历史产物状态。 */
