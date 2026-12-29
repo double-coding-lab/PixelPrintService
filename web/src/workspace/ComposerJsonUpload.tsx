@@ -47,7 +47,7 @@ export default function ComposerJsonUpload(props: Props) {
       <input
         type="file"
         accept=".json,application/json"
-        aria-label="选择本地 JSON 文件"
+        aria-label="选择本地 Lottie JSON 文件"
         hidden
         ref={picker}
         onChange={(e) => {
@@ -61,12 +61,12 @@ export default function ComposerJsonUpload(props: Props) {
         icon={<Icon name="file" />}
         type="text"
         size="small"
-        title="将本地 JSON 上传到当前会话并将文件路径加入草稿"
+        title="选择本地 Lottie JSON 文件，将路径加入草稿"
         disabled={props.disabled}
         loading={props.uploading}
         onClick={() => picker.current?.click()}
       >
-        上传 JSON
+        Lottie
       </Button>
     </>
   );

@@ -77,7 +77,7 @@ test(
     const name = '活动.json';
     async function select(content: string) {
       const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: '上传 JSON' }).click();
+      await page.getByRole('button', { name: 'Lottie', exact: true }).click();
       await (
         await chooser
       ).setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) });
@@ -93,18 +93,22 @@ test(
     });
     await select(animation);
     await page.waitForFunction(() =>
-      document.querySelector('textarea')?.value.includes('Lottie uploads/活动.json'),
+      document.querySelector('textarea')?.value.includes('Lottie lottie/活动.json'),
     );
     const first = (await files.list(actor, sessionId)).files[0];
     assert.equal((await files.get(actor, sessionId, first.fileId!)).content, animation);
+    await select(animation);
+    await page.waitForFunction(() =>
+      document.querySelector('textarea')?.value.endsWith('lottie/活动-2.json'),
+    );
     await select('{"label":"普通数据"}');
     await page.waitForFunction(() =>
-      document.querySelector('textarea')?.value.endsWith('uploads/活动-2.json'),
+      document.querySelector('textarea')?.value.endsWith('uploads/活动.json'),
     );
     assert.equal(
       await page.getByLabel('草稿').inputValue(),
-      '保留原图 Lottie uploads/活动.json uploads/活动-2.json',
+      '保留原图 Lottie lottie/活动.json Lottie lottie/活动-2.json uploads/活动.json',
     );
-    assert.equal((await files.list(actor, sessionId)).files.length, 2);
+    assert.equal((await files.list(actor, sessionId)).files.length, 3);
   },
 );

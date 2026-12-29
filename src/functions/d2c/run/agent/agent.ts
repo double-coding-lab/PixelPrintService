@@ -371,7 +371,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
           tool((source) => track(input.tools.importLottie!(source)), {
             name: 'import_lottie',
             description:
-              '导入用户指定的 Lottie 动画。url 与 path 二选一：HTTP(S) 动画地址或当前会话已有的 JSON、JS、ZIP 文件路径。提取内嵌图片、永久归档并返回本地 JS 路径和远程 JSON 地址。不要将 Base64 抄入工具参数。已导入的模块直接复用。仅在用户指定的位置接入项目播放器，通过相对路径从本地 JS 引入动画，沿用业务播放器。H5 可将 animationData 传给 lottie-web；原生播放器无法直接加载远程位图时，从同一模块导入 loadLottieForNative，用 await loadLottieForNative(animation) 的返回值作为 source；纯矢量直接传 animation。',
+              '导入用户指定的 Lottie 动画。url 与 path 二选一，支持 HTTP(S) 地址和会话内的 JSON、静态 JS、ZIP。工具负责提取图片、长期归档和生成本地 JS。直接传路径，避免读取大文件或抄写 Base64。已生成的模块直接复用。用户要求页面播放时，按当前平台指令接入并验证动画，导入成功只表示文件已保存。',
             schema: z.object({
               url: z.string().min(1).max(2048).optional(),
               path: z.string().min(1).max(512).optional(),

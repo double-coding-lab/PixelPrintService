@@ -6,6 +6,7 @@ import {
   directoryKeys,
   formatFileSize,
   isPreviewImage,
+  isCodeFile,
 } from '../web/src/workspace/fileTree';
 import type { FileInfo } from '../web/src/workspace/types';
 
@@ -75,4 +76,24 @@ test('WebP缩略图使用独立虚拟目录和身份，保留路径、搜索及�
   );
   assert.deepEqual(buildSourceFileTree(files, []), buildFileTree(files));
   assert.equal(files[0].path, 'assets/banner.png');
+});
+
+test('默认文件目录只列源码，显示全部可检索动画源文件和非代码资源', () => {
+  const files = [
+    'pages/app.tsx',
+    'app.scss',
+    'lottie/ch.js',
+    'lottie/ch.json',
+    'static/a.png',
+    'assets.txt',
+    '.d2c-cache/scan.json',
+  ].map((p) => file(p));
+  assert.deepEqual(
+    files.filter(isCodeFile).map((item) => item.path),
+    ['pages/app.tsx', 'app.scss', 'lottie/ch.js'],
+  );
+  assert.equal(
+    buildSourceFileTree(files, [], 'ch.json')[0].children?.[0].file?.path,
+    'lottie/ch.json',
+  );
 });

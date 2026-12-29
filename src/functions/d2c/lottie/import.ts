@@ -86,6 +86,7 @@ export async function prepareLottieModule(
   options: {
     signal?: AbortSignal;
     maxBytes?: number;
+    proxyUrl?: string;
     onDownloadFailure?: (details: LottieDownloadFailure) => void;
   } = {},
 ) {
@@ -95,8 +96,12 @@ export async function prepareLottieModule(
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   signal.throwIfAborted();
   function download(url: string, stage: LottieDownloadFailure['stage']) {
-    return downloadLottieResource(url, limit, signal, (details) =>
-      options.onDownloadFailure?.({ stage, ...details }),
+    return downloadLottieResource(
+      url,
+      limit,
+      signal,
+      (details) => options.onDownloadFailure?.({ stage, ...details }),
+      options.proxyUrl,
     );
   }
   let bytes: Buffer;

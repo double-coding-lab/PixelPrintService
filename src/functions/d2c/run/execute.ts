@@ -380,6 +380,7 @@ export async function executeGenerationRun(input: {
       createGenerationTools({
         prepareLottie: (source) =>
           prepareLottieModule(source, input.binary, {
+            proxyUrl: input.proxyUrl,
             onDownloadFailure: (details) =>
               input.reportLottieDownload?.({
                 ...details,

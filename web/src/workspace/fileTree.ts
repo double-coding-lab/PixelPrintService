@@ -1,5 +1,12 @@
 import type { FileInfo } from './types';
 
+/** 文件目录默认仅展示页面源码、脚本及样式。完整列表仍用于资源预览和文件操作。 */
+export function isCodeFile(file: { path: string }) {
+  return /\.(?:[cm]?[jt]s|[jt]sx|html?|css|scss|sass|less|styl|vue|svelte|wxml|wxss|wxs)$/i.test(
+    file.path,
+  );
+}
+
 export type FileNode = {
   key: string;
   title: string;

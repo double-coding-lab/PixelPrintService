@@ -32,9 +32,24 @@ export async function uploadSessionJson(sessionId: string, file: File, signal: A
       .join('')
       .replace(/^-+|-+$/g, '') || 'file';
   const paths = new Set(list.files.map((entry) => entry.path));
-  let path = 'uploads/' + base + '.json';
-  for (let suffix = 2; paths.has(path) || !isEditableFilePath(path); suffix++)
-    path = 'uploads/' + base + '-' + suffix + '.json';
+  const directory = isAnimation ? 'lottie/' : 'uploads/';
+  let path = directory + base + '.json';
+  for (
+    let suffix = 2;
+    paths.has(path) ||
+    (isAnimation && paths.has(path.slice(0, -5) + '.js')) ||
+    !isEditableFilePath(path);
+    suffix++
+  ) {
+    const ending = '-' + suffix;
+    path =
+      directory +
+      Array.from(base)
+        .slice(0, 80 - ending.length)
+        .join('') +
+      ending +
+      '.json';
+  }
   await data(root, {
     method: 'POST',
     body: JSON.stringify({ path, content, baseFileRevision: list.fileRevision }),

@@ -12,7 +12,7 @@ import VersionsPanel from './VersionsPanel';
 import ValidationNotice from './ValidationNotice';
 import type { FileList } from './types';
 import Icon from '../components/Icon';
-import { buildSourceFileTree, directoryKeys, isPreviewImage } from './fileTree';
+import { buildSourceFileTree, directoryKeys, isCodeFile, isPreviewImage } from './fileTree';
 import EditWorkspace from './EditWorkspace';
 import LottieImport from './LottieImport';
 import RepositorySnapshot from './RepositorySnapshot';
@@ -72,9 +72,14 @@ export default function FilesPanel({
     url: file.url ?? null,
     webpUrl: file.webpUrl,
   }));
+  const [showAll, setShowAll] = useState(false);
+  const visibleFiles = useMemo(() => {
+    const files = list?.files ?? [];
+    return showAll ? files : files.filter(isCodeFile);
+  }, [list, showAll]);
   const tree = useMemo(
-    () => buildSourceFileTree(list?.files ?? [], list?.webpFiles ?? [], search),
-    [list, search],
+    () => buildSourceFileTree(visibleFiles, showAll ? (list?.webpFiles ?? []) : [], search),
+    [list, visibleFiles, showAll, search],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -275,7 +280,8 @@ export default function FilesPanel({
         <nav className="file-list" aria-label="会话文件">
           <div className="file-tree-heading">
             <h3>
-              文件 <span className="count">{displayFiles.length}</span>
+              文件{' '}
+              <span className="count">{showAll ? displayFiles.length : visibleFiles.length}</span>
               {validationState && <ValidationNotice state={validationState} />}
             </h3>
             <button
@@ -299,14 +305,24 @@ export default function FilesPanel({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-            <button
-              className="quiet"
-              type="button"
-              disabled={!!search.trim()}
-              onClick={() => setExpanded(expanded.length ? [] : directoryKeys(tree))}
-            >
-              {expanded.length ? '收起目录' : '展开目录'}
-            </button>
+            <div className="file-tree-actions">
+              <button
+                type="button"
+                className="quiet"
+                aria-pressed={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                {showAll ? '仅看代码' : '显示全部'}
+              </button>
+              <button
+                className="quiet"
+                type="button"
+                disabled={!!search.trim()}
+                onClick={() => setExpanded(expanded.length ? [] : directoryKeys(tree))}
+              >
+                {expanded.length ? '收起目录' : '展开目录'}
+              </button>
+            </div>
           </div>
           <div className="file-tree-scroll">
             {loading && !list && (
@@ -315,7 +331,11 @@ export default function FilesPanel({
               </p>
             )}
             {list && !list.files.length && <p className="empty">暂无文件</p>}
-            {!!displayFiles.length && !tree.length && <p className="empty">没有匹配的文件。</p>}
+            {!!displayFiles.length && !tree.length && (
+              <p className="empty">
+                {!showAll && !visibleFiles.length ? '暂无代码文件' : '没有匹配的文件。'}
+              </p>
+            )}
             <Tree.DirectoryTree
               showIcon
               icon={(node) => (

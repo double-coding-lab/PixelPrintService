@@ -2,7 +2,7 @@ import FileTypeIcon from '../components/FileTypeIcon';
 import { useEffect, useMemo, useState } from 'react';
 import { Input, Tree } from 'antd';
 import { buildEditableFileTree, filterEditableFiles, type EditableFile } from './editableFiles';
-import { directoryKeys } from './fileTree';
+import { directoryKeys, isCodeFile } from './fileTree';
 
 export type EditableFileTreeProps = {
   files: EditableFile[];
@@ -23,7 +23,12 @@ export default function EditableFileTree({
 }: EditableFileTreeProps) {
   const [search, setSearch] = useState('');
   const editable = useMemo(() => filterEditableFiles(files), [files]);
-  const tree = useMemo(() => buildEditableFileTree(editable, search), [editable, search]);
+  const [showAll, setShowAll] = useState(false);
+  const visible = useMemo(
+    () => (showAll ? editable : editable.filter(isCodeFile)),
+    [editable, showAll],
+  );
+  const tree = useMemo(() => buildEditableFileTree(visible, search), [visible, search]);
   const [expanded, setExpanded] = useState<string[]>(() =>
     buildEditableFileTree(files)
       .filter((node) => !node.isLeaf)
@@ -44,7 +49,7 @@ export default function EditableFileTree({
     <nav className="editable-file-tree" aria-label="副本文件目录">
       <div className="editable-file-tree-heading">
         <span>
-          文件 <span className="editable-file-tree-count">{editable.length}</span>
+          文件 <span className="editable-file-tree-count">{visible.length}</span>
         </span>
         {readOnly && <span className="editable-file-tree-readonly">只读</span>}
       </div>
@@ -57,6 +62,9 @@ export default function EditableFileTree({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
+        <button type="button" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+          {showAll ? '仅看代码' : '显示全部'}
+        </button>
         <button
           type="button"
           disabled={searching || !tree.length}
@@ -68,7 +76,7 @@ export default function EditableFileTree({
       <div className="editable-file-tree-scroll">
         {!tree.length && (
           <p className="editable-file-tree-empty">
-            {editable.length ? '没有匹配的文件' : '没有可编辑的源文件'}
+            {visible.length ? '没有匹配的文件' : '暂无代码文件'}
           </p>
         )}
         <Tree.DirectoryTree

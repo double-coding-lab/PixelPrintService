@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 76
+revision: 78
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -265,9 +265,13 @@ PNG 原图沿用无损处理。后台按已保存 PNG 的字节数生成同尺�
 
 ## Lottie 动画导入与长期归档
 
+会话文件树和在线编辑文件树默认只显示代码，点击「显示全部」可查看 JSON 和图片。工作台和 Agent 在配置代理时，对 images3.c-ctrip.com 和 file.c-ctrip.com 的 HTTPS 下载先校验公网 DNS，直连发生连接超时等网络错误才尝试代理。
+
+H5 复用项目 LottieAsync 和 onShare，缺失时使用 lottie-web 和 Web Share。RN 使用 lottie-react-native 和 Share.share。 页面接入后需检查播放器可见和画面随时间变化，分享预览不代表已发送。
+
 按会话 ID 搜索「D2C Lottie 下载」可定位远程资源失败。日志含下载阶段（动画源文件或关联图片）、目标主机、耗时、错误码及已收到的 HTTP 状态码。Agent 发起的请求还会记录运行 ID。
 
-空闲会话输入区支持「上传 JSON」。本地文件保存到 `uploads/`；草稿加入文件路径，Lottie 动画附带本地导入指令，用户可补充要求后发送。
+在空闲会话输入区点击「Lottie」可选择本地 JSON 文件。动画 JSON 保存到 `lottie/`，其他 JSON 保存到 `uploads/`。草稿加入文件路径，Lottie 动画附带本地导入指令，用户可补充要求后发送。
 
 在会话「源码与资源」导入 URL 或本地 JSON、静态 JS、ZIP。Agent 使用独立的 `import_lottie` 工具接收 URL 或会话文件路径。工具提取内嵌位图及关联图片，按内容去重，改写图片地址，将 JSON 存入文件服务，同时生成可随源码交付的 `lottie/<名称>.js`。页面本地引入动画数据；远程 JSON 链接可在源码预览中查看。导入本身不会创建首次 D2C 版本。
 

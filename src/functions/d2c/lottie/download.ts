@@ -2,6 +2,7 @@ import { lookup } from 'node:dns';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { ProxyAgent, request as proxyRequest } from 'undici';
 import ipaddr from 'ipaddr.js';
 import { SessionError } from '../session/access';
 
@@ -65,22 +66,32 @@ export async function downloadLottieResource(
   limit: number,
   deadline?: AbortSignal,
   onFailure?: (failure: Omit<LottieDownloadFailure, 'stage'>) => void,
+  proxyUrl?: string,
 ) {
   const started = performance.now();
   let httpStatus: number | undefined;
   let url = remoteUrl(value);
   const timeout = AbortSignal.timeout(15000);
   const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
+  let proxy: ProxyAgent | undefined;
   try {
     for (let hop = 0; ; hop++) {
       httpStatus = undefined;
       const get = url.protocol === 'https:' ? httpsRequest : httpRequest;
+      // 代理仅用于固定的 HTTPS CDN。每次跳转重新校验，直连 DNS 校验失败时禁止转发。
+      const canRetry =
+        proxyUrl &&
+        url.protocol === 'https:' &&
+        ['images3.c-ctrip.com', 'file.c-ctrip.com'].includes(url.hostname);
+      const connect = new AbortController();
+      const directSignal = canRetry ? AbortSignal.any([signal, connect.signal]) : signal;
+      let verified = false;
       const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
         const request = get(
           url,
           {
             agent: false,
-            signal,
+            signal: directSignal,
             lookup(host, options, done) {
               lookup(host, { all: true, verbatim: false }, (err, addresses) => {
                 if (
@@ -91,6 +102,7 @@ export async function downloadLottieResource(
                   done(err ?? invalid(), '', 0);
                   return;
                 }
+                verified = true;
                 const first = addresses[0];
                 done(null, options.all ? addresses : first.address, first.family);
               });
@@ -98,14 +110,37 @@ export async function downloadLottieResource(
           },
           resolve,
         );
+        // 收到响应头后沿用整次下载的时间预算，避免截断较大动画。
+        if (canRetry) {
+          const timer = setTimeout(() => connect.abort(), 4000);
+          request.once('response', () => clearTimeout(timer));
+          request.once('error', () => clearTimeout(timer));
+        }
         request.once('error', reject);
         request.end();
+      }).catch(async (error) => {
+        if (
+          !canRetry ||
+          !verified ||
+          signal.aborted ||
+          (!directSignal.aborted &&
+            !['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'].includes(
+              error?.code,
+            ))
+        )
+          throw error;
+        proxy ??= new ProxyAgent(proxyUrl);
+        const result = await proxyRequest(url, { dispatcher: proxy, method: 'GET', signal });
+        return { statusCode: result.statusCode, headers: result.headers, body: result.body };
       });
+      const body = 'body' in response ? response.body : response;
       try {
         const status = response.statusCode;
         httpStatus = status;
         if (status && [301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-          const next = remoteUrl(response.headers.location, url);
+          const location = response.headers.location;
+          if (typeof location !== 'string') throw invalid();
+          const next = remoteUrl(location, url);
           if (hop === 3) throw Object.assign(new Error(), { code: 'TOO_MANY_REDIRECTS' });
           url = next;
           continue;
@@ -116,7 +151,7 @@ export async function downloadLottieResource(
         if (Number(response.headers['content-length']) > limit) throw tooLarge();
         let size = 0;
         const parts: Buffer[] = [];
-        for await (const chunk of response) {
+        for await (const chunk of body) {
           const part = Buffer.from(chunk);
           size += part.length;
           if (size > limit) throw tooLarge();
@@ -124,7 +159,7 @@ export async function downloadLottieResource(
         }
         return { bytes: Buffer.concat(parts, size), url: url.href };
       } finally {
-        response.destroy();
+        body.destroy();
       }
     }
   } catch (error) {
@@ -145,5 +180,7 @@ export async function downloadLottieResource(
       'LOTTIE_DOWNLOAD_FAILED',
       '下载动画或图片失败，请确认链接可公开访问，或上传本地文件',
     );
+  } finally {
+    await proxy?.destroy();
   }
 }

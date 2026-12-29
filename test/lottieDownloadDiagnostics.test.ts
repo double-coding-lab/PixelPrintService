@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import dns from 'node:dns';
+import { createServer } from 'node:http';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import { Readable } from 'node:stream';
@@ -9,9 +11,10 @@ import { sessionStore } from './helpers/sessionStore';
 import { createSessionService } from '../src/functions/d2c/session/service';
 import { createFileService } from '../src/functions/d2c/files/service';
 import lottieRoutes from '../src/functions/d2c/lottie/routes';
-import type {
-  LottieDownloadFailure,
-  LottieDownloadReporter,
+import {
+  downloadLottieResource,
+  type LottieDownloadFailure,
+  type LottieDownloadReporter,
 } from '../src/functions/d2c/lottie/download';
 import { prepareLottieModule } from '../src/functions/d2c/lottie/import';
 import { SessionError } from '../src/functions/d2c/session/access';
@@ -132,4 +135,51 @@ test('会话导入接口记录会话标识，即使日志投递异常也保留�
     errorCode: 'ETIMEDOUT',
     sessionId: session.sessionId,
   });
+});
+
+test('仅已通过公网 DNS 校验的指定 CDN 连接超时可重试代理', async (t) => {
+  const attempts: string[] = [];
+  const proxy = createServer();
+  proxy.on('connect', (req, socket) => {
+    attempts.push(req.url ?? '');
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const address = proxy.address();
+  assert.ok(address && typeof address !== 'string');
+  const proxyUrl = 'http://127.0.0.1:' + address.port;
+  let ip = '127.0.0.1';
+  let code = 'ETIMEDOUT';
+  const lookup = t.mock.method(dns, 'lookup', (_: string, _options: unknown, done: Function) =>
+    done(null, [{ address: ip, family: 4 }]),
+  );
+  const request = t.mock.method(https, 'request', (url: URL, options: { lookup: Function }) => {
+    const req = new EventEmitter();
+    return Object.assign(req, {
+      end() {
+        options.lookup(url.hostname, {}, (error: Error | null) =>
+          req.emit('error', error ?? Object.assign(new Error(), { code })),
+        );
+      },
+    });
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    lookup.mock.restore();
+    request.mock.restore();
+    syncBuiltinESMExports();
+    proxy.close();
+  });
+  const download = (host: string) =>
+    downloadLottieResource('https://' + host + '/a.json', 1024, undefined, undefined, proxyUrl);
+  const cdn = 'images3.c-ctrip.com';
+  await assert.rejects(download(cdn), { reason: 'LOTTIE_REMOTE_URL' });
+  ip = '8.8.8.8';
+  await assert.rejects(download('unrelated.example.org'), { reason: 'LOTTIE_DOWNLOAD_FAILED' });
+  code = 'CERT_HAS_EXPIRED';
+  await assert.rejects(download(cdn), { reason: 'LOTTIE_DOWNLOAD_FAILED' });
+  assert.deepEqual(attempts, []);
+  code = 'ETIMEDOUT';
+  await assert.rejects(download(cdn), { reason: 'LOTTIE_DOWNLOAD_FAILED' });
+  assert.deepEqual(attempts, [cdn + ':443']);
 });

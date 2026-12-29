@@ -1420,7 +1420,12 @@ summary::-webkit-details-marker {
   padding: 10px;
   border-bottom: 1px solid var(--line);
 }
-.file-tree-toolbar > button {
+.file-tree-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.file-tree-actions > button {
   justify-self: start;
   font-size: 10px;
   height: 20px;

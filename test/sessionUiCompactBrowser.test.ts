@@ -94,6 +94,7 @@ test(
           fileRevision: 1,
           files: [
             { fileId: 'code', path: 'src/App.tsx', kind: 'source', size: 10, revision: 1 },
+            { fileId: 'json', path: 'lottie/ch.json', kind: 'source', size: 11, revision: 1 },
             ...['red', 'blue'].map((name) => ({
               fileId: name,
               path: 'assets/' + name + '.png',
@@ -145,6 +146,14 @@ test(
     if ((await trigger.getAttribute('aria-expanded')) === 'true') await trigger.click();
     await page.locator('.action-menu-actions').waitFor({ state: 'hidden' });
     await page.getByText('源码与资源', { exact: true }).click();
+    const filesTree = page.getByRole('navigation', { name: '会话文件' });
+    await filesTree.getByText('App.tsx', { exact: true }).waitFor();
+    const animation = filesTree.getByText('ch.json', { exact: true });
+    assert.equal(await animation.count(), 0);
+    await filesTree.getByRole('button', { name: '显示全部' }).click();
+    await animation.waitFor();
+    await filesTree.getByRole('button', { name: '仅看代码' }).click();
+    await animation.waitFor({ state: 'hidden' });
     await page.getByText('图片 2', { exact: true }).click();
     const images = page.getByRole('region', { name: '会话图片资源', exact: true });
     await images.getByAltText('assets/red.png', { exact: true }).waitFor();

@@ -13,6 +13,10 @@ import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
 export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl: string | null) {
   return [
     paintInstructions,
+    '用户明确要添加 Lottie 时，使用 import_lottie 导入或复用已有 lottie/*.js。按指定位置接入页面，保留原切图作回退，避免静态图遮挡动画。局部接入直接检查目标组件和样式。构建后检查播放器可见且画面随时间变化；单张截图只说明静态效果，证据不足时说明验证范围。分享预览只检查入口和配置，真实发送由用户操作。',
+    target === 'h5'
+      ? 'H5 优先复用项目 LottieAsync，jsonLoader 使用动态 import 加载本地 JS。缺少组件时用 lottie-web/build/player/lottie_light 封装 LottieAsync，使用有尺寸的容器、SVG、autoplay、loop、animationData，卸载时 destroy。分享复用项目 onShare，缺少时在点击事件内使用 Web Share API。'
+      : 'RN 使用 lottie-react-native 默认导出的 LottieView，分享用 react-native 的 Share.share。原生组件传入本地默认导出 source、明确宽高的 style、autoPlay 和 loop。原生端有外链位图时先 await 同一模块的 loadLottieForNative(animation)，Web 预览直接使用 animation。',
     '局部开发或修正时优先使用当前区块设计截图；未提供时用 figma(command=screenshot,nodeId=区块节点,scale=1) 查看，仅截相关区块，保留首次整页基准。',
     ...(target === 'h5'
       ? [

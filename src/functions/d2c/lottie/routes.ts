@@ -10,6 +10,7 @@ type Options = {
   files: FileService;
   storage: () => Parameters<typeof prepareLottieModule>[1];
   uploadLimit: () => number;
+  proxyUrl?: () => Promise<string>;
 };
 
 /** 与普通会话文件路由共享登录、同源和隐私保护，网络和持久上传均在短事务之外。 */
@@ -28,6 +29,7 @@ export default async function lottieRoutes(app: FastifyInstance, options: Option
         options.storage(),
         {
           maxBytes: options.uploadLimit(),
+          proxyUrl: await options.proxyUrl?.(),
           onDownloadFailure: (details) =>
             options.reportLottieDownload?.({ ...details, sessionId: id }),
         },
