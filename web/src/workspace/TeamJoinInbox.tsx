@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Empty, Modal, Space } from 'antd';
-import { data, errorMessage, id } from './api';
+import { Alert, Badge, Button, Empty, Modal, Space } from 'antd';
+import Icon from '../components/Icon';
+import { type ApiError, data, errorMessage, id } from './api';
 
 type JoinMail = { requestId: string; teamName: string; applicantId: string };
 
@@ -56,26 +57,47 @@ export function TeamJoinInbox() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!open) return;
     const url = new URL(window.location.href);
     if (url.searchParams.has('teamInbox')) {
       url.searchParams.delete('teamInbox');
       window.history.replaceState(window.history.state, '', url);
     }
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
-    data<JoinMail[]>('/team-join-inbox', { signal: controller.signal })
-      .then((result) => {
+    let reading = false;
+    let refreshQueued = false;
+    async function refresh() {
+      if (document.hidden || controller.signal.aborted) return;
+      if (reading) {
+        refreshQueued = true;
+        return;
+      }
+      reading = true;
+      try {
+        const result = await data<JoinMail[]>('/team-join-inbox', { signal: controller.signal });
         if (!controller.signal.aborted) setRows(result);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorMessage(e));
-      })
-      .finally(() => {
+      } catch (e) {
+        if (open && !controller.signal.aborted) setError(errorMessage(e));
+      } finally {
+        reading = false;
         if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
+        if (refreshQueued) {
+          refreshQueued = false;
+          void refresh();
+        }
+      }
+    }
+    setLoading(open);
+    setError('');
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [open, revision]);
   async function decide(requestId: string, approve: boolean) {
     setBusy(requestId);
@@ -85,8 +107,10 @@ export function TeamJoinInbox() {
         method: 'POST',
         body: JSON.stringify({ approve }),
       });
+      setRows((current) => current.filter((row) => row.requestId !== requestId));
       setRevision((v) => v + 1);
     } catch (e) {
+      if ((e as ApiError).status === 404) setRevision((v) => v + 1);
       setError(errorMessage(e));
     } finally {
       setBusy('');
@@ -94,9 +118,18 @@ export function TeamJoinInbox() {
   }
   return (
     <>
-      <Button type="text" onClick={() => setOpen(true)}>
-        站内信
-      </Button>
+      <Button
+        type="text"
+        className="team-inbox-trigger"
+        title="站内信"
+        aria-label={rows.length ? '站内信，有待审批申请' : '站内信'}
+        onClick={() => setOpen(true)}
+        icon={
+          <Badge dot={rows.length > 0}>
+            <Icon name="mail" />
+          </Badge>
+        }
+      />
       <Modal
         title="站内信 · 加入团队申请"
         open={open}

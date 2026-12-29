@@ -520,6 +520,9 @@ button.wb-row:focus-visible {
   .wb-tools kbd {
     display: none;
   }
+  .wb-side:not([popover]) footer .team-inbox-trigger .icon {
+    display: block;
+  }
   .wb-side:not([popover]) footer,
   .wb-side:not([popover]) .wb-spaces {
     grid-column: 1/-1;

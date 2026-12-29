@@ -207,12 +207,28 @@ test(
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
     await page.getByRole('button', { name: '申请加入团队' }).click();
     await page.getByText(/申请已提交/).waitFor();
+    const mail = page.getByRole('button', { name: /^站内信/ });
+    const dot = mail.locator('.ant-badge-dot');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await dot.waitFor();
+    await mail.click();
+    await page
+      .getByRole('dialog', { name: /站内信/ })
+      .getByText('new-member')
+      .waitFor();
+    await page.keyboard.press('Escape');
+    await dot.waitFor();
+    joinPending = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await dot.waitFor({ state: 'hidden' });
+    joinPending = true;
     await page.goto(new URL('/workbench?teamInbox=1', page.url()).href);
     const inbox = page.getByRole('dialog', { name: /站内信/ });
     await inbox.getByText('new-member').waitFor();
     assert.ok(joinPending);
     await inbox.getByRole('button', { name: '同意申请' }).click();
     await inbox.getByText('暂无待审批申请').waitFor();
+    await dot.waitFor({ state: 'hidden' });
     await page.keyboard.press('Escape');
     await inbox.waitFor({ state: 'hidden' });
     const dialog = page.getByRole('dialog');

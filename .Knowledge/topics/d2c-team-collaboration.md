@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 16
+revision: 17
 summary: "团队成员、工作区会话管理权限、创建人与凭据隔离"
 primary: feature
 confidence: inferred
@@ -100,6 +100,8 @@ confidence: inferred
 ## 从会话链接申请加入团队
 
 登录后打开无权限的会话，可点击「申请加入团队」。服务端按会话和工作区的实际归属查找团队。私人、公共或失效链接统一回执，避免泄露资源信息。同一账号对同一团队只保留一封待审批站内信，重复点击不会重复提醒。只有团队创建人可在工作台「站内信」中同意或拒绝。批准后申请人成为团队成员，再次打开原链接即可按团队权限访问。
+
+工作台用信封图标打开站内信。当前账号有有效待审批申请时显示红点，打开查看会保留红点。同意、拒绝或其他成员已将申请人加入团队后，待办列表更新，最后一条待办清除时红点消失。页面回到前台时刷新，前台停留期间每 30 秒检查一次。
 
 飞书只向团队创建人发送一条私信，链接打开站内信。飞书发送失败时仍可在站内审批。自托管可在服务端 project.config.json 的 runtime.d2c.feishuNotification 设置 enabled、appId、appSecret 和 recipientUserIds。recipientUserIds 将小写平台账号 ID 映射到该创建人的飞书 user_id。未绑定的创建人仅收到站内申请。数据库升级脚本为 docs/sql/team-join-requests.sql。
 

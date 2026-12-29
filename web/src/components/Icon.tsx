@@ -32,6 +32,7 @@ const paths = {
   folder: 'M3 7V5h6l2 2h10v12H3V7Z',
   trash: 'M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5',
   refresh: 'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   chat: 'M4 4h16v12H9l-5 4V4Z',
   code: 'm8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16',
   arrow: 'M5 12h14m-6-6 6 6-6 6',
