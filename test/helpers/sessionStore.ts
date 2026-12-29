@@ -15,6 +15,7 @@ export function sessionStore() {
   const tables: Record<string, Row[]> = {
     D2cTeam: [],
     D2cTeamMember: [],
+    D2cTeamJoinRequest: [],
     D2cWorkspace: [
       {
         workspaceId: 'workspace-a',

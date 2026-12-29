@@ -80,3 +80,45 @@ test('团队改名与删除路由使用当前身份，严格参数及同源授�
     401,
   );
 });
+
+test('团队申请和审批仅接受当前身份，同源提交，失效会话不泄露信息', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  app.decorateRequest(
+    'getUser',
+    async () => ({ userId: 'actor' }) as Awaited<ReturnType<FastifyRequest['getUser']>>,
+  );
+  const calls: unknown[][] = [];
+  const service = {
+    async requestJoin(...args: unknown[]) {
+      calls.push(args);
+    },
+    async decideJoin(...args: unknown[]) {
+      calls.push(args);
+    },
+    async joinInbox() {
+      return [];
+    },
+  } as unknown as TeamService;
+  await app.register(teamRoutes, { prefix: '/api/d2c', teamService: service });
+  const headers = { 'x-requested-with': 'PixelPrint' };
+  const url = '/api/d2c/workspaces/w/sessions/s/join-requests';
+  assert.equal((await app.inject({ method: 'POST', url })).statusCode, 403);
+  assert.equal(
+    (await app.inject({ method: 'POST', url, headers, payload: { ownerId: 'spoof' } })).statusCode,
+    422,
+  );
+  assert.equal((await app.inject({ method: 'POST', url, headers })).statusCode, 202);
+  const requestId = '12345678-1234-4123-8234-123456789abc';
+  const decision = '/api/d2c/team-join-inbox/' + requestId + '/decision';
+  assert.equal((await app.inject({ method: 'GET', url: decision })).statusCode, 404);
+  assert.equal(
+    (await app.inject({ method: 'POST', url: decision, headers, payload: { approve: true } }))
+      .statusCode,
+    200,
+  );
+  assert.deepEqual(calls, [
+    ['actor', 'w', 's'],
+    ['actor', requestId, true],
+  ]);
+});

@@ -3,6 +3,7 @@ import { initD2cSavedWork } from './D2cSavedWork';
 import { initD2cSessionShare } from './D2cSessionShare';
 import type { Sequelize } from 'sequelize';
 import { initD2cTeam } from './D2cTeam';
+import { initD2cTeamJoinRequest } from './D2cTeamJoinRequest';
 import { initD2cTeamMember } from './D2cTeamMember';
 import { initD2cWorkspace } from './D2cWorkspace';
 import { initD2cWorkspaceRevision } from './D2cWorkspaceRevision';
@@ -28,6 +29,7 @@ const registry = [
   initD2cSessionShare,
   initD2cTeam,
   initD2cTeamMember,
+  initD2cTeamJoinRequest,
   initD2cWorkspace,
   initD2cWorkspaceRevision,
   initD2cSession,

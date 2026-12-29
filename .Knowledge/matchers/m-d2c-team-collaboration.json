@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "申请加入团队",
+    "团队审批站内信",
     "团队",
     "成员",
     "共享工作区",

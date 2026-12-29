@@ -1,3 +1,4 @@
+import { RequestTeamAccess } from './TeamJoinInbox';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading from '../components/PandaLoading';
 import { RepositoryDelivery } from './Repository';
@@ -630,6 +631,14 @@ export default function SessionPanel({
             <PandaErrorState
               {...error}
               title="聊天记录加载失败"
+              action={
+                <RequestTeamAccess
+                  key={workspaceId + '/' + sessionId}
+                  workspaceId={workspaceId}
+                  sessionId={sessionId}
+                  status={error.status}
+                />
+              }
               missingTitle="会话不存在"
               onBack={onBack}
               onRetry={() => setRetry((value) => value + 1)}

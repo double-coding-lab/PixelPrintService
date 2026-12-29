@@ -1,6 +1,7 @@
 import PandaLoading from '../components/PandaLoading';
 import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import { formatCreatorLabel } from './creatorLabel';
+import { TeamJoinInbox } from './TeamJoinInbox';
 import React, {
   createContext,
   useCallback,
@@ -488,6 +489,7 @@ export default function TeamSettings({
 
   return (
     <>
+      <TeamJoinInbox />
       <Button
         className="team-settings-trigger"
         title="团队管理"

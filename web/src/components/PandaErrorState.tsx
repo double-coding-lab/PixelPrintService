@@ -39,6 +39,7 @@ export default function PandaErrorState({
   backLabel = '返回工作台',
   onRetry,
   retryLabel = '重新加载',
+  action,
 }: {
   title: string;
   message: string;
@@ -48,6 +49,7 @@ export default function PandaErrorState({
   backLabel?: string;
   onRetry?: () => void;
   retryLabel?: string;
+  action?: React.ReactNode;
 }) {
   const kind = errorKind(status);
   const unavailable = kind === 'locked' || kind === 'missing';
@@ -71,6 +73,7 @@ export default function PandaErrorState({
       <h2>{heading}</h2>
       {description && description !== heading && <p>{description}</p>}
       <div className="panda-error-actions">
+        {action}
         {onBack && (
           <Button type={retry ? 'default' : 'primary'} onClick={onBack}>
             {backLabel}

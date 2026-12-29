@@ -618,6 +618,9 @@ test(
       [{ teamId: 't2' }, { teamId: 't2' }],
     );
     await click('团队管理');
+    await wait(`document.querySelector('.team-heading')?.textContent.includes('研发组')`);
+    await select('选择团队', '设计组');
+    await wait(`document.querySelector('.team-heading')?.textContent.includes('设计组')`);
     await wait(`!!document.querySelector('#team-member-userId')`);
     await input('#team-member-userId', 'new/userId');
     await click('添加成员');

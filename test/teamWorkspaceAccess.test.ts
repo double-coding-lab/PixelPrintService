@@ -1,5 +1,6 @@
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
+import { deliverCreatorReminder } from '../src/functions/d2c/team/creatorReminder';
 import test from 'node:test';
 import { Op, type Sequelize } from 'sequelize';
 import { createTeamService } from '../src/functions/d2c/team/service';
@@ -21,6 +22,7 @@ function fixture() {
     [
       'D2cTeam',
       'D2cTeamMember',
+      'D2cTeamJoinRequest',
       'D2cWorkspace',
       'D2cSession',
       'D2cWorkspaceRevision',
@@ -680,4 +682,51 @@ test('团队删除与工作区转入并发时不会留下悬空团队归属', as
         f.tables.D2cTeam.some((team) => team.teamId === workspace.teamId),
     );
   }
+});
+
+test('加入申请只提醒团队创建人，重复申请不重发，审批前后权限隔离', async () => {
+  const f = fixture();
+  const { teamId } = await f.team.create({ userId: 'owner' }, '运营团队');
+  await f.team.addMember('owner', teamId, 'editor');
+  f.seedWorkspace('target', 'editor', teamId);
+  f.seedWorkspace('personal', 'editor', null);
+  assert.equal(await f.team.requestJoin('new', 'personal', 'session-personal'), undefined);
+  assert.equal(await f.team.requestJoin('new', 'target', 'session-personal'), undefined);
+  const results = await Promise.all(
+    [1, 2].map(() => f.team.requestJoin('new', 'target', 'session-target')),
+  );
+  const reminders = results.filter((r) => r !== undefined);
+  assert.equal(reminders.length, 1);
+  const { ownerId, requestId } = reminders[0]!;
+  assert.equal(ownerId, 'owner');
+  const sent: string[] = [];
+  await deliverCreatorReminder(
+    requestId,
+    ownerId,
+    'https://pixelprint.example',
+    async (message) => {
+      sent.push(message.receive_id);
+      assert.equal(message.uuid, requestId);
+      assert.ok(
+        JSON.parse(message.content).text.includes(
+          'https://pixelprint.example/workbench?teamInbox=1',
+        ),
+      );
+    },
+  );
+  assert.deepEqual(sent, ['owner']);
+  assert.deepEqual(await f.team.joinInbox('editor'), []);
+  assert.deepEqual(await f.team.joinInbox('owner'), [
+    { requestId, applicantId: 'new', teamName: '运营团队' },
+  ]);
+  await assert.rejects(f.team.decideJoin('editor', requestId, true));
+  assert.ok(!f.tables.D2cTeamMember.some((row) => row.userId === 'new'));
+  await f.team.decideJoin('owner', requestId, false);
+  assert.ok(!f.tables.D2cTeamMember.some((row) => row.userId === 'new'));
+  const retry = await f.team.requestJoin('new', 'target', 'session-target');
+  await f.team.decideJoin('owner', retry!.requestId, true);
+  assert.ok(f.tables.D2cTeamMember.some((row) => row.userId === 'new' && row.teamId === teamId));
+  await assert.rejects(f.team.decideJoin('owner', retry!.requestId, true));
+  assert.deepEqual(await f.team.joinInbox('owner'), []);
+  assert.equal(await f.team.requestJoin('new', 'target', 'session-target'), undefined);
 });

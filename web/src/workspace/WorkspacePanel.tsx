@@ -1,3 +1,4 @@
+import { RequestTeamAccess } from './TeamJoinInbox';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { remote, RepositoryPicker } from './Repository';
@@ -264,6 +265,14 @@ export default function WorkspacePanel({
             <PandaErrorState
               {...loadError}
               title="工作区加载失败"
+              action={
+                <RequestTeamAccess
+                  key={workspaceId + '/' + sessionId}
+                  workspaceId={workspaceId}
+                  sessionId={sessionId}
+                  status={loadError.status}
+                />
+              }
               missingTitle="此工作区不可用"
               onBack={onBack}
               onRetry={() => {

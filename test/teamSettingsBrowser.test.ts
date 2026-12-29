@@ -33,13 +33,14 @@ test(
           import {App,ConfigProvider} from 'antd';
           import zhCN from 'antd/locale/zh_CN';
           import TeamSettings,{TeamProvider,openTeamCreation} from './web/src/workspace/TeamSettings';
+          import {RequestTeamAccess} from './web/src/workspace/TeamJoinInbox';
           const originalFetch=window.fetch;
           window.fetch=(url,init)=>originalFetch(url,/\\/teams\\/[^/?]+$/.test(String(url))?{...init,signal:undefined}:init);
           window.creationResults=[];
           createRoot(document.getElementById('root')).render(<ConfigProvider locale={zhCN} button={{autoInsertSpace:false}}><App><TeamProvider>
             <input aria-label="工作区草稿" defaultValue="原工作区草稿"/>
             <button onClick={()=>openTeamCreation(team=>window.creationResults.push(team))}>外部创建入口</button>
-            <TeamSettings/>
+            <TeamSettings/><RequestTeamAccess workspaceId="w" sessionId="s" status={404}/>
           </TeamProvider></App></ConfigProvider>);`,
       },
       bundle: true,
@@ -95,6 +96,7 @@ test(
       }
       assert.fail(`未收到待放行的 ${kind} 请求`);
     }
+    let joinPending = false;
     let detailFailure = false;
     let failCreation = false;
     let holdCreation = false;
@@ -122,6 +124,22 @@ test(
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+      if (path === '/api/d2c/workspaces/w/sessions/s/join-requests' && req.method === 'POST') {
+        joinPending = true;
+        res.statusCode = 202;
+        return send({ received: true });
+      }
+      if (path === '/api/d2c/team-join-inbox')
+        return send(
+          joinPending
+            ? [{ requestId: 'join-r', teamName: '研发组', applicantId: 'new-member' }]
+            : [],
+        );
+      if (path === '/api/d2c/team-join-inbox/join-r/decision' && req.method === 'POST') {
+        assert.deepEqual(body, { approve: true });
+        joinPending = false;
+        return send({ handled: true });
+      }
       if (req.method !== 'GET') writes.push({ path, method: req.method!, body });
       if (path === '/api/d2c/users/resolve') {
         send({ users: (body.eids as string[]).map((eid) => ({ eid, name: '目录姓名' })) });
@@ -187,6 +205,16 @@ test(
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.setDefaultTimeout(6000);
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+    await page.getByRole('button', { name: '申请加入团队' }).click();
+    await page.getByText(/申请已提交/).waitFor();
+    await page.goto(new URL('/workbench?teamInbox=1', page.url()).href);
+    const inbox = page.getByRole('dialog', { name: /站内信/ });
+    await inbox.getByText('new-member').waitFor();
+    assert.ok(joinPending);
+    await inbox.getByRole('button', { name: '同意申请' }).click();
+    await inbox.getByText('暂无待审批申请').waitFor();
+    await page.keyboard.press('Escape');
+    await inbox.waitFor({ state: 'hidden' });
     const dialog = page.getByRole('dialog');
     const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
     const currentTeam = async (name: string) => {

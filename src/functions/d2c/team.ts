@@ -132,4 +132,33 @@ export default async function teamRoutes(
       data: await service.removeMember((await request.getUser()).userId, id, userId),
     });
   });
+  app.post('/workspaces/:workspaceId/sessions/:sessionId/join-requests', async (request, reply) => {
+    const { workspaceId, sessionId } = z
+      .object({ workspaceId: id, sessionId: id })
+      .parse(request.params);
+    z.object({})
+      .strict()
+      .parse(request.body ?? {});
+    const notice = await service.requestJoin(
+      (await request.getUser()).userId,
+      workspaceId,
+      sessionId,
+    );
+    if (notice) {
+      void import('./team/joinNotification')
+        .then(({ notifyTeamCreator }) => notifyTeamCreator(app, notice))
+        .catch(() => app.log.warn('团队申请飞书提醒投递失败'));
+    }
+    // 私人、失效或无权的链接使用相同回执，不暴露资源是否存在。
+    return reply.code(202).send(responseData.success({ data: { received: true } }));
+  });
+  app.get('/team-join-inbox', async (request) =>
+    responseData.success({ data: await service.joinInbox((await request.getUser()).userId) }),
+  );
+  app.post('/team-join-inbox/:requestId/decision', async (request) => {
+    const { requestId } = z.object({ requestId: z.string().uuid() }).parse(request.params);
+    const { approve } = z.object({ approve: z.boolean() }).strict().parse(request.body);
+    await service.decideJoin((await request.getUser()).userId, requestId, approve);
+    return responseData.success({ data: { handled: true } });
+  });
 }

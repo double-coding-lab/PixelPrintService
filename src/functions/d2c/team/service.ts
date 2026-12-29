@@ -1,3 +1,4 @@
+import { createJoinRequests } from './joinRequests';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import { PUBLIC_TEAM_ID, PUBLIC_TEAM_NAME } from '../../../shared/publicTeam';
 import { randomUUID } from 'node:crypto';
@@ -79,6 +80,7 @@ export function createTeamService(mysql: Sequelize) {
   }
 
   return {
+    ...createJoinRequests(mysql),
     /** 原子创建团队与创建者成员记录；业务 ID 和成员 userId 均由服务端确定。 */
     async create(owner: { userId: string; name?: string }, name: string) {
       const userId = normalizeUserId(owner.userId),
@@ -163,6 +165,7 @@ export function createTeamService(mysql: Sequelize) {
             '团队仍有关联工作区，请先将工作区移出团队',
           );
         await members.destroy({ where: { teamId: id }, transaction });
+        await mysql.models.D2cTeamJoinRequest.destroy({ where: { teamId: id }, transaction });
         await row.destroy({ transaction });
         return { teamId: id };
       });
@@ -180,6 +183,10 @@ export function createTeamService(mysql: Sequelize) {
           }))
         )
           await members.create({ teamId: id, userId: user }, { transaction });
+        await mysql.models.D2cTeamJoinRequest.destroy({
+          where: { teamId: id, applicantId: user },
+          transaction,
+        });
         return detail(row, userId, transaction);
       });
     },
@@ -191,6 +198,10 @@ export function createTeamService(mysql: Sequelize) {
         if (sameUser(row.createdUserId, user))
           throw new TeamError(409, 'TEAM_OWNER_CANNOT_BE_REMOVED', '不能移除团队创建者');
         await members.destroy({ where: { teamId: id, userId: user }, transaction });
+        await mysql.models.D2cTeamJoinRequest.destroy({
+          where: { teamId: id, applicantId: user },
+          transaction,
+        });
         return detail(row, userId, transaction);
       });
     },
