@@ -1,0 +1,27 @@
+.Knowledge/topics/d2c-team-collaboration.md
+  s_e16f52fd1de115::t_06a0072a3f285d 90-91
+test/sessionMigrationBrowser.test.ts
+  s_e16f52fd1de115::t_1d75f27fb6b47e 205-211,246-247,343-355
+web/src/main.tsx
+  s_e16f52fd1de115::t_06131f2b312d4c 20,74,279,309-312
+web/src/workspace/TeamSettings.tsx
+  s_e16f52fd1de115::t_10fde2087c55f4 280-288,494,498
+web/src/workspace/WorkspaceSwitcher.tsx
+  s_e16f52fd1de115::t_57fed694c8ce9e 21-40,45,53,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "bbb834afad56b026875bd8f2de11a10cd5f0001d",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
