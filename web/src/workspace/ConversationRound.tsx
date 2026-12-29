@@ -4,6 +4,7 @@ import React, { type ReactNode } from 'react';
 import { App, Button } from 'antd';
 import Icon from '../components/Icon';
 import TimelineActivity from './TimelineActivity';
+import ModelChangeNotice from './ModelChangeNotice';
 import LazyDetails from './LazyDetails';
 import { formatRoundDuration, projectConversationRound } from './roundProjection';
 import type { TimelineEntry } from './types';
@@ -215,6 +216,13 @@ export default function ConversationRound({
     if (folded.has(entry.entryId)) older.push(entry);
     else {
       flushOlder();
+      if (entry.data.role === 'user' && entry.data.switchedModel) {
+        messages.push(
+          <li key={entry.entryId + '-model-change'}>
+            <ModelChangeNotice from={entry.data.previousModel} to={entry.data.switchedModel} />
+          </li>,
+        );
+      }
       messages.push(message(entry));
     }
   }

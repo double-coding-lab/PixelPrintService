@@ -329,7 +329,22 @@ test(
       .filter({ has: page.getByRole('heading', { name: '连接模型' }) });
     await page.getByRole('button', { name: '模型凭据', exact: true }).click();
     await modelSettings.getByLabel('模型 Base URL').fill('https://example.test/v1');
-    await modelSettings.getByLabel('模型名称').fill('fixture-model');
+    const modelName = modelSettings.getByLabel('模型名称');
+    await modelName.click();
+    const focusFits = () =>
+      modelName.evaluate((input: HTMLInputElement) => {
+        const style = getComputedStyle(input);
+        return (
+          document.activeElement === input &&
+          style.outlineStyle === 'solid' &&
+          parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) <= 0
+        );
+      });
+    assert.ok(await focusFits());
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focusFits());
+    await modelName.fill('fixture-model');
     await modelSettings
       .getByLabel('模型 Token', { exact: true })
       .fill('offline-model-fixture-token');

@@ -191,6 +191,8 @@ export type TimelineEntry = {
     revision?: number;
     role?: string;
     authorUserId?: string;
+    previousModel?: string;
+    switchedModel?: string;
     text?: string;
     /** Lightweight history locator; the full thought is fetched only while expanded. */
     detailSeq?: number;

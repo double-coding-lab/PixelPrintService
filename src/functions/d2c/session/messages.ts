@@ -497,6 +497,24 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
                 workspace,
                 transaction,
               );
+        const previousModel =
+          !resumeFromRunId && session.timelineSeq
+            ? (
+                await findOrderedOne(runs, 'runId', {
+                  where: { sessionId },
+                  attributes: ['modelSnapshot'],
+                  order: [
+                    ['createdAt', 'DESC'],
+                    ['id', 'DESC'],
+                  ],
+                  transaction,
+                })
+              )?.modelSnapshot
+            : null;
+        const switched =
+          typeof previousModel?.MODEL_NAME === 'string' &&
+          (previousModel.MODEL_NAME !== model.MODEL_NAME ||
+            Boolean(previousModel.modelCredentialId) !== Boolean(modelCredentialId));
         const runId = randomUUID();
         const run = await runs.create(
           {
@@ -583,6 +601,14 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
                 role: 'user',
                 authorUserId: userId,
                 text: input.content,
+                ...(switched
+                  ? {
+                      previousModel:
+                        (previousModel.modelCredentialId ? '个人 · ' : '平台 · ') +
+                        previousModel.MODEL_NAME,
+                      switchedModel: (modelCredentialId ? '个人 · ' : '平台 · ') + model.MODEL_NAME,
+                    }
+                  : {}),
                 ...(attachments.length ? { attachments } : {}),
               },
         });

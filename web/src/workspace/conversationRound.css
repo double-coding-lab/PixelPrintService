@@ -204,3 +204,39 @@
     transition: none;
   }
 }
+
+.model-change-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #667085;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.model-change-notice::before,
+.model-change-notice::after {
+  content: '';
+  flex: 1 1 24px;
+  border-top: 1px solid #e1e4ea;
+}
+.model-change-notice .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.model-change-notice button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}

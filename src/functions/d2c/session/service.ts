@@ -45,6 +45,8 @@ const versionEventSchema = z.object({
 });
 
 const messageSchema = z.object({
+  previousModel: z.string().optional(),
+  switchedModel: z.string().optional(),
   role: z.enum(['user', 'assistant']),
   authorUserId: z.string().min(1).max(64).optional(),
   text: z.string().max(65536),

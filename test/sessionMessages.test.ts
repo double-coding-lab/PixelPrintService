@@ -436,3 +436,29 @@ test('旧个人设计稿会话未绑凭据时关联本人有效凭据，缺失�
   assert.equal(f.tables.D2cRun[0].credentialId, 'mine');
   assert.equal(f.tables.D2cRun[0].requestedUserId, 'employee-a');
 });
+
+test('换模型的提示附在对应用户消息上，仅在实际模型改变时出现', async () => {
+  const f = await messageFixture();
+  for (const [index, modelName] of ['internal-model', 'second', 'second'].entries()) {
+    f.runtime.modelConfigs[0].MODEL_NAME = modelName;
+    await f.messages.enqueue('employee-a', f.id, {
+      clientRequestId: 'switch-' + index,
+      content: '继续调整',
+    });
+    const run = f.tables.D2cRun.at(-1)!;
+    run.id = index + 1;
+    run.status = 'succeeded';
+    f.tables.D2cSession[0].activeRunId = null;
+  }
+  const history = await f.sessions.timeline('employee-a', f.id);
+  assert.deepEqual(
+    history.entries
+      .filter((e) => e.kind === 'message')
+      .map((e) => [e.data.previousModel, e.data.switchedModel]),
+    [
+      [undefined, undefined],
+      ['平台 · internal-model', '平台 · second'],
+      [undefined, undefined],
+    ],
+  );
+});

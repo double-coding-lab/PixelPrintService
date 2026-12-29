@@ -2047,3 +2047,15 @@ summary::-webkit-details-marker {
 .connection:has(.panda-loading)::before {
   display: none;
 }
+
+.credential-panel #model-name {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+.credential-panel #model-name:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
