@@ -39,22 +39,27 @@ export default async function fileRoutes(app: FastifyInstance, options: { servic
    * 仅接受 path（1～1024 字符）、content 和 baseFileRevision（0～4294967294）；
    * 基础会话文件修订、路径及写入状态由服务校验，content 允许空字符串。
    */
-  app.post('/sessions/:id/files', async (request, reply) => {
-    const { id } = params.omit({ fileId: true }).parse(request.params);
-    const input = z
-      .object({
-        path: z.string().min(1).max(1024),
-        content: z.string(),
-        baseFileRevision: z.number().int().min(0).max(4294967294),
-      })
-      .strict()
-      .parse(request.body);
-    return reply.code(201).send(
-      responseData.success({
-        data: await service.create((await request.getUser()).userId, id, input),
-      }),
-    );
-  });
+  // 允许本地 JSON 在请求信封中的转义开销，实际源码字节数仍由会话配置校验。
+  app.post(
+    '/sessions/:id/files',
+    { bodyLimit: 20 * 1024 * 1024 + 4096 },
+    async (request, reply) => {
+      const { id } = params.omit({ fileId: true }).parse(request.params);
+      const input = z
+        .object({
+          path: z.string().min(1).max(1024),
+          content: z.string(),
+          baseFileRevision: z.number().int().min(0).max(4294967294),
+        })
+        .strict()
+        .parse(request.body);
+      return reply.code(201).send(
+        responseData.success({
+          data: await service.create((await request.getUser()).userId, id, input),
+        }),
+      );
+    },
+  );
   /**
    * PUT /sessions/:id/files/:fileId：更新当前用户会话中指定文本文件的正文。
    * 仅接受 baseRevision（1～4294967294）和 content（可为空），由服务检查单文件修订、

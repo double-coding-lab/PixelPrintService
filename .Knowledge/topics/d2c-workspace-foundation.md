@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 73
+revision: 74
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -262,6 +262,8 @@ PNG 原图沿用无损处理。后台按已保存 PNG 的字节数生成同尺�
 仓库会话标题保留分支和版本标识，可复制完整仓库地址。对话区可滚动并调整宽度。常规修改直接描述需求。选择「按设计稿还原」后，可粘贴或上传截图，也可提供带 node-id 的 Figma 设计链接，选择仅样式或布局和样式。还原范围写入本次消息，发送成功后回到常规修改。Enter 发送，Shift+Enter 换行，输入法选词不触发发送。运行中已有文件列表仍可查看和打开编辑副本。回归见 `test/designUsage.test.ts`、`test/designUsage.browser.test.ts` 和 `test/sessionDraftBrowser.test.ts`。
 
 ## Lottie 动画导入与长期归档
+
+空闲会话输入区支持「上传 JSON」。本地文件保存到 `uploads/`；草稿加入文件路径，Lottie 动画附带本地导入指令，用户可补充要求后发送。
 
 在会话「源码与资源」导入 URL 或本地 JSON、静态 JS、ZIP。Agent 使用独立的 `import_lottie` 工具接收 URL 或会话文件路径。工具提取内嵌位图及关联图片，按内容去重，改写图片地址，将 JSON 存入文件服务，同时生成可随源码交付的 `lottie/<名称>.js`。页面本地引入动画数据；远程 JSON 链接可在源码预览中查看。导入本身不会创建首次 D2C 版本。
 

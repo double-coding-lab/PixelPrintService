@@ -40,6 +40,7 @@ import {
   timelineEventKinds,
 } from './timeline';
 import FilesPanel from './FilesPanel';
+import ComposerJsonUpload from './ComposerJsonUpload';
 import MessageImages from './MessageImages';
 import { createImageDraft, imageTypes, messageInput, type DraftImage } from './attachments';
 import type { Session, TimelineEntry, TimelinePage } from './types';
@@ -213,7 +214,9 @@ export default function SessionPanel({
   const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const imagePicker = useRef<HTMLInputElement | null>(null);
   const sendingLock = useRef(false);
-  const imagesBlocked = images.some((image) => image.status !== 'ready');
+  const [uploadingJson, setUploadingJson] = useState(false);
+  const [jsonError, setJsonError] = useState('');
+  const attachmentsBlocked = uploadingJson || images.some((image) => image.status !== 'ready');
   const models = useModelChoice(workspaceId, sessionId, team, true, session?.lastModelId);
   const draft = useSessionDraft(workspaceId, sessionId);
   const { text: prompt, setText: setPrompt } = draft;
@@ -334,6 +337,7 @@ export default function SessionPanel({
     setRepositoryMode('modify');
     setImages([]);
     setImageError('');
+    setJsonError('');
     sendingLock.current = false;
     setSending(false);
     setOutgoing(null);
@@ -374,7 +378,7 @@ export default function SessionPanel({
       }
     } else if (list && followLatest.current) list.scrollTop = list.scrollHeight;
   }, [entries, loadedSessionId, previewHost]);
-  const hasDraft = !!prompt || answerDirty || images.length > 0;
+  const hasDraft = !!prompt || answerDirty || images.length > 0 || uploadingJson;
   useEffect(() => {
     onDirty(hasDraft);
   }, [hasDraft, onDirty]);
@@ -386,7 +390,8 @@ export default function SessionPanel({
   }, []);
   /** 网络失败重试相同内容沿用请求 ID，避免重复排队；收到结果后才清空输入。 */
   async function send(mode?: 'queue') {
-    if (sendingLock.current || sending || controlling || queue.pending || !session) return;
+    if (uploadingJson || sendingLock.current || sending || controlling || queue.pending || !session)
+      return;
     const request = repositoryRequest(
       session.repository ? repositoryMode : 'modify',
       prompt,
@@ -1102,7 +1107,7 @@ export default function SessionPanel({
                     !sending &&
                     !controlling &&
                     hasMessage &&
-                    !imagesBlocked
+                    !attachmentsBlocked
                   )
                     void send();
                 }}
@@ -1161,6 +1166,11 @@ export default function SessionPanel({
                   ))}
                 </div>
               )}
+              {jsonError && (
+                <div className="image-upload-error" role="alert">
+                  {jsonError}
+                </div>
+              )}
               {imageError && (
                 <div className="image-upload-error" role="alert">
                   {imageError}
@@ -1188,6 +1198,26 @@ export default function SessionPanel({
                 >
                   {session?.repository ? null : '添加截图'}
                 </Button>
+                <ComposerJsonUpload
+                  key={sessionId}
+                  sessionId={sessionId}
+                  disabled={
+                    sending || controlling || queue.pending || !session || !!session.activeRunId
+                  }
+                  uploading={uploadingJson}
+                  onUploading={setUploadingJson}
+                  onError={setJsonError}
+                  onSaved={({ path, isAnimation }) => {
+                    setFileRefresh((v) => v + 1);
+                    const reference = isAnimation
+                      ? '请使用 import_lottie 从会话文件导入动画：' + path
+                      : '已上传会话文件：' + path;
+                    const next = [prompt, reference].filter(Boolean).join('\n\n');
+                    if (new TextEncoder().encode(next).length > 65536)
+                      throw new Error('文件已保存至 ' + path + '。草稿已满，请缩短后引用该路径。');
+                    setPrompt(next);
+                  }}
+                />
                 <ModelChoice choice={models} disabled={sending || queue.pending} />
                 <span
                   className={
@@ -1206,7 +1236,7 @@ export default function SessionPanel({
                       <Button
                         type="text"
                         size="small"
-                        disabled={sending || queue.pending || imagesBlocked || stopping}
+                        disabled={sending || queue.pending || attachmentsBlocked || stopping}
                         title="当前任务结束后发送"
                         onClick={() => void send('queue')}
                       >
@@ -1246,11 +1276,11 @@ export default function SessionPanel({
                       controlling ||
                       stopping ||
                       queue.pending ||
-                      (canQueueMessage && imagesBlocked) ||
+                      (canQueueMessage && attachmentsBlocked) ||
                       (!canQueueMessage &&
                         !canStop &&
                         !canResume &&
-                        (!!session.activeRunId || !hasMessage || imagesBlocked))
+                        (!!session.activeRunId || !hasMessage || attachmentsBlocked))
                     }
                     icon={
                       <Icon
