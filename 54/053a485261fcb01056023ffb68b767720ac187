@@ -1,0 +1,131 @@
+src/functions/d2c/lottie/convert.ts
+  s_cf05011a651109::t_098623d3baf357 1
+  s_cf05011a651109::t_638d1ced9843cb 204
+  s_cf05011a651109::t_bb36dd474873c8 2-203,205-207
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_962bb989a9266c 3,263-268
+test/lottieImportRoute.test.ts
+  s_cf05011a651109::t_638d1ced9843cb 8
+  s_cf05011a651109::t_fca10056f2c2e9 139-142
+  s_cf05011a651109::t_0a70c7239eb45a 92-97
+  s_cf05011a651109::t_1e4a5ce4d48684 1-7,9-91,98-138,143
+src/functions/d2c/lottie/parse.ts
+  s_cf05011a651109::t_098623d3baf357 1-155
+  s_cf05011a651109::t_928e5f775e93cb 156-177
+src/functions/d2c/run/diagnostics.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 20
+src/functions/d2c/files/service.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 222
+  s_cf05011a651109::t_541bac84361179 210-221,223-229,388,397-398
+.Knowledge/index.md
+  s_cf05011a651109::t_77583e9f7cbd60 46
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_098623d3baf357 220-221
+  s_cf05011a651109::t_77583e9f7cbd60 214-219
+src/shared/lottieModule.ts
+  s_cf05011a651109::t_e3e8d56897a642 22-30
+src/functions/d2c/run/agent/agent.ts
+  s_cf05011a651109::t_098623d3baf357 373
+  s_cf05011a651109::t_d3f8a7b5b94596 368-372,374-376,378-381
+  s_cf05011a651109::t_5627969a0e6f2f 377
+web/src/workspace/FilePreview.tsx
+  s_cf05011a651109::t_e3e8d56897a642 140-146
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_cf05011a651109::t_77583e9f7cbd60 6-8
+src/functions/d2c/run/errors.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 134,177
+test/lottieArchiveLink.test.ts
+  s_cf05011a651109::t_e3e8d56897a642 10-24
+src/functions/d2c/run/agent/generationFinishing.ts
+  s_cf05011a651109::t_8a3f9cec58e86c 10,24,145-147,154,156,172-174,195
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_195f98385bc2d8 2
+  s_cf05011a651109::t_962bb989a9266c 3
+test/lottieConvert.test.ts
+  s_cf05011a651109::t_638d1ced9843cb 102
+  s_cf05011a651109::t_098623d3baf357 78-82,84-87
+  s_cf05011a651109::t_f1124af3e355ef 1-77,83,88-101,103-182
+src/functions/d2c/run/agent/lottieReceipt.ts
+  s_cf05011a651109::t_8a3f9cec58e86c 1-25
+src/functions/d2c/run/execute.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 45,379-381,383
+  s_cf05011a651109::t_4e703eb83b918d 382
+src/functions/d2c/run/types.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 70-71
+src/functions/d2c/version/firstGeneration.ts
+  s_cf05011a651109::t_e3e8d56897a642 10-15
+src/functions/d2c/run/history.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 21
+test/lottieImportBrowser.test.ts
+  s_cf05011a651109::t_e3e8d56897a642 176-193
+  s_cf05011a651109::t_d3f8a7b5b94596 164
+src/functions/d2c/run/delivery.ts
+  s_cf05011a651109::t_e3e8d56897a642 137-140
+test/generationDelivery.test.ts
+  s_cf05011a651109::t_e3e8d56897a642 112-137
+src/functions/d2c/run/toolActivity.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 47-48
+src/functions/d2c/lottie/nativeLoader.ts
+  s_cf05011a651109::t_098623d3baf357 1-35
+src/functions/d2c/run/tools.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 48-49,130,132,3023-3037,3084-3092,3094-3095,3098-3100
+  s_cf05011a651109::t_57a5220445d7f9 1,131,3093,3096-3097
+src/functions/d2c/lottie/agent.ts
+  s_cf05011a651109::t_f14cec99129434 1-14,16-36,38-41,43-52,54-55,58-63
+  s_cf05011a651109::t_f2d0407be226a2 15,37,42,53,56-57
+src/functions/d2c/run/agent/visualInspection.ts
+  s_cf05011a651109::t_8a3f9cec58e86c 4,57-63,84-89
+src/functions/d2c/run/agent/incrementalVerification.ts
+  s_cf05011a651109::t_8a3f9cec58e86c 6,96,143-145
+  s_cf05011a651109::t_eef2a21133a173 146
+src/functions/d2c/run/errorDiagnostics.ts
+  s_cf05011a651109::t_d3f8a7b5b94596 34
+package.json
+  s_cf05011a651109::t_000f8b4aad2b01 42
+preview-template/container/build.mjs
+  s_cf05011a651109::t_c784eb8429f2ac 1,218
+preview-template/container/lottie-view.mjs
+  s_cf05011a651109::t_0a214f50ce7669 1-86
+preview-template/container/lottie.d.mts
+  s_cf05011a651109::t_3d92485b1d3992 1-2
+preview-template/container/lottie.mjs
+  s_cf05011a651109::t_6dd3b84dc3ba30 1-17
+preview-template/package.json
+  s_cf05011a651109::t_e2c9983c07c33e 17
+preview-template/vite.config.ts
+  s_cf05011a651109::t_1909045999f086 1,24-29
+src/functions/d2c/lottie/download.ts
+  s_cf05011a651109::t_08be74d6821843 1-107
+src/functions/d2c/lottie/import.ts
+  s_cf05011a651109::t_ad3bf71eb84502 1-159
+src/functions/d2c/lottie/routes.ts
+  s_cf05011a651109::t_d8dd3126fe6c2f 1-48
+src/functions/d2c/session.ts
+  s_cf05011a651109::t_35724a30575288 1,9,270-274
+src/hooks/tools/storage.ts
+  s_cf05011a651109::t_9c11da5c2818de 1,108
+src/shared/lottieArchive.ts
+  s_cf05011a651109::t_f59c40a060e125 1-7
+test/generationFinishing.test.ts
+  s_cf05011a651109::t_b66a8d4aeaf6bb 673-696
+test/lottieAgent.test.ts
+  s_cf05011a651109::t_39c81a5ce44c5a 1-264
+test/sessionMessageContinuation.test.ts
+  s_cf05011a651109::t_8b09ca08275321 440-460
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "54053a485261fcb01056023ffb68b767720ac187",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
