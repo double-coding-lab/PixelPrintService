@@ -1,0 +1,127 @@
+src/functions/d2c/preview/inspector.ts
+  s_a4e26e740c8ebc::t_54acd1521448f9 1
+  s_a4e26e740c8ebc::t_cf1bf0bee02f6b 242-247
+web/src/workspace/PreviewInspector.tsx
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 366-367,408-410,424-425,445,458,484,488,490,492-493,501-502,519,525-527
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 411-414,432,503-518,521-524,530,538-542
+web/src/workspace/SessionPreviewPanel.tsx
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 26-30,289-293,401-405,420
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 33,93,102,156,253-262,324,386,407,409-418,422
+web/src/workspace/ModelChoice.tsx
+  s_a4e26e740c8ebc::t_fa287309923b8b 5-6,17,19,32,43,49-50,52,80,104
+web/src/workspace/FilesPanel.tsx
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 128
+  s_a4e26e740c8ebc::t_f038db8ca92aef 117-127,172,174,188
+  s_a4e26e740c8ebc::t_2ecf6d197803d5 7,26,34,150-152
+web/src/workspace/SessionPanel.tsx
+  s_a4e26e740c8ebc::t_f038db8ca92aef 243-247,389-393,798-812,914-918,1024-1061,1181
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 1,230-242,248-250,333,394-398,443,903,1022-1023,1062-1063,1180,1188
+  s_a4e26e740c8ebc::t_27cb88207ee479 1300-1313
+web/src/workspace/WorkspaceHome.tsx
+  s_a4e26e740c8ebc::t_a580db01ea741f 14,204
+test/designUsage.browser.test.ts
+  s_a4e26e740c8ebc::t_bd91827814acaf 1-99
+test/plazaForkBrowser.test.ts
+  s_a4e26e740c8ebc::t_94ec8258880aae 375
+web/src/workspace/repositoryRequest.ts
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 1-11,14-25,30-34
+  s_a4e26e740c8ebc::t_f038db8ca92aef 12-13,26-29
+test/sessionDraftBrowser.test.ts
+  s_a4e26e740c8ebc::t_f038db8ca92aef 131,133-142,426-454
+src/functions/d2c/session/designUsage.ts
+  s_a4e26e740c8ebc::t_7a415b457d240f 1-207
+test/modelOptions.test.ts
+  s_a4e26e740c8ebc::t_cbff6f27fc171a 14-15,271-336
+src/functions/d2c/sharing/routes.ts
+  s_a4e26e740c8ebc::t_fa287309923b8b 18-21
+web/src/workspace/ForkSession.tsx
+  s_a4e26e740c8ebc::t_2b82d75e7c7fdc 5,65,108,127-136,140,154,162-167,179,188-192,211,236,286-303,305-311,322
+src/functions/d2c/sharing/fork.ts
+  s_a4e26e740c8ebc::t_fa287309923b8b 6-7,40,47,310-316,660-675,678,700
+test/repositoryRequest.test.ts
+  s_a4e26e740c8ebc::t_f038db8ca92aef 1-35
+src/functions/d2c/sharing/runtime.ts
+  s_a4e26e740c8ebc::t_fa287309923b8b 55
+src/functions/d2c/designUsage.ts
+  s_a4e26e740c8ebc::t_a580db01ea741f 1-82
+web/src/workspace/repository.css
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 73-114
+web/src/workspace/phonePreview.css
+  s_a4e26e740c8ebc::t_43494ad0cb5a18 1-2
+test/previewControls.test.ts
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 17,21,35-51,59,61,63,68-73,75-113,115-193
+  s_a4e26e740c8ebc::t_5f76b4091a55a9 1-16,18-20,22-34,52-58,60,62,64-67,74,114
+test/plazaFork.test.ts
+  s_a4e26e740c8ebc::t_94ec8258880aae 38-49,316,322,471-510
+src/functions/d2c/index.ts
+  s_a4e26e740c8ebc::t_a580db01ea741f 10,36
+web/src/workspace/DesignUsage.tsx
+  s_a4e26e740c8ebc::t_a580db01ea741f 1-205
+web/src/workspace/designUsage.css
+  s_a4e26e740c8ebc::t_a580db01ea741f 1-40
+web/src/workspace/PhonePreview.tsx
+  s_a4e26e740c8ebc::t_43494ad0cb5a18 6,26,130-131,177,185,189-190,205-208,225-230,324,342-351,372-373,383,387-388
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 209-224,374-381,384-386,409-417,419-421
+web/src/workspace/EditWorkspace.tsx
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 49,65,81,93,205,218,233
+web/src/workspace/previewControls.css
+  s_a4e26e740c8ebc::t_43494ad0cb5a18 1-15,23-75,77-131
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 16-22,76
+src/shared/designUsage.ts
+  s_a4e26e740c8ebc::t_7a415b457d240f 1-23
+src/functions/d2c/preview/browserDiagnostics.ts
+  s_a4e26e740c8ebc::t_54acd1521448f9 1-214
+web/src/workspace/PreviewPanel.tsx
+  s_a4e26e740c8ebc::t_a89a0ab092cc0f 2-6,11-16,364-371,404-407,412-415,417-418
+  s_a4e26e740c8ebc::t_bbd0264e6fc6ea 99,105,136-137,211,362-363,372-378,387,416
+.Knowledge/.last-sync.json
+  s_a4e26e740c8ebc::t_a49f6248b2065c 2
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_4c927bef3f4252 46-48,93
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_a4e26e740c8ebc::t_885b77ede83337 6-9
+.Knowledge/matchers/m-d2c-session-plaza.json
+  s_a4e26e740c8ebc::t_b5086341e0336b 6-7
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_a4e26e740c8ebc::t_1498f6e1ab5dec 6-8
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_a4e26e740c8ebc::t_bc6c2990d4d62e 6-8
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_a4e26e740c8ebc::t_7193d27dbee383 90-95
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_8a7e7f39d83377 166-171
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_1560605e6a0dd8 208-213
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_59a62e9230079f 322-327
+.Knowledge/topics/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_472cf061af11d4 3,267-272
+.Knowledge/topics/d2c-session-plaza.md
+  s_a4e26e740c8ebc::t_08aa6649d040ed 3,125,129-130,152,173-178
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_dd8f64b1dbb775 3,257-262
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_31e05dc3ba9cb7 3,494-499
+test/sessionUiCompactBrowser.test.ts
+  s_a4e26e740c8ebc::t_04342400e6c008 38,58,158-159,174-176
+test/sharingFrontendBrowser.test.ts
+  s_a4e26e740c8ebc::t_7987354ac93347 119
+web/src/workspace/WorksPanel.tsx
+  s_a4e26e740c8ebc::t_a7fc0233a6ba93 1,414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "e868147092d52b3c7fd930bcfc1a2e43d1108c2f",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
