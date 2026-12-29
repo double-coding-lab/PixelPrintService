@@ -1,3 +1,4 @@
+import type { LottieDownloadReporter } from './lottie/download';
 import lottieRoutes from './lottie/routes';
 import { startCheckpointCleanup } from './session/checkpointCleanupQueue';
 import { startProcessRetention } from './session/processRetention';
@@ -113,6 +114,12 @@ export default async function sessionRoutes(
   }
   let closeCheckpointCleanup: (() => Promise<void>) | undefined;
   let closeProcessRetention: (() => Promise<void>) | undefined;
+  const reportLottieDownload: LottieDownloadReporter = (details) =>
+    app.logging.warn({
+      title: 'D2C Lottie 下载',
+      message: 'Lottie 远程资源下载失败',
+      addInfo: details,
+    });
   let worker: { close(): Promise<void> } | undefined;
   let unsubscribePreview: (() => void) | undefined;
   /** 按首次消息请求装配，不让尚未配置执行器影响已有会话和文件读取。 */
@@ -150,6 +157,7 @@ export default async function sessionRoutes(
       const binary = createImageFileClient(app, readConfig, 'pro');
       const versionService = await getVersions();
       const consumer = createGenerationWorker({
+        reportLottieDownload,
         freezeFirstGeneration: versionService.freezeFirstGeneration,
         freezeBeforeMessage: versionService.freezeBeforeMessage,
         mysql: app.mysql,
@@ -268,6 +276,7 @@ export default async function sessionRoutes(
   registerRepository(app, service, readConfig);
   app.register(fileRoutes, { service: files });
   app.register(lottieRoutes, {
+    reportLottieDownload,
     files,
     storage: () => createImageFileClient(app, readConfig, 'pro'),
     uploadLimit: () => readConfig().d2c.limits.uploadBytes,

@@ -6,7 +6,7 @@ import { participates } from '../preview/sourcePaths';
 import { assertArtifactPath } from '../utils/paths';
 import { SessionError } from '../session/access';
 import { convertLottie, LottieInputError } from './convert';
-import { downloadLottieResource, remoteUrl } from './download';
+import { downloadLottieResource, remoteUrl, type LottieDownloadFailure } from './download';
 
 const fileBytes = 10 * 1024 * 1024;
 export const lottieBodyLimit = 4 * Math.ceil(fileBytes / 3) + 4096;
@@ -83,18 +83,27 @@ function decodePathName(path: string) {
 export async function prepareLottieModule(
   input: LottieSource,
   storage: PermanentStorage,
-  options: { signal?: AbortSignal; maxBytes?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    maxBytes?: number;
+    onDownloadFailure?: (details: LottieDownloadFailure) => void;
+  } = {},
 ) {
   const path = lottieSourcePath(sourceSchema.parse(input));
   const limit = Math.min(fileBytes, options.maxBytes ?? fileBytes);
   const timeout = AbortSignal.timeout(120000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   signal.throwIfAborted();
+  function download(url: string, stage: LottieDownloadFailure['stage']) {
+    return downloadLottieResource(url, limit, signal, (details) =>
+      options.onDownloadFailure?.({ stage, ...details }),
+    );
+  }
   let bytes: Buffer;
   let sourceUrl: string | undefined;
   let fileName: string;
   if (input.url) {
-    const source = await downloadLottieResource(input.url, limit, signal);
+    const source = await download(input.url, 'animation');
     bytes = source.bytes;
     sourceUrl = source.url;
     fileName = decodePathName(new URL(sourceUrl).pathname);
@@ -140,7 +149,7 @@ export async function prepareLottieModule(
     const result = await convertLottie(
       { bytes, name: fileName, sourceUrl },
       {
-        fetchImage: async (url) => (await downloadLottieResource(url, limit, signal)).bytes,
+        fetchImage: async (url) => (await download(url, 'image')).bytes,
         uploadImage: ({ bytes, mimeType }) =>
           publish(
             bytes,

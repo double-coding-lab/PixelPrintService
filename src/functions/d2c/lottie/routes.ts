@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import responseData from '@/common/response';
 import type { FileService } from '../files/service';
+import type { LottieDownloadReporter } from './download';
 import { lottieBodyLimit, lottieRequest, lottieSourcePath, prepareLottieModule } from './import';
 
 type Options = {
+  reportLottieDownload?: LottieDownloadReporter;
   files: FileService;
   storage: () => Parameters<typeof prepareLottieModule>[1];
   uploadLimit: () => number;
@@ -24,7 +26,11 @@ export default async function lottieRoutes(app: FastifyInstance, options: Option
       const { moduleSource, imageCount, archiveUrl } = await prepareLottieModule(
         input,
         options.storage(),
-        { maxBytes: options.uploadLimit() },
+        {
+          maxBytes: options.uploadLimit(),
+          onDownloadFailure: (details) =>
+            options.reportLottieDownload?.({ ...details, sessionId: id }),
+        },
       );
       const result = existing
         ? await options.files.update(

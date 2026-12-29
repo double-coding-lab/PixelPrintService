@@ -42,6 +42,7 @@ import {
 import { createGenerationInstructions } from './instructions';
 import { createRunLeases, type RunLease } from './leases';
 import { createRunPersistence } from './persistence';
+import type { LottieDownloadReporter } from '../lottie/download';
 import { prepareLottieModule } from '../lottie/import';
 import { createGenerationTools } from './tools';
 import { restoreExecutionWorkspace } from './workspace';
@@ -56,6 +57,7 @@ import { regenerateDesignReference } from './regenerateDesignReference';
  * @returns 成功结算后完成；失败向 Worker 抛出，由 Worker 尝试结算失败或中断。
  */
 export async function executeGenerationRun(input: {
+  reportLottieDownload?: LottieDownloadReporter;
   mysql: Sequelize;
   preview?: PreviewService;
   leases: ReturnType<typeof createRunLeases>;
@@ -378,6 +380,12 @@ export async function executeGenerationRun(input: {
       createGenerationTools({
         prepareLottie: (source) =>
           prepareLottieModule(source, input.binary, {
+            onDownloadFailure: (details) =>
+              input.reportLottieDownload?.({
+                ...details,
+                sessionId: lease.sessionId,
+                runId: lease.runId,
+              }),
             signal,
             maxBytes: config.d2c.limits.uploadBytes,
           }),

@@ -14,6 +14,7 @@ import type { StorageFileClient } from '@/hooks/tools/storage';
 import type { ResourceBundleStore } from '../workspace/resources';
 import { watchControl } from './runControl';
 import { createRunLeases } from './leases';
+import type { LottieDownloadReporter } from '../lottie/download';
 import { executeGenerationRun } from './execute';
 import { diagnoseRunFailure, RunExecutionError, type RunFailureReport } from './errors';
 
@@ -35,6 +36,7 @@ export function createGenerationWorker(options: {
   proxyUrl: string;
   notify: (id: string, seq: number) => void;
   report: (message: string, details?: RunFailureReport) => void;
+  reportLottieDownload?: LottieDownloadReporter;
   execute?: typeof executeGenerationRun;
 }) {
   const id = randomUUID();
@@ -163,6 +165,7 @@ export function createGenerationWorker(options: {
             (options.execute ?? executeGenerationRun)({
               mysql: options.mysql,
               preview: options.preview,
+              reportLottieDownload: options.reportLottieDownload,
               leases,
               lease,
               config,

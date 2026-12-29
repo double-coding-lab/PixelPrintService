@@ -5,6 +5,26 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { SessionError } from '../session/access';
 
+export type LottieDownloadFailure = {
+  stage: 'animation' | 'image';
+  host: string;
+  elapsedMs: number;
+  errorCode: string;
+  httpStatus?: number;
+};
+
+export type LottieDownloadReporter = (
+  failure: LottieDownloadFailure & { sessionId: string; runId?: string },
+) => void;
+
+/** 只记录系统错误码，不读取上游响应正文、错误文本或带签名的资源路径。 */
+function downloadErrorCode(error: unknown, signal: AbortSignal) {
+  if (signal.aborted) return signal.reason?.name === 'TimeoutError' ? 'ETIMEDOUT' : 'ABORT_ERR';
+  if (error instanceof SessionError) return error.reason;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/.test(code) ? code : 'DOWNLOAD_ERROR';
+}
+
 const invalid = () =>
   new SessionError(422, 'LOTTIE_REMOTE_URL', '动画和图片地址须为公网 HTTP(S) 地址');
 
@@ -40,12 +60,20 @@ export function remoteUrl(value: string, base?: URL) {
 }
 
 /** 直连经过验证的 DNS 结果；不转发身份、Cookie、代理环境或上游错误正文。 */
-export async function downloadLottieResource(value: string, limit: number, deadline?: AbortSignal) {
+export async function downloadLottieResource(
+  value: string,
+  limit: number,
+  deadline?: AbortSignal,
+  onFailure?: (failure: Omit<LottieDownloadFailure, 'stage'>) => void,
+) {
+  const started = performance.now();
+  let httpStatus: number | undefined;
   let url = remoteUrl(value);
   const timeout = AbortSignal.timeout(15000);
   const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
   try {
-    for (let hop = 0; hop <= 3; hop++) {
+    for (let hop = 0; ; hop++) {
+      httpStatus = undefined;
       const get = url.protocol === 'https:' ? httpsRequest : httpRequest;
       const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
         const request = get(
@@ -75,11 +103,14 @@ export async function downloadLottieResource(value: string, limit: number, deadl
       });
       try {
         const status = response.statusCode;
+        httpStatus = status;
         if (status && [301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-          url = remoteUrl(response.headers.location, url);
+          const next = remoteUrl(response.headers.location, url);
+          if (hop === 3) throw Object.assign(new Error(), { code: 'TOO_MANY_REDIRECTS' });
+          url = next;
           continue;
         }
-        if (status !== 200) throw new Error('download');
+        if (status !== 200) throw Object.assign(new Error(), { code: 'HTTP_STATUS' });
         const tooLarge = () =>
           new SessionError(413, 'LOTTIE_SIZE_LIMIT', '动画或图片超过导入大小限制');
         if (Number(response.headers['content-length']) > limit) throw tooLarge();
@@ -97,11 +128,22 @@ export async function downloadLottieResource(value: string, limit: number, deadl
       }
     }
   } catch (error) {
+    const failure = {
+      host: url.hostname,
+      elapsedMs: Math.round(performance.now() - started),
+      errorCode: downloadErrorCode(error, signal),
+      ...(httpStatus === undefined ? {} : { httpStatus }),
+    };
+    try {
+      onFailure?.(failure);
+    } catch {
+      // 诊断上报异常不能覆盖原始下载结果。
+    }
     if (error instanceof SessionError) throw error;
+    throw new SessionError(
+      422,
+      'LOTTIE_DOWNLOAD_FAILED',
+      '下载动画或图片失败，请确认链接可公开访问，或上传本地文件',
+    );
   }
-  throw new SessionError(
-    422,
-    'LOTTIE_DOWNLOAD_FAILED',
-    '下载动画或图片失败，请确认链接可公开访问，或上传本地文件',
-  );
 }
