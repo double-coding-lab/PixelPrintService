@@ -1,0 +1,29 @@
+test/sessionMigrationBrowser.test.ts
+  s_e16f52fd1de115::t_986b52e4e29667 257-262
+.Knowledge/topics/d2c-preview-editing.md
+  s_e16f52fd1de115::t_986b52e4e29667 212
+web/src/workspace/SessionPanel.tsx
+  s_e16f52fd1de115::t_986b52e4e29667 9,672,781-791
+.Knowledge/.last-sync.json
+  s_e16f52fd1de115::t_0a6cf614c1183c 2
+.Knowledge/topics/d2c-session-migration.md
+  s_e16f52fd1de115::t_986b52e4e29667 40
+.Knowledge/stock-docs/d2c-team-collaboration.md
+  s_e16f52fd1de115::t_986b52e4e29667 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "64c029500c4b4e2b5a4e2811d2c6359172003620",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
