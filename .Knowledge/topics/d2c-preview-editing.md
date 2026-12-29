@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 55
+revision: 56
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -60,7 +60,10 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 
 - 浏览器 iframe 保留 `sandbox="allow-scripts"`，网关 CSP 保留 opaque origin，并禁止 connect、frame、worker、object 和表单提交；路径、登记资产与 MIME 校验持续生效。不要加入 `allow-same-origin` 或向页面注入登录凭据、模型与存储密钥。
 - 构建进程接收环境白名单，不直接继承业务密钥、代理或 `NODE_OPTIONS`；这不构成宿主文件系统访问隔离。子进程与服务共享账号和机器资源，Node 的 512 MiB 堆上限也不是整个进程树的内存或 CPU 硬配额。
-- 截图使用独立无登录态浏览器上下文和临时 loopback 静态服务。主进程只预取配置白名单路径下的字面量图片 URL，不跟随重定向或携带 Cookie/凭据；浏览器只访问本批静态文件及预取图片，其他请求阻断。[capture.mjs](../../preview-browser/capture.mjs) 设置 `chromiumSandbox:false`，页面 CSP 与 iframe sandbox 保留，勿将其描述为 Chromium 操作系统沙箱隔离。
+- 截图使用独立无登录态浏览器上下文和临时 loopback 静态服务。主进程只预取配置白名单路径下的图片 URL，不跟随重定向或携带 Cookie/凭据；浏览器只访问本批静态文件及预取图片，其他请求阻断。[capture.mjs](../../preview-browser/capture.mjs) 设置 `chromiumSandbox:false`，页面 CSP 与 iframe sandbox 保留，勿将其描述为 Chromium 操作系统沙箱隔离。
+- [imageReferences.ts](../../src/functions/d2c/preview/imageReferences.ts) 扫描编译产物中的直链，静态还原固定目录与文件名通过模板字符串或加法拼接的图片地址，不执行页面代码。离线浏览器仍缺图时，[capture.ts](../../src/functions/d2c/preview/capture.ts) 仅补取当前任务已登记、命中白名单且尚未尝试的实际缺图。两轮共用下载预算，补取成功最多再渲染一次。
+- [fontAssets.ts](../../src/functions/d2c/preview/fontAssets.ts) 仅下载产物引用的配置字体。指定公共字体目录直连失败时可走服务端代理重试一次，404 不重试。诊断区分网络、超时、HTTP、大小和格式异常。代理配置不传入浏览器。
+- 在线预览正常但运行截图缺图时，先检查 inspect_preview 的 missingAssets 和错误码，分别核对图片地址解析与字体预取。资源不完整的截图仅作诊断，不复用为成功结果，也不作为视觉验收证据。同一修订可直接重试截图，历史附件保留。
 - 本主题覆盖预览、截图和编辑链路；账号登录、会话权限、存储配置的完整规则由对应模块维护。编译成功或取得截图均不等同视觉还原通过。
 
 ## 详细资料

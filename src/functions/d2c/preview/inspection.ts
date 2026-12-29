@@ -20,6 +20,8 @@ import type { AgentImage } from '../run/agent/images';
  */
 export function createPreviewInspection(input: {
   fontFaces?: readonly FontFace[];
+  registeredImages?: () => readonly string[];
+  fontProxyUrl?: string;
   readFontFaces?: () => readonly FontFace[] | undefined;
   service: PreviewService;
   userId: string;
@@ -432,7 +434,7 @@ export function createPreviewInspection(input: {
         // A rebuild between the probe and read must publish under the bytes actually captured.
         const { bundle: files, inspectionKey, captureKey } = await readInputs('files');
         // Explicit reinspection also gets a fresh publication identity, preserving historic attachments.
-        const publicationKey = control.force
+        const requestedKey = control.force
           ? createHash('sha256')
               .update(JSON.stringify([inspectionKey, randomUUID()]))
               .digest('hex')
@@ -444,6 +446,8 @@ export function createPreviewInspection(input: {
         try {
           const capture = await (input.capture ?? runPreviewCapture)({
             files: files.files,
+            registeredImages: input.registeredImages?.(),
+            fontProxyUrl: input.fontProxyUrl,
             fontFaces,
             target: files.target,
             signal: input.signal,
@@ -454,6 +458,17 @@ export function createPreviewInspection(input: {
           });
           await input.assertLease();
           input.signal.throwIfAborted();
+          const incomplete =
+            capture.missingAssets.length > 0 ||
+            capture.errors.some(({ code }) => /^(CDN_|FONT_ASSET_|NETWORK_BLOCKED)/.test(code));
+          // 缺图附件留作诊断，与恢复后的成功附件分开，避免持久层按旧键读回破图。
+          const publicationKey = incomplete
+            ? createHash('sha256').update(requestedKey).update(capture.image).digest('hex')
+            : requestedKey;
+          if (incomplete && generation === changeCount) {
+            checked.delete(captureKey);
+            lastPass = undefined;
+          }
           const id = createHash('sha256')
             .update(`${input.sessionId}:${preview.previewId}:${publicationKey}:375`)
             .digest('hex');
@@ -468,13 +483,15 @@ export function createPreviewInspection(input: {
           images.set(imageRef, saved?.image ?? { mimeType: capture.mimeType, data: capture.image });
           /** 最近四张已够一次视觉请求，避免长任务在进程内积累全部截图。 */
           while (images.size > 4) images.delete(images.keys().next().value!);
-          if (capture.layout) input.onLayout?.(capture.layout, inspection.layoutChecks ?? []);
+          if (!incomplete && capture.layout)
+            input.onLayout?.(capture.layout, inspection.layoutChecks ?? []);
           if (capture.layout?.checked) timing.sample('layout', capture.layout.durationMs);
           const probe = capture.visual;
           if (probe?.probeMs !== undefined) timing.sample('probe', probe.probeMs);
           if (probe?.narrowMs !== undefined) timing.sample('narrow', probe.narrowMs);
           const events =
             generation === changeCount &&
+            !incomplete &&
             input.onVisual &&
             !inspection.actions?.length &&
             !inspection.focusSelector
@@ -488,10 +505,12 @@ export function createPreviewInspection(input: {
             events,
           );
           timing.costs.limited += limited;
-          if (generation === changeCount)
-            await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
-          recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
-          recordPassingCapture(capture);
+          if (!incomplete) {
+            if (generation === changeCount)
+              await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
+            recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
+            recordPassingCapture(capture);
+          }
           const output = JSON.stringify({
             ok: true,
             previewId: preview.previewId,
@@ -514,11 +533,13 @@ export function createPreviewInspection(input: {
               : {}),
             errors: capture.errors,
             missingAssets: capture.missingAssets,
-            message: capture.coverage?.comparison
-              ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
-              : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
+            message: incomplete
+              ? '截图资源不完整，无法验收视觉效果。可直接重试截图，持续缺失时请报告缺少的资源。'
+              : capture.coverage?.comparison
+                ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
+                : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
-          checked.set(captureKey, output);
+          if (!incomplete) checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);
           return output;
         } catch (error) {

@@ -285,6 +285,8 @@ export async function executeGenerationRun(input: {
   let completed = false;
   const preview = input.preview
     ? createPreviewInspection({
+        registeredImages: () => Object.values(assetUrls),
+        fontProxyUrl: input.proxyUrl,
         fontFaces: config.d2c.fontFaces,
         service: input.preview,
         userId: snapshot.ownerUserId,

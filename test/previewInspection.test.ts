@@ -623,3 +623,54 @@ test('没有设计截图时保留节点范围，命中缓存不重发纠偏，�
   assert.equal(timing.costs.stages.visual?.calls, 2);
   await inspection.close();
 });
+
+test('缺图不复用、不进入视觉验收，恢复后另存附件并复用成功结果', async () => {
+  const keys: string[] = [];
+  let attempts = 0,
+    visual = 0,
+    evidence = 0;
+  const inspection = createPreviewInspection({
+    service: service(),
+    userId: 'owner',
+    sessionId: 'session',
+    registeredImages: () => ['image-a'],
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async (input) => {
+      attempts++;
+      assert.deepEqual(input.registeredImages, ['image-a']);
+      return {
+        mimeType: 'image/png',
+        image: Buffer.from('image' + attempts),
+        width: 375,
+        height: 820,
+        errors: [],
+        missingAssets: attempts === 1 ? ['image-a'] : [],
+        truncated: false,
+      };
+    },
+    saveCapture: async (value) => {
+      keys.push(value.inspectionKey!);
+      return {
+        imageRef: 'attachment://' + value.inspectionKey,
+        image: { data: value.capture.image, mimeType: 'image/png' },
+      };
+    },
+    onVisual: async () => {
+      visual++;
+      return [];
+    },
+    onEvidence: async () => {
+      evidence++;
+    },
+  });
+  const first = JSON.parse(await inspection.tools.inspect());
+  assert.match(first.message, /无法验收/);
+  assert.equal(visual + evidence, 0);
+  const second = await inspection.tools.inspect();
+  assert.deepEqual(JSON.parse(second).missingAssets, []);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(await inspection.tools.inspect(), second);
+  assert.deepEqual([attempts, visual, evidence], [2, 1, 1]);
+  await inspection.close();
+});

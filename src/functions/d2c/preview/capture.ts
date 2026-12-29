@@ -1,3 +1,4 @@
+import { imageReferences } from './imageReferences';
 import { prefetchFontAssets } from './fontAssets';
 import type { FontFace } from '@/config/fontFaces';
 import {
@@ -167,61 +168,51 @@ function validPath(value: unknown): value is string {
   );
 }
 
-/** 只预取配置的公开服务来源中的图片字面量，不执行源码或跟随重定向。 */
-function enumerateCdn(files: Array<{ content: Buffer; mimeType: string }>) {
+/** 直链、静态拼接和登记切图复用同一来源校验与数量限制。 */
+function enumerateCdn(literals: Iterable<string>, limit = MAX_ASSETS) {
   const publicBase = previewAssetBase();
   const publicOrigin = new URL(publicBase).origin;
   const urls = new Set<string>();
   let limited = false;
-  for (const file of files) {
-    if (!/^(?:text\/|application\/(?:javascript|json)|image\/svg\+xml)/.test(file.mimeType))
+  for (const literal of literals) {
+    /** 仅接受配置的服务来源，拒绝凭据及其他外部地址。 */
+    if (!literal.startsWith(publicBase) || literal.length > 2048 || literal.includes('${'))
       continue;
-    const text = file.content.toString('utf8').replace(/\\\//g, '/').replace(/&amp;/g, '&');
-    for (const match of text.matchAll(/https?:\/\/[^\s"'`<>()\\]+/g)) {
-      const literal = match[0];
-      /** 仅接受配置的服务来源，拒绝凭据及其他外部地址。 */
-      if (!literal.startsWith(publicBase) || literal.length > 2048 || literal.includes('${'))
+    try {
+      const url = new URL(literal);
+      if (
+        url.origin !== publicOrigin ||
+        !url.href.startsWith(publicBase) ||
+        /%(?:2e|2f|5c|25)/i.test(url.pathname) ||
+        url.username ||
+        url.password
+      )
         continue;
-      try {
-        const url = new URL(literal);
-        if (
-          url.origin !== publicOrigin ||
-          !url.href.startsWith(publicBase) ||
-          /%(?:2e|2f|5c|25)/i.test(url.pathname) ||
-          url.username ||
-          url.password
-        )
-          continue;
-        url.hash = '';
-        if (urls.size >= MAX_ASSETS && !urls.has(url.href)) {
-          limited = true;
-          continue;
-        }
-        urls.add(url.href);
-      } catch {
-        /** Malformed literals cannot become network requests. */
+      url.hash = '';
+      if (urls.size >= limit && !urls.has(url.href)) {
+        limited = true;
+        continue;
       }
+      urls.add(url.href);
+    } catch {
+      /** Malformed literals cannot become network requests. */
     }
   }
   return { urls: [...urls], limited };
 }
 
-/**
- * Prefetch only enumerated allowlisted URLs, without redirects, cookies or credentials.
- * Four workers share a 64MiB streamed budget; individual images are at most 10MiB.
- * Failures remain explicit missing assets, never trigger a browser/host network fallback.
- */
+/** 两轮合用下载时限、字节和数量上限。只下载调用侧已校验的地址。 */
 async function prefetchCdn(
-  files: Array<{ content: Buffer; mimeType: string }>,
+  { urls, limited }: ReturnType<typeof enumerateCdn>,
   signal: AbortSignal,
+  budget: AbortSignal,
+  usedBytes = 0,
 ) {
-  const { urls, limited } = enumerateCdn(files);
   const assets: Array<{ url: string; content: string; mimeType: string }> = [];
   const missingAssets: string[] = [];
   const errors = new Set<string>(limited ? ['CDN_ENUMERATION_LIMIT'] : []);
   let index = 0;
-  let total = 0;
-  const budget = AbortSignal.timeout(30_000);
+  let total = usedBytes;
   /** Bound each fetch and cancel unread response bodies, including invalid headers and redirects. */
   async function worker() {
     while (index < urls.length) {
@@ -301,7 +292,7 @@ async function prefetchCdn(
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, urls.length) }, worker));
-  return { assets, missingAssets, errors };
+  return { assets, missingAssets, errors, total };
 }
 
 /** Validate the bounded, trusted browser protocol before exposing the original PNG bytes. */
@@ -405,6 +396,8 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
 }
 
 export interface PreviewCaptureInput {
+  registeredImages?: readonly string[];
+  fontProxyUrl?: string;
   visualNodeId?: string;
   region?: import('./editRegion').EditRegion;
   fontFaces?: readonly FontFace[];
@@ -471,13 +464,15 @@ async function runCapture(
   const abort = () => controller.abort();
   input.signal.addEventListener('abort', abort, { once: true });
   try {
-    const cdn = await prefetchCdn(input.files, controller.signal);
+    const budget = AbortSignal.timeout(30_000);
+    const references = enumerateCdn(imageReferences(input.files, MAX_ASSETS));
+    const cdn = await prefetchCdn(references, controller.signal, budget);
     const fonts = await prefetchFontAssets(
       input.files,
       input.fontFaces,
       controller.signal,
-      64 * 1024 * 1024 -
-        cdn.assets.reduce((sum, asset) => sum + Buffer.from(asset.content, 'base64').length, 0),
+      64 * 1024 * 1024 - cdn.total,
+      input.fontProxyUrl,
     );
     cdn.assets.push(...fonts.assets);
     cdn.missingAssets.push(...fonts.missingAssets);
@@ -516,19 +511,42 @@ async function runCapture(
       return decode(output, width, local ? region?.nodeId : undefined);
     };
     const local = !!region && !fullPage && !options.focusSelector && width === 375;
-    const result = await attempt(local).catch((error) => {
-      // Older renderers may reject either optional field. Keep server-side scope on fallback.
-      if (
-        controller.signal.aborted ||
-        !(error instanceof PreviewCaptureError) ||
-        error.cleanupFailed
-      )
-        throw error;
-      const unsupported =
-        error.reason === 'PREVIEW_CAPTURE_INVALID_INPUT' && (local || input.visualNodeId);
-      if (!unsupported && !(local && error.reason === 'PREVIEW_CAPTURE_FAILED')) throw error;
-      return attempt(false, false);
-    });
+    const render = () =>
+      attempt(local).catch((error) => {
+        // Older renderers may reject either optional field. Keep server-side scope on fallback.
+        if (
+          controller.signal.aborted ||
+          !(error instanceof PreviewCaptureError) ||
+          error.cleanupFailed
+        )
+          throw error;
+        const unsupported =
+          error.reason === 'PREVIEW_CAPTURE_INVALID_INPUT' && (local || input.visualNodeId);
+        if (!unsupported && !(local && error.reason === 'PREVIEW_CAPTURE_FAILED')) throw error;
+        return attempt(false, false);
+      });
+    let result = await render();
+    // 动态索引、函数等无法静态展开。仅补取当前任务已登记且浏览器实际缺少的切图。
+    if (result.missingAssets.length && input.registeredImages?.length && !budget.aborted) {
+      const missing = new Set(result.missingAssets);
+      for (const url of references.urls) missing.delete(url);
+      for (const url of fonts.assets) missing.delete(url.url);
+      const extra = enumerateCdn(
+        input.registeredImages.filter((url) => missing.has(url)),
+        Math.max(0, MAX_ASSETS - references.urls.length - fonts.assets.length),
+      );
+      if (extra.urls.length) {
+        const used =
+          cdn.total +
+          fonts.assets.reduce((sum, asset) => sum + Buffer.byteLength(asset.content, 'base64'), 0);
+        const recovered = await prefetchCdn(extra, controller.signal, budget, used);
+        for (const error of recovered.errors) cdn.errors.add(error);
+        if (recovered.assets.length) {
+          cdn.assets.push(...recovered.assets);
+          result = await render();
+        }
+      }
+    }
     if (input.inspection !== undefined) {
       const actions = inspection.data.actions ?? [];
       if (
