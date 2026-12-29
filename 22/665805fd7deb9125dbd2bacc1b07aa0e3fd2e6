@@ -1,0 +1,35 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_0f10fee79e655d 2-3
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_6f8a9696d5e509 3,63-66
+src/functions/d2c/preview/capture.ts
+  s_cf05011a651109::t_9c1370aa39e410 1,171-172,177-179,181-193,196-198,204,206,208-209,215,295,399-400,467-469,474-475,514-549
+src/functions/d2c/preview/fontAssets.ts
+  s_cf05011a651109::t_de2965d9f2f715 1,10,35-117,120-124
+src/functions/d2c/preview/imageReferences.ts
+  s_cf05011a651109::t_4408d8f19c2272 1-110
+src/functions/d2c/preview/inspection.ts
+  s_cf05011a651109::t_e1d49051796f59 23-24,437,449-450,461-471,486-487,494,508-513,536-540,542
+src/functions/d2c/run/execute.ts
+  s_cf05011a651109::t_029d30ce32ff3e 288-289
+test/previewDynamicImages.test.ts
+  s_cf05011a651109::t_a65aa6a6164870 1-123
+test/previewInspection.test.ts
+  s_cf05011a651109::t_d2acf9232b4fa4 626-676
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "22665805fd7deb9125dbd2bacc1b07aa0e3fd2e6",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
