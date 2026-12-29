@@ -3,10 +3,42 @@ import { Image } from 'antd';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Element, ElementContent } from 'hast';
+import type { Parent, Root } from 'mdast';
 import Icon from './Icon';
 
 const ImageLayoutContext = createContext<(() => void) | undefined>(undefined);
 const imageBase = 'https://markdown.invalid/';
+
+/**
+ * GFM 裸链接的标签和地址从同一字符开始。只拆这类链接，显式指定的地址可包含中文标点。
+ */
+function remarkChatAutolinks() {
+  function splitLinks(parent: Parent) {
+    for (let index = 0; index < parent.children.length; index++) {
+      const node = parent.children[index];
+      if (node.type !== 'link') {
+        if ('children' in node) splitLinks(node);
+        continue;
+      }
+      const label = node.children[0];
+      if (
+        node.children.length !== 1 ||
+        label?.type !== 'text' ||
+        node.position?.start.offset !== label.position?.start.offset ||
+        !/^(?:https?:\/\/|www\.)/i.test(label.value)
+      )
+        continue;
+      const end = label.value.search(/[，。！？；：、”“‘’（）【】《》「」『』　]/u);
+      if (end < 0) continue;
+      const suffix = label.value.slice(end);
+      if (!node.url.endsWith(suffix)) continue;
+      node.url = node.url.slice(0, -suffix.length);
+      label.value = label.value.slice(0, end);
+      parent.children.splice(index + 1, 0, { type: 'text', value: suffix });
+    }
+  }
+  return (tree: Root) => splitLinks(tree);
+}
 
 /** 图片只接受完整 HTTP(S) 地址或同源路径，拒绝空值、协议相对地址及协议混淆。 */
 export function safeMarkdownImageUrl(value: unknown): string | null {
@@ -144,7 +176,10 @@ function MarkdownMessage({
     <div className="event-content markdown-message">
       <ImageLayoutContext.Provider value={onLayoutChange}>
         <Image.PreviewGroup>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkChatAutolinks]}
+            components={markdownComponents}
+          >
             {text}
           </ReactMarkdown>
         </Image.PreviewGroup>
