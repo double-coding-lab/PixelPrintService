@@ -1,0 +1,43 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_5a2d0fb8ce187a 2-3
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_31ade59eb22b8e 155
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_cf05011a651109::t_33487fbe6cb107 135
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_11d4a261a76eee 3,192
+.Knowledge/topics/deep-agents-execution.md
+  s_cf05011a651109::t_b69f8caf0c541c 3,208-209
+src/functions/d2c/run/agent/agent.ts
+  s_cf05011a651109::t_85dcca69945a5f 1996-2003,2155-2157
+src/functions/d2c/run/agent/incrementalVerification.ts
+  s_cf05011a651109::t_0e7050b75357c1 75,170,340-418,435,513-514,560-561,661-664,666-672,680-682,684-686,689-719,722,764-765,769,772-773,777,780,826,829,832,837
+src/functions/d2c/run/instructions.ts
+  s_cf05011a651109::t_c6a532b60e6def 43
+test/conversationLazyDetails.browser.test.ts
+  s_cf05011a651109::t_a8b959a881116c 40-47,96,170-183
+test/generationInstructions.test.ts
+  s_cf05011a651109::t_f5c078712a3a09 9
+test/incrementalInteraction.test.ts
+  s_cf05011a651109::t_81816c4e03f73f 49-50,58,128-148,295,324-326,358,372,383,420,428,443,512,525,558,567,600,685,693,734,809,814,816,818-820,836-856
+test/previewInteractions.test.ts
+  s_cf05011a651109::t_b9b7d77a1bb767 460-519
+web/src/workspace/ConversationRound.tsx
+  s_cf05011a651109::t_384884da85ca05 142,151,166-184,192,194-203,223-245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "9c7f283752ad6dc833a4fff9a371104f31c9b940",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
