@@ -184,7 +184,7 @@ test('基线文件冻结、引用版本不存在和数据库故障均不会从�
   );
 });
 
-test('成功有源码修改但规则未通过也冻结；纯问答和空会话不留结果', async () => {
+test('首次生成完成自动保存一次，后续修改仅保留消息分支基线，手动暂存仍可用', async () => {
   const f = await fixture();
   const leases = createRunLeases(f.mysql, {
     leaseMs: 60000,
@@ -211,26 +211,32 @@ test('成功有源码修改但规则未通过也冻结；纯问答和空会话�
   };
   await run(false, 'not_checked');
   assert.equal(f.tables.D2cVersion.length, 0);
-  for (const state of ['not_checked', 'failed', 'stale']) {
-    const before: number = f.tables.D2cVersion.length;
-    const { lease, seq } = await run(true, state);
-    assert.equal(f.tables.D2cVersion.length, before + 1);
-    const row = f.tables.D2cVersion.at(-1)!;
-    assert.equal(row.clientRequestId, `auto:run:${lease.runId}`);
-    assert.equal(row.configSnapshot.chatContext.throughSeq, seq);
-    assert.equal(row.configSnapshot.chatContext.runId, lease.runId);
-    assert.equal(row.configSnapshot.runtimeCapture.status, 'pending');
-    assert.equal(row.configSnapshot.retention.permanent, before === 0);
-    assert.equal(typeof row.configSnapshot.retention.lastUsedAt, 'number');
-    if (before === 0) assert.equal(row.configSnapshot.retention.expiresAt, null);
-    else
-      assert.equal(
-        row.configSnapshot.retention.expiresAt - row.configSnapshot.retention.lastUsedAt,
-        86400000,
-      );
-    await run(false, 'not_checked');
-    assert.equal(f.tables.D2cVersion.length, before + 1);
-  }
+  const { lease, seq } = await run(true, 'failed');
+  const row = f.tables.D2cVersion[0];
+  assert.equal(row.clientRequestId, `auto:run:${lease.runId}`);
+  assert.equal(row.configSnapshot.chatContext.throughSeq, seq);
+  assert.equal(row.configSnapshot.chatContext.runId, lease.runId);
+  assert.equal(row.configSnapshot.runtimeCapture.status, 'pending');
+  assert.equal(row.configSnapshot.retention.permanent, true);
+  assert.equal(row.configSnapshot.retention.expiresAt, null);
+  await run(false, 'not_checked');
+  await run(true, 'passed');
+  assert.equal(f.tables.D2cVersion.length, 1);
+  const baseline = await f.anchor();
+  const copy = f.tables.D2cVersionFile.find(
+    (file) => file.versionId === baseline.versionId && file.path === 'index.tsx',
+  );
+  await run(true, 'stale');
+  assert.equal(copy?.content, 'export default "passed"');
+  assert.equal(f.tables.D2cVersion.length, 2);
+  assert.equal(f.tables.D2cTimeline.filter((e) => e.kind === 'version_changed').length, 1);
+  assert.equal((await f.service.list(actor, f.id)).total, 1);
+  await f.service.save(actor, f.id, { clientRequestId: randomUUID() });
+  assert.equal((await f.service.list(actor, f.id)).total, 2);
+  assert.equal(
+    f.tables.D2cVersionFile.find((file) => file.versionId === baseline.versionId)?.content,
+    'export default "passed"',
+  );
 });
 
 test('capture在ready提交后调用，drain等待截图，异常不将已归档版本标记failed', async () => {
@@ -397,7 +403,7 @@ test('消息锚点永久保留并升级复用的旧基线；过期墓碑需要�
   });
 });
 
-test('删除首次结果后不会再次授予首版永久；手动版本始终永久', async () => {
+test('删除首次结果后不自动补建，手动版本始终永久', async () => {
   const f = await fixture();
   const leases = createRunLeases(f.mysql, {
     leaseMs: 60000,
@@ -426,7 +432,7 @@ test('删除首次结果后不会再次授予首版永久；手动版本始终�
   f.tables.D2cVersion.splice(0);
   f.tables.D2cVersionFile.splice(0);
   const second = await generate('second');
-  assert.equal(second.configSnapshot.retention.permanent, false);
+  assert.equal(second, undefined);
   const manual = await f.service.save(actor, f.id, { clientRequestId: randomUUID() });
   assert.equal(manual.retention?.permanent, true);
   assert.equal(manual.retention.expiresAt, null);

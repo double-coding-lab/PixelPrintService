@@ -481,7 +481,7 @@ export default function VersionsPanel({
                 )}
                 {!loading && list?.rows.length === 0 && (
                   <p className="versions-hint">
-                    暂无会话版本。运行完成后会自动暂存，也可手动暂存当前产物。
+                    暂无会话版本。首次完成 D2C 后会自动保存一版。后续修改请点击“暂存版本”保存。
                   </p>
                 )}
                 {list && (

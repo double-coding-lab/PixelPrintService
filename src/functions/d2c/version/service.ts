@@ -10,6 +10,7 @@ import {
   automaticVersionRequest,
   beforeMessageVersion,
   FIRST_GENERATION_REQUEST_ID,
+  FIRST_GENERATION_SOURCE,
   isPageSource,
   versionChatContext,
   type VersionChatContext,
@@ -450,32 +451,8 @@ export function createVersionService(
       };
     }
     const { snapshot, config, failure } = prepared;
-    let permanent =
-      !automaticVersionRequest(input.clientRequestId) ||
-      input.clientRequestId === FIRST_GENERATION_REQUEST_ID ||
-      context.boundary === 'before';
-    if (!permanent && context.boundary === 'after') {
-      const first = await (mysql.models.D2cTimeline as typeof D2cTimeline).findOne({
-        where: {
-          sessionId,
-          kind: 'version_changed',
-          [Op.or]: [
-            { messageId: FIRST_GENERATION_REQUEST_ID },
-            sqlWhere(fn('LOCATE', 'auto:run:', col('messageId')), 1),
-          ],
-        },
-        attributes: ['entryId'],
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      permanent = !first;
-    }
-    const usedAt = Date.now();
-    const retention = {
-      permanent,
-      lastUsedAt: usedAt,
-      expiresAt: permanent ? null : usedAt + 24 * 60 * 60 * 1000,
-    };
+    // 新建快照只有首次生成、手动暂存和消息分支基线。历史自动版本仍沿用各自的到期策略。
+    const retention = { permanent: true, lastUsedAt: Date.now(), expiresAt: null };
 
     /** 会话锁内分配名称，版本序号区分同一文件修订的多次暂存；重试沿用原记录。 */
     const existing = await versions.findAll({
@@ -573,7 +550,7 @@ export function createVersionService(
         }
         for (const ownerId of new Set(Object.values(references))) {
           const owner = owners.get(ownerId);
-          if (owner) await retainReferencedVersion(owner, transaction, usedAt);
+          if (owner) await retainReferencedVersion(owner, transaction, retention.lastUsedAt);
         }
       }
     }
@@ -741,7 +718,7 @@ export function createVersionService(
       );
       return { versionId: version.versionId!, throughSeq };
     },
-    /** 保留原装配钩子名；成功且产物实际变化的轮次在释放租约前冻结。 */
+    /** 在成功结算的会话锁内只冻结首次生成。发送前的分支基线独立保存。 */
     async freezeFirstGeneration(
       run: D2cRun,
       session: D2cSession,
@@ -751,30 +728,32 @@ export function createVersionService(
       const actor = run.requestedUserId;
       if (!actor || !run.runId) return;
       const clientRequestId = `auto:run:${run.runId}`;
-      const marker = {
-        sessionId: session.sessionId,
-        kind: 'version_changed',
-        messageId: clientRequestId,
-      };
+      const sessionId = session.sessionId;
       const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
-      if (
-        await timeline.findOne({
-          where: marker,
-          attributes: ['entryId'],
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        })
-      )
-        return;
-      if (
-        await versions.findOne({
-          where: { sessionId: session.sessionId, clientRequestId },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        })
-      )
-        return;
-      let sourceChanged = run.baseFileRevision !== session.fileRevision;
+      // 原版本删除后仍以时间线为准。兼容旧首版标识和按轮次保存的历史版本。
+      const delivered = await timeline.findOne({
+        where: {
+          sessionId,
+          kind: 'version_changed',
+          [Op.or]: [
+            { messageId: FIRST_GENERATION_REQUEST_ID },
+            sqlWhere(fn('LOCATE', 'auto:run:', col('messageId')), 1),
+          ],
+        },
+        attributes: ['entryId'],
+        transaction,
+      });
+      if (delivered) return;
+      // 只有从空白页面开始的生成写入带有首个源码标记。复制已有源码的分支仍可手动暂存。
+      const origin = await timeline.findOne({
+        where: { sessionId, kind: 'file_changed', messageId: FIRST_GENERATION_SOURCE },
+        attributes: ['runId'],
+        transaction,
+      });
+      if (!origin) return;
+      // 等待回答会更新 baseFileRevision，同一轮在提问前已写入的源码仍属于本次生成。
+      let sourceChanged =
+        origin.runId === run.runId || run.baseFileRevision !== session.fileRevision;
       let previousId = run.resumeFromRunId;
       const visited = new Set<string>();
       while (!sourceChanged && previousId && !visited.has(previousId)) {
@@ -789,65 +768,29 @@ export function createVersionService(
         previousId = previous.resumeFromRunId;
       }
       if (!sourceChanged) return;
-      const sourceRows = await files.findAll({
-        where: { sessionId: session.sessionId, kind: { [Op.ne]: 'internal' } },
-        attributes: ['path', 'pathHash', 'kind', 'size', 'sha256'],
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (!sourceRows.some((file) => file.kind === 'source' && isPageSource(file.path))) return;
-      const fingerprint = sourceRows.every(
-        (file) =>
-          file.path && file.pathHash === createHash('sha256').update(file.path).digest('hex'),
-      )
-        ? manifest(sourceRows as ArchiveFile[])
-        : undefined;
-      const priorResults = await findOrderedRows(versions, 'versionId', {
-        where: { sessionId: session.sessionId },
-        attributes: [
-          'versionId',
-          'clientRequestId',
-          'manifestHash',
-          'configRevision',
-          'resourceRevisionId',
-          'target',
-          'status',
-          'createdAt',
-          'configSnapshot',
-          'error',
-        ],
-        order: [
-          ['createdAt', 'DESC'],
-          ['versionId', 'DESC'],
-        ],
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      const latestResult = priorResults.find(
-        (row) =>
-          row.clientRequestId === FIRST_GENERATION_REQUEST_ID ||
-          row.clientRequestId?.startsWith('auto:run:'),
-      );
+      // 兼容仅剩版本行的历史会话。手动版本和隐藏的消息基线均不占用首次生成名额。
       if (
-        fingerprint &&
-        latestResult?.manifestHash === fingerprint &&
-        latestResult.configRevision === workspace.configRevision &&
-        latestResult.resourceRevisionId === workspace.activeResourceRevisionId &&
-        latestResult.target === session.target
-      ) {
-        try {
-          assertSnapshotAvailable(latestResult);
-          return;
-        } catch (error) {
-          if (
-            !(
-              error instanceof SessionError &&
-              ['VERSION_EXPIRED', 'VERSION_DELETED'].includes(error.reason)
-            )
-          )
-            throw error;
-        }
-      }
+        await versions.findOne({
+          where: {
+            sessionId,
+            [Op.or]: [
+              { clientRequestId: FIRST_GENERATION_REQUEST_ID },
+              sqlWhere(fn('LOCATE', 'auto:run:', col('clientRequestId')), 1),
+            ],
+          },
+          attributes: ['versionId'],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        })
+      )
+        return;
+      const sourceRows = await files.findAll({
+        where: { sessionId, kind: 'source' },
+        attributes: ['path'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!sourceRows.some((file) => isPageSource(file.path))) return;
       const version = await freeze(
         actor,
         workspace,
