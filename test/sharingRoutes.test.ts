@@ -323,7 +323,7 @@ test('Fork API requires login and same origin before invoking the service', asyn
   assert.deepEqual(anonymous.calls, []);
 });
 
-test('Fork API accepts only target credential/UUID/name and derives actor from login', async (t) => {
+test('Fork API accepts an optional opaque model ID and derives actor from login', async (t) => {
   const f = await forkRouteFixture();
   t.after(() => f.app.close());
   for (const payload of [
@@ -331,6 +331,9 @@ test('Fork API accepts only target credential/UUID/name and derives actor from l
     { ...forkRequest.payload, clientRequestId: 'invalid' },
     { ...forkRequest.payload, workspaceId: '../someone' },
     { ...forkRequest.payload, credentialId: '' },
+    { ...forkRequest.payload, modelId: 'own-model' },
+    { ...forkRequest.payload, modelId: 'z'.repeat(64) },
+    { ...forkRequest.payload, modelId: null },
     { ...forkRequest.payload, name: '  ' },
     { ...forkRequest.payload, name: 'a'.repeat(201) },
     ...[
@@ -351,7 +354,7 @@ test('Fork API accepts only target credential/UUID/name and derives actor from l
   const response = await f.app.inject({
     ...forkRequest,
     headers,
-    payload: { ...forkRequest.payload, name: '  我的分支  ' },
+    payload: { ...forkRequest.payload, modelId: 'a'.repeat(64), name: '  我的分支  ' },
   });
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(response.headers['cache-control'], 'private, no-store');
@@ -364,7 +367,7 @@ test('Fork API accepts only target credential/UUID/name and derives actor from l
     [
       'viewer',
       '11111111-1111-4111-8111-111111111111',
-      { ...forkRequest.payload, name: '我的分支' },
+      { ...forkRequest.payload, modelId: 'a'.repeat(64), name: '我的分支' },
     ],
   ]);
   const withoutName = await f.app.inject({ ...forkRequest, headers });
@@ -494,9 +497,10 @@ test('历史分支只接收单一固定起点，不允许客户端提交文件�
   t.after(() => f.app.close());
   const req = { ...forkRequest, headers, url: '/api/d2c/sessions/source-session/fork' };
   for (const selector of [{ versionId: 'frozen-version' }, { beforeMessageId: 'source-message' }]) {
-    const response = await f.app.inject({ ...req, payload: { ...req.payload, ...selector } });
+    const payload = { ...req.payload, ...selector, modelId: 'b'.repeat(64) };
+    const response = await f.app.inject({ ...req, payload });
     assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(f.calls.at(-1)?.[3], { ...req.payload, ...selector });
+    assert.deepEqual(f.calls.at(-1)?.[3], payload);
   }
   for (const extra of [
     { versionId: 'one', beforeMessageId: 'two' },

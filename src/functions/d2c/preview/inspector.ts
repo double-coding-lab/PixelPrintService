@@ -1,3 +1,4 @@
+import { previewDiagnosticsScript } from './browserDiagnostics';
 import { previewDebuggerScript } from './debugger';
 
 /** 注入在预览页面内执行的只读点选器；不访问主站DOM、不请求接口、不修改生成源码。 */
@@ -238,11 +239,18 @@ export function injectPreviewInspector(
   /** 基础留白由工作台外层承担；低优先级重置允许生成页面显式定义自身布局。 */
   const baseline =
     '<style data-pixelprint-preview-base>:where(html,body){margin:0;padding:0}*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}</style>';
-  const html = content.toString('utf8').replace(/<head(?:\s[^>]*)?>/i, (head) => head + baseline);
+  const diagnostics = previewDiagnosticsScript(nonce);
+  const source = content.toString('utf8');
+  const head = /<head(?:\s[^>]*)?>(?:\s*<meta\s[^>]*>)*/i;
+  const hasHead = head.test(source);
+  const html = hasHead
+    ? source.replace(head, (opening) => opening + baseline + diagnostics)
+    : source;
+  const tools = hasHead ? script : diagnostics + script;
   const closingBody = /<\/body\s*>\s*(?:<\/html\s*>)?\s*$/i.exec(html);
   return Buffer.from(
     closingBody
-      ? html.slice(0, closingBody.index) + script + html.slice(closingBody.index)
-      : html + script,
+      ? html.slice(0, closingBody.index) + tools + html.slice(closingBody.index)
+      : html + tools,
   );
 }

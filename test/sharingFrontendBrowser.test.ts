@@ -116,6 +116,7 @@ test(
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ success: true, data, ...extra }));
       };
+      if (path === '/team-join-inbox') return send([]);
       if (path.startsWith('/teams') || path === '/workspaces')
         return send(null, { rows: [], total: 0 });
       if (path === '/plaza/sessions')

@@ -128,7 +128,18 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     let creation:
       | { figmaUrl?: string; modelId?: string; startGeneration?: boolean; initialMessage?: string }
       | undefined;
+    let repository = false;
     const session = (sessionId: string) => ({
+      ...(repository
+        ? {
+            repository: {
+              url: 'https://example.org/u/demo.git',
+              branch: 'main',
+              root: '',
+              sha: '12345678',
+            },
+          }
+        : {}),
       sessionId,
       workspaceId: 'workspace-a',
       name: sessionId,
@@ -412,6 +423,35 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
       () => (document.querySelector('textarea') as HTMLTextAreaElement)?.value === '',
     );
     assert.equal(sent.at(-1)!.content, '禁用存储仍可编辑发送');
+    repository = true;
+    running = true;
+    await page.reload();
+    await page.getByRole('button', { name: '按设计稿还原' }).click();
+    await input.fill('调整标题');
+    const beforeRestore = sent.length;
+    await input.press('Enter');
+    await page
+      .getByText(/请先粘贴设计截图/)
+      .first()
+      .waitFor({ timeout: 5000 });
+    assert.equal(sent.length, beforeRestore);
+    await input.fill(address);
+    await page.getByLabel('还原范围').selectOption('layout');
+    await input.press('Shift+Enter');
+    assert.equal(sent.length, beforeRestore);
+    await input.press('Enter');
+    // 提交时会乐观清空输入框，收到回执后才复位还原方式。
+    await page.getByRole('button', { name: '常规修改', pressed: true }).waitFor({ timeout: 5000 });
+    await page.waitForFunction(
+      () => (document.querySelector('textarea') as HTMLTextAreaElement).value === '',
+    );
+    assert.match(sent.at(-1)!.content, /还原布局和样式/);
+    assert.ok(sent.at(-1)!.content.includes(address));
+    assert.equal(sent.at(-1)!.mode, 'guidance');
+    assert.equal(
+      await page.getByRole('button', { name: '常规修改' }).getAttribute('aria-pressed'),
+      'true',
+    );
     assert.deepEqual(errors, []);
   },
 );

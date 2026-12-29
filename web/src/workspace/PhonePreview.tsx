@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom';
 import { Button, Spin } from 'antd';
 import Icon from '../components/Icon';
+import { ConversationDivider } from './ConversationView';
 import { phoneViewports, previewViewportLayout } from './phoneViewport';
 
 /** 全屏只改变原DOM的展示方式，保留iframe、票据及页面交互状态。 */
@@ -22,6 +23,7 @@ export function usePhonePreview(available: boolean) {
   }
   function open() {
     if (!available) return;
+    setSettingsOpen(false);
     restoreFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     opened.current = true;
@@ -125,6 +127,8 @@ export function PhonePreviewSettingsButton({ preview }: { preview: PhonePreviewS
     <Button
       size="small"
       title="预览设置"
+      disabled={!preview.available}
+      aria-haspopup="dialog"
       icon={<Icon name="sliders" />}
       ref={preview.settingsButton}
       className="phone-preview-settings-button"
@@ -170,6 +174,7 @@ export default function PhonePreview({
   children,
   toolbarStart,
   sidebar,
+  onResetFrame,
   settingsMode = 'inline',
   loading,
 }: {
@@ -177,9 +182,12 @@ export default function PhonePreview({
   children: ReactNode;
   toolbarStart?: ReactNode;
   sidebar?: ReactNode;
+  onResetFrame?: () => void;
   settingsMode?: 'inline' | 'popover';
   loading?: PreviewLoadingState;
 }) {
+  const [chatWidth, setChatWidth] = useState(55);
+  const [landscape, setLandscape] = useState(false);
   const [preset, setPreset] = useState<string>('standard');
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [available, setAvailable] = useState({
@@ -194,22 +202,32 @@ export default function PhonePreview({
   const [settingsPosition, setSettingsPosition] = useState({ top: 0, left: 0, width: 460 });
   const exit = useRef<HTMLButtonElement>(null);
   const visible = preview.available || !!loading;
-  const { width, height, scale } = previewViewportLayout(
-    available.width,
-    available.height,
-    preset,
-    zoom,
-    available.paddingX,
-    available.paddingY,
-  );
-  const fittedScale = previewViewportLayout(
-    available.width,
-    available.height,
-    preset,
-    'fit',
-    available.paddingX,
-    available.paddingY,
-  ).scale;
+  // 横屏对调布局坐标轴，保持 iframe 的真实 CSS 尺寸与显示缩放互相独立。
+  const rotated = landscape && preset !== 'responsive';
+  function layoutAt(value: number | 'fit') {
+    return rotated
+      ? previewViewportLayout(
+          available.height,
+          available.width,
+          preset,
+          value,
+          available.paddingY,
+          available.paddingX,
+        )
+      : previewViewportLayout(
+          available.width,
+          available.height,
+          preset,
+          value,
+          available.paddingX,
+          available.paddingY,
+        );
+  }
+  const layout = layoutAt(zoom);
+  const { scale } = layout;
+  const width = rotated ? layout.height : layout.width;
+  const height = rotated ? layout.width : layout.height;
+  const fittedScale = zoom === 'fit' ? scale : layoutAt('fit').scale;
   const floatingSettings = settingsMode === 'popover' && !preview.fullscreen;
   useEffect(() => {
     if (!stage.current) return;
@@ -303,7 +321,7 @@ export default function PhonePreview({
       role={floatingSettings ? 'dialog' : undefined}
       aria-label={floatingSettings ? '预览设置' : undefined}
     >
-      {toolbarStart ?? <strong>手机预览</strong>}
+      {toolbarStart || <strong>手机预览</strong>}
       <label>
         <span className="phone-preview-screen-label">视口</span>
         <select
@@ -321,6 +339,16 @@ export default function PhonePreview({
           ))}
         </select>
       </label>
+      <Button
+        size="small"
+        disabled={preset === 'responsive'}
+        aria-label="切换横屏"
+        aria-pressed={rotated}
+        title={rotated ? '切换为竖屏' : '切换为横屏'}
+        onClick={() => setLandscape(!landscape)}
+      >
+        {rotated ? '竖屏' : '横屏'}
+      </Button>
       <label className="phone-preview-zoom">
         <span className="phone-preview-screen-label">缩放</span>
         <select
@@ -341,6 +369,23 @@ export default function PhonePreview({
       <span className="phone-preview-dimensions" aria-live="polite">
         {width} × {height}
       </span>
+      {floatingSettings && onResetFrame && (
+        <div className="preview-reset">
+          <Button
+            size="small"
+            icon={<Icon name="trash" />}
+            onClick={() => {
+              preview.setSettingsOpen(false);
+              onResetFrame();
+            }}
+          >
+            重置当前预览
+          </Button>
+          <span>
+            仅清理当前页面的内存状态，重新取票加载。保留浏览器缓存、工作台登录与数据、服务端构建缓存。
+          </span>
+        </div>
+      )}
       {preview.fullscreen && (
         <Button ref={exit} size="small" onClick={preview.close} icon={<Icon name="minimize" />}>
           退出全屏
@@ -361,8 +406,19 @@ export default function PhonePreview({
       {floatingSettings
         ? visible && preview.settingsOpen && createPortal(settings, document.body)
         : settings}
-      <div className="phone-preview-display" aria-busy={!!loading}>
+      <div
+        className="phone-preview-display"
+        aria-busy={!!loading}
+        style={
+          preview.fullscreen && sidebar
+            ? ({ '--preview-chat-width': chatWidth + '%' } as React.CSSProperties)
+            : undefined
+        }
+      >
         {preview.fullscreen && sidebar}
+        {preview.fullscreen && sidebar && (
+          <ConversationDivider value={chatWidth} onChange={setChatWidth} />
+        )}
         <div
           ref={stage}
           className="phone-preview-stage"

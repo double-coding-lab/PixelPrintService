@@ -1,3 +1,4 @@
+import { hasDesignLink, repositoryRequest, type RepositoryMode } from './repositoryRequest';
 import { useModelChoice, ModelChoice } from './ModelChoice';
 import { RequestTeamAccess } from './TeamJoinInbox';
 import PandaErrorState from '../components/PandaErrorState';
@@ -226,7 +227,27 @@ export default function SessionPanel({
   const resumeRequest = useRef<{ runId: string; clientRequestId: string } | null>(null);
   const [sendError, setSendError] = useState<LoadFailure>();
   const [focused, setFocused] = useState(false);
-  const [conversationWidth, setConversationWidth] = useState(55);
+  const [repositoryMode, setRepositoryMode] = useState<RepositoryMode>('modify');
+  const restoring = !!session?.repository && repositoryMode !== 'modify';
+  const [conversationWidth, setConversationWidth] = useState(() => {
+    try {
+      const width = Number(localStorage.getItem('pixelprint:conversation-width'));
+      if (Number.isInteger(width) && width >= 30 && width <= 75) return width;
+    } catch {
+      // 浏览器禁用存储时仅保留本页布局。
+    }
+    return 55;
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem('pixelprint:conversation-width', String(conversationWidth));
+      } catch {
+        /* 当前浏览器没有持久化权限。 */
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [conversationWidth]);
   const pending = useRef<{
     content: string;
     attachmentIds?: string[];
@@ -309,6 +330,7 @@ export default function SessionPanel({
   }
   /** 会话文本由草稿 hook 隔离恢复，附件和回答状态仅留当前页面。 */
   useEffect(() => {
+    setRepositoryMode('modify');
     setImages([]);
     setImageError('');
     sendingLock.current = false;
@@ -364,7 +386,16 @@ export default function SessionPanel({
   /** 网络失败重试相同内容沿用请求 ID，避免重复排队；收到结果后才清空输入。 */
   async function send(mode?: 'queue') {
     if (sendingLock.current || sending || controlling || queue.pending || !session) return;
-    const input = messageInput(prompt, images, pending.current);
+    const request = repositoryRequest(
+      session.repository ? repositoryMode : 'modify',
+      prompt,
+      images.length > 0,
+    );
+    if (request.content === undefined) {
+      setSendError({ message: request.error });
+      return;
+    }
+    const input = messageInput(request.content, images, pending.current);
     if (!input) return;
     const delivery: NonNullable<typeof pendingDelivery.current> =
       pendingDelivery.current?.clientRequestId === input.clientRequestId
@@ -409,6 +440,7 @@ export default function SessionPanel({
       if (!mounted.current || currentSessionId.current !== sessionId) return;
       pending.current = null;
       pendingDelivery.current = null;
+      setRepositoryMode('modify');
       imageDraft.current?.clear();
       setOutgoing(null);
       // 已收到发送回执。摘要刷新失败不应让用户重复发送同一条消息。
@@ -763,19 +795,21 @@ export default function SessionPanel({
               </button>
             </h2>
           )}
-          <span className="creator-caption">
-            <span className="sr-only">作者</span>
-            <SessionPeople
-              createdUserId={session?.createdUserId}
-              creatorName={session?.creatorName}
-              collaboratorUserIds={
-                session?.collaboratorUserIds ??
-                entries.flatMap((entry) =>
-                  entry.data?.authorUserId ? [entry.data.authorUserId] : [],
-                )
-              }
-            />
-          </span>
+          {!session?.repository && (
+            <span className="creator-caption">
+              <span className="sr-only">作者</span>
+              <SessionPeople
+                createdUserId={session?.createdUserId}
+                creatorName={session?.creatorName}
+                collaboratorUserIds={
+                  session?.collaboratorUserIds ??
+                  entries.flatMap((entry) =>
+                    entry.data?.authorUserId ? [entry.data.authorUserId] : [],
+                  )
+                }
+              />
+            </span>
+          )}
           <span className="pill">{session?.target.toUpperCase() ?? '—'}</span>
           <span className={`session-state${session?.activeRunId ? ' is-running' : ''}`}>
             {waiting
@@ -829,7 +863,6 @@ export default function SessionPanel({
                   source={{ kind: 'session', id: sessionId }}
                   sourceName={session.name}
                   preferredWorkspaceId={workspaceId}
-                  requireModelCredential
                   disabled={blocked || hasDraft || editingName}
                   onBusy={onBusy}
                   onOpenSession={onOpenSession}
@@ -867,7 +900,7 @@ export default function SessionPanel({
           onFocusChange={setFocused}
           onLayoutChange={followLayout}
         >
-          <section className="timeline">
+          <section className={session?.repository ? 'timeline repository-timeline' : 'timeline'}>
             {connection !== '实时连接正常' && (
               <p role="status" className="connection">
                 {(connection === '连接中' || connection.includes('正在')) && (
@@ -878,7 +911,11 @@ export default function SessionPanel({
             )}
             {!entries.length && !hasEarlier ? (
               <div className="conversation-empty">
-                <h3>发送设计稿，开始生成</h3>
+                <h3>
+                  {session?.repository
+                    ? '描述要修改的功能，或引用仓库文件'
+                    : '发送设计稿，开始生成'}
+                </h3>
               </div>
             ) : (
               <ol
@@ -934,7 +971,6 @@ export default function SessionPanel({
                                   beforeMessageId: entry.messageId,
                                 }}
                                 sourceName={session.name}
-                                requireModelCredential
                                 preferredWorkspaceId={workspaceId}
                                 label="从此处创建分支"
                                 type="text"
@@ -983,6 +1019,48 @@ export default function SessionPanel({
             )
           ) : (
             <section className="composer" aria-label="Agent 对话">
+              {session?.repository && (
+                <div className="repository-mode" role="group" aria-label="仓库修改方式">
+                  <button
+                    type="button"
+                    disabled={sending}
+                    aria-pressed={!restoring}
+                    onClick={() => {
+                      setRepositoryMode('modify');
+                      setSendError(undefined);
+                    }}
+                  >
+                    常规修改
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    aria-pressed={restoring}
+                    onClick={() => {
+                      if (!restoring) setRepositoryMode('style');
+                      setSendError(undefined);
+                    }}
+                  >
+                    按设计稿还原
+                  </button>
+                  {restoring &&
+                    (images.length || hasDesignLink(prompt) ? (
+                      <select
+                        value={repositoryMode}
+                        disabled={sending}
+                        aria-label="还原范围"
+                        onChange={(e) =>
+                          setRepositoryMode(e.target.value === 'layout' ? 'layout' : 'style')
+                        }
+                      >
+                        <option value="style">只还原样式</option>
+                        <option value="layout">还原布局和样式</option>
+                      </select>
+                    ) : (
+                      <small>粘贴截图或带 node-id 的 Figma 链接</small>
+                    ))}
+                </div>
+              )}
               {outgoing && (
                 <div className="repository-sending" role="status">
                   <PandaLoading size={22} />
@@ -1099,13 +1177,15 @@ export default function SessionPanel({
               <div className="composer-toolbar">
                 <Button
                   className="composer-attach"
+                  title="添加截图（PNG、JPEG、WebP），也可直接粘贴"
+                  aria-label="添加截图"
                   icon={<Icon name="image" />}
                   type="text"
                   size="small"
                   disabled={sending || images.length >= 4}
                   onClick={() => imagePicker.current?.click()}
                 >
-                  添加截图
+                  {session?.repository ? null : '添加截图'}
                 </Button>
                 <ModelChoice choice={models} disabled={sending || queue.pending} />
                 <span
@@ -1209,7 +1289,6 @@ export default function SessionPanel({
                 ? {
                     sourceName: session.name,
                     preferredWorkspaceId: workspaceId,
-                    requireModelCredential: true,
                     disabled: blocked || hasDraft || editingName,
                     onBusy,
                     onOpenSession,
@@ -1218,6 +1297,20 @@ export default function SessionPanel({
             }
           >
             <FilesPanel
+              onAttachDiagnostics={
+                !waiting && !sending && !controlling && !queue.pending
+                  ? (report) => {
+                      const next = [prompt, report].filter(Boolean).join('\n\n');
+                      if (new TextEncoder().encode(next).length > 65536) {
+                        setSendError({ message: '加入诊断后将超过 64 KiB，请先缩短草稿。' });
+                        return;
+                      }
+                      setPrompt(next);
+                      setSendError(undefined);
+                      requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
+                    }
+                  : undefined
+              }
               repository={session.repository}
               repositoryChat={
                 session.repository

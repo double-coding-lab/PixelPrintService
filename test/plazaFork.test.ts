@@ -8,6 +8,10 @@ import {
   forkPublishedSession,
   type ForkInput,
 } from '../src/functions/d2c/sharing/fork';
+import { parseD2cRuntimeConfig } from '../src/config/d2c';
+import { projectConfig } from '../src/config/project';
+import { createModelCredentialService } from '../src/functions/d2c/credential/model';
+import { personalModelId, platformModelId } from '../src/functions/d2c/credential/modelOptions';
 import { createSharingService } from '../src/functions/d2c/sharing/service';
 import { SessionError } from '../src/functions/d2c/session/access';
 import { sameUser } from '../src/functions/d2c/team/access';
@@ -30,6 +34,18 @@ const png = Buffer.from(
 );
 const rejects = (statusCode: number, reason: string) => (error: unknown) =>
   error instanceof SessionError && error.statusCode === statusCode && error.reason === reason;
+
+/** 使用离线配置和独立测试密钥，校验真实个人凭据的读写。 */
+function readConfig() {
+  const { runtime } = projectConfig;
+  return parseD2cRuntimeConfig({
+    ...runtime,
+    d2c: {
+      ...runtime.d2c,
+      secrets: { activeKeyId: 'test', keys: { test: 'offline-test-encryption-material' } },
+    },
+  });
+}
 
 /** 小型 Sequelize 替身：真实筛选/排序/投影、脱离原行的读取、串行事务及全表回滚。 */
 function fixture() {
@@ -297,12 +313,13 @@ function fixture() {
         'viewer',
         shareId,
         { ...input, ...patch },
-        { personalModelCredential },
+        { personalModelCredential, readConfig },
       ),
     direct: (patch: Partial<ForkInput> = {}) =>
       createSharingService(mysql, {
         binary: () => assert.fail('fork must not download binary objects'),
         personalModelCredential,
+        readConfig,
       }).forkSession('viewer', 'source-session', { ...input, ...patch }),
     beforeTransaction: (fn: () => void) => {
       beforeTransaction = fn;
@@ -448,6 +465,99 @@ test('public fork rejects missing model resolver or an unconfigured personal mod
   );
   assert.deepEqual(callers, ['viewer']);
   assert.equal(f.tables.D2cSession.length, 1);
+  assert.equal(f.writes.length, 0);
+});
+
+test('广场和历史分支允许本地账号选择平台模型，无需个人模型凭据且不创建轮次', async () => {
+  const modelId = platformModelId(readConfig().modelConfigs[0]);
+  for (const entry of ['plaza', 'message', 'version']) {
+    const f = entry === 'plaza' ? fixture() : accessibleFixture();
+    f.tables.D2cCredential.length = 1;
+    f.file();
+    const message = f.message(1, '修改颜色');
+    const version =
+      entry === 'message'
+        ? pinnedVersion(f, 'before', 0, message.messageId)
+        : pinnedVersion(f, 'after', 1);
+    frozenFile(f, version.versionId, 'page');
+    const branch =
+      entry === 'plaza'
+        ? await f.fork({ modelId })
+        : await f.direct(
+            entry === 'message'
+              ? { beforeMessageId: message.messageId, modelId }
+              : { versionId: version.versionId, modelId },
+          );
+    assert.equal(branch.activeRunId, null);
+    assert.equal(f.tables.D2cSession[1].modelCredentialId, null);
+    assert.equal(f.tables.D2cSession[1].credentialId, f.input.credentialId);
+    assert.equal(f.tables.D2cRun.length, 1);
+  }
+});
+
+test('分支选项只接受本人的有效个人修订，提交时失效不能改用平台', async () => {
+  const f = fixture();
+  f.file();
+  const runtime = readConfig();
+  const db = f.mysql.models.D2cCredential as any;
+  db.unscoped = () => db;
+  db.max = async () => 0;
+  db.create = async (row: Row) => f.tables.D2cCredential.push(row);
+  const credentials = createModelCredentialService(
+    f.mysql,
+    () => runtime.d2c.secrets,
+    () => runtime.modelConfigs,
+  );
+  const saved = await credentials.save('viewer', 'offline-test-token');
+  const modelId = personalModelId('viewer', saved.credentialId);
+  const fork = (id: string) =>
+    forkPublishedSession(
+      f.mysql,
+      'viewer',
+      f.shareId,
+      { ...f.input, clientRequestId: randomUUID(), modelId: id },
+      { readConfig: () => runtime },
+    );
+  await assert.rejects(
+    fork(personalModelId('author', saved.credentialId)),
+    rejects(422, 'MODEL_OPTION_UNAVAILABLE'),
+  );
+  const branch = await fork(modelId);
+  assert.equal(f.tables.D2cSession[1].modelCredentialId, saved.credentialId);
+  assert.equal(branch.activeRunId, null);
+  assert.ok(!JSON.stringify(branch).includes(saved.credentialId));
+  f.beforeTransaction(() => {
+    f.tables.D2cCredential[1].status = 'revoked';
+  });
+  await assert.rejects(fork(modelId), rejects(422, 'MODEL_OPTION_UNAVAILABLE'));
+  assert.equal(f.tables.D2cSession.length, 2);
+});
+
+test('分支拒绝外部账号指定平台、团队目标、无效选项以及不属于本人的 Figma 凭据', async () => {
+  const modelId = platformModelId(readConfig().modelConfigs[0]);
+  for (const userId of ['github-42', 'guest-' + randomUUID()]) {
+    const f = fixture();
+    f.file();
+    f.tables.D2cWorkspace[1].createdUserId = userId;
+    f.tables.D2cCredential[0].ownerUserId = userId;
+    await assert.rejects(
+      forkPublishedSession(f.mysql, userId, f.shareId, { ...f.input, modelId }, { readConfig }),
+      rejects(422, 'MODEL_OPTION_UNAVAILABLE'),
+    );
+    assert.equal(f.writes.length, 0);
+  }
+  const f = fixture();
+  f.file();
+  await assert.rejects(
+    f.fork({ modelId: '0'.repeat(64) }),
+    rejects(422, 'MODEL_OPTION_UNAVAILABLE'),
+  );
+  await assert.rejects(
+    f.fork({ modelId, credentialId: 'author-figma' }),
+    rejects(422, 'CREDENTIAL_UNAVAILABLE'),
+  );
+  f.tables.D2cWorkspace[1].teamId = 'team';
+  await assert.rejects(f.fork({ modelId }), rejects(403, 'PERSONAL_WORKSPACE_REQUIRED'));
   assert.equal(f.writes.length, 0);
 });
 

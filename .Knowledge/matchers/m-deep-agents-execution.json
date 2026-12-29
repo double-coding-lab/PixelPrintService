@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "排队选模",
+    "队列历史回放",
+    "HISTORY_INVALID",
     "首包超时",
     "模型成功率",
     "缓存命中率",

@@ -49,9 +49,21 @@ function hasModelPayload(row: HistoryRow) {
   const item = row.sdkItem;
   if (!item) return false;
   if (row.kind !== 'stage' || row.displayPayload?.action !== 'message_queue') return true;
+  const keys = Object.keys(item);
+  if (
+    !keys.length ||
+    keys.some((key) => !['branchBaseline', 'modelId', 'modelCredentialId'].includes(key)) ||
+    ('modelId' in item &&
+      (typeof item.modelId !== 'string' || !/^[a-f0-9]{64}$/.test(item.modelId))) ||
+    ('modelCredentialId' in item &&
+      (!('modelId' in item) ||
+        typeof item.modelCredentialId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(item.modelCredentialId)))
+  )
+    invalid();
+  if (!('branchBaseline' in item)) return false;
   const anchor = item.branchBaseline as { versionId?: unknown; throughSeq?: unknown } | undefined;
   if (
-    Object.keys(item).length !== 1 ||
     !anchor ||
     typeof anchor !== 'object' ||
     Array.isArray(anchor) ||

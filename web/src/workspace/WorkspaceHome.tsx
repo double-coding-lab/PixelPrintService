@@ -11,6 +11,7 @@ import { data, errorMessage, id } from './api';
 import { openTeamCreation, useTeams, useWorkspaceList, WorkspaceAttribution } from './TeamSettings';
 import type { Team, Workspace, WorkspaceScope } from './types';
 import './workspaceHome.css';
+import DesignUsage from './DesignUsage';
 
 /** 只按当前已授权的分页结果分组，团队名称取自当前用户可访问目录。 */
 export function workspaceGroups(rows: Workspace[], teams: Team[]) {
@@ -200,6 +201,7 @@ export default function WorkspaceHome({
               )}
             </div>
           </nav>
+          <DesignUsage disabled={disabled} />
           {directory.error && (
             <Button size="small" type="text" onClick={directory.reload}>
               重新加载团队

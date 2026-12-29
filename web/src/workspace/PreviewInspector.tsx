@@ -363,7 +363,8 @@ export function bindPreviewInspector({
   const Observer = (host as Window & typeof globalThis).MutationObserver;
   const observer = Observer
     ? new Observer(() => {
-        if (!visible()) close();
+        if (isCurrent() && !visible()) close();
+        else if (lastSelection) reposition();
       })
     : null;
   for (let node: HTMLElement | null = frame; node; node = node.parentElement) {
@@ -404,8 +405,13 @@ export function bindPreviewInspector({
 }
 
 /** 会话和版本共用状态；scope 变化会使旧 frame 立即失效并清空选取。 */
-export function usePreviewInspector(scope: string, active = true) {
-  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+export function usePreviewInspector(scope: string, active = true, suspended = false) {
+  // 切换入口或更新票据期间解绑旧窗口，保留点选意图，待新画面可交互时重新握手。
+  const connected = active && !suspended;
+  const [attached, setAttached] = useState<{ scope: string; frame: HTMLIFrameElement } | null>(
+    null,
+  );
+  const frame = attached?.scope === scope ? attached.frame : null;
   const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState<{
     scope: string;
@@ -415,15 +421,15 @@ export function usePreviewInspector(scope: string, active = true) {
   } | null>(null);
   const desired = useRef(false);
   const actualFrame = useRef<HTMLIFrameElement | null>(null);
-  const latest = useRef({ scope, active, frame });
-  latest.current = { scope, active, frame };
+  const latest = useRef({ scope, connected });
+  latest.current = { scope, connected };
   const binding = useRef<ReturnType<typeof bindPreviewInspector> | null>(null);
   const frameRef = useCallback(
     (node: HTMLIFrameElement | null) => {
       binding.current?.dispose();
       binding.current = null;
       actualFrame.current = node;
-      setFrame(node);
+      setAttached(node ? { scope, frame: node } : null);
     },
     [scope],
   );
@@ -436,7 +442,7 @@ export function usePreviewInspector(scope: string, active = true) {
     }
     const host = frame?.ownerDocument.defaultView;
     if (
-      !active ||
+      !connected ||
       !frame ||
       frame !== actualFrame.current ||
       !host ||
@@ -449,7 +455,7 @@ export function usePreviewInspector(scope: string, active = true) {
       channel: createInspectorChannel(host.crypto),
       enabled: desired.current,
       isCurrent: () =>
-        latest.current.active && latest.current.scope === scope && actualFrame.current === frame,
+        latest.current.connected && latest.current.scope === scope && actualFrame.current === frame,
       onElement: (element, mode = 'pinned') =>
         setSelection(
           element
@@ -475,16 +481,16 @@ export function usePreviewInspector(scope: string, active = true) {
       binding.current = null;
       controller.dispose();
     };
-  }, [frame, scope, active]);
+  }, [frame, scope, active, connected]);
 
   return {
     frameRef,
-    debugFrame: active && frame === actualFrame.current ? frame : null,
+    debugFrame: connected && frame === actualFrame.current ? frame : null,
     enabled: active && enabled,
-    element: active && selection?.scope === scope ? selection.element : null,
+    element: connected && selection?.scope === scope ? selection.element : null,
     mode: selection?.mode ?? 'hover',
-    anchor: active && selection?.scope === scope ? selection.anchor : null,
-    available: active && !!frame,
+    anchor: connected && selection?.scope === scope ? selection.anchor : null,
+    available: connected && !!frame && frame === actualFrame.current,
     toggle: () => binding.current?.setEnabled(!desired.current),
     close: () => binding.current?.dismiss(),
   };
@@ -492,20 +498,36 @@ export function usePreviewInspector(scope: string, active = true) {
 
 export type PreviewInspectorState = ReturnType<typeof usePreviewInspector>;
 
+/** 仅把当前可交互的沙箱传给工作台诊断组件，交接期间传 null。 */
+export type PreviewDiagnosticsRenderer = (frame: HTMLIFrameElement | null) => React.ReactNode;
+
+/** 全屏内也能独立开关审查，避免重复挂载调试和诊断连接。 */
+export function PreviewInspectorToggle({ inspector }: { inspector: PreviewInspectorState }) {
+  return (
+    <Button
+      size="small"
+      title={inspector.enabled ? '退出审查' : '审查元素'}
+      icon={<Icon name="pointer" />}
+      disabled={!inspector.available}
+      aria-pressed={inspector.enabled}
+      onClick={inspector.toggle}
+    >
+      {inspector.enabled ? '退出审查' : '审查元素'}
+    </Button>
+  );
+}
+
 /** 紧邻预览工具栏的点选开关。 */
-export function PreviewInspectorButton({ inspector }: { inspector: PreviewInspectorState }) {
+export function PreviewInspectorButton({
+  inspector,
+  renderDiagnostics,
+}: {
+  inspector: PreviewInspectorState;
+  renderDiagnostics?: PreviewDiagnosticsRenderer;
+}) {
   return (
     <>
-      <Button
-        size="small"
-        title={inspector.enabled ? '退出审查' : '审查元素'}
-        icon={<Icon name="pointer" />}
-        disabled={!inspector.available}
-        aria-pressed={inspector.enabled}
-        onClick={inspector.toggle}
-      >
-        {inspector.enabled ? '退出审查' : '审查元素'}
-      </Button>
+      <PreviewInspectorToggle inspector={inspector} />
       <PreviewDebugger
         frame={inspector.debugFrame}
         inspecting={inspector.enabled}
@@ -513,6 +535,11 @@ export function PreviewInspectorButton({ inspector }: { inspector: PreviewInspec
           if (inspector.enabled) inspector.toggle();
         }}
       />
+      {renderDiagnostics && (
+        <span className="preview-diagnostics-slot">
+          {renderDiagnostics(inspector.enabled ? null : inspector.debugFrame)}
+        </span>
+      )}
     </>
   );
 }

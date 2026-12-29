@@ -15,6 +15,10 @@ const forkBody = z
   .object({
     workspaceId: identifier,
     credentialId: identifier,
+    modelId: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     clientRequestId: z.string().uuid(),
     name: z.string().trim().min(1).max(200).optional(),
     versionId: identifier.optional(),

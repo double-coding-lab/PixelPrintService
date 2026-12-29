@@ -106,7 +106,10 @@ test(
       };
     });
     let actor = 'alice';
-    let modelConfigured = true;
+    const platform = 'b'.repeat(64);
+    const personal = 'c'.repeat(64);
+    let available = true;
+    let modelConfigured = false;
     let pureImageMode = false;
     let uploadCalls = 0;
     let status: string | null = null;
@@ -157,14 +160,15 @@ test(
       if (path === '/credentials/model/options')
         return ok({
           userId: actor,
-          options: modelConfigured
-            ? [{ id: 'a'.repeat(64), source: 'personal', modelName: 'demo' }]
+          options: available
+            ? [
+                ...(modelConfigured
+                  ? [{ id: personal, source: 'personal', modelName: 'demo' }]
+                  : []),
+                { id: 'a'.repeat(64), source: 'platform', modelName: 'default' },
+                { id: platform, source: 'platform', modelName: 'demo' },
+              ]
             : [],
-        });
-      if (path === '/credentials/model/status')
-        return ok({
-          configured: modelConfigured,
-          credentialId: modelConfigured ? 'own-model-token-id' : undefined,
         });
       if (path === '/credentials/figma/status')
         return ok({ configured: true, credentialId: 'credential-own' });
@@ -350,24 +354,28 @@ test(
     assert.equal(await bubble.locator('a[href^="javascript:"]').count(), 0);
     assert.equal(await bubble.locator('script').count(), 0);
     // 409不降级到当前代码；重试沿用请求编号，仍固定beforeMessageId。
-    // 公仓仍要求本人模型Token，不能由同步绕过凭据检查。
-    modelConfigured = false;
+    // 无选项时禁止创建。重新检查后只有平台模型，选择非默认项。
+    available = false;
     baselineMissing = true;
     await branch.click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByText('需要本人的模型 Token', { exact: true }).waitFor();
+    const branchModel = dialog.getByLabel('分支模型');
+    const nextModel = page.getByLabel('下一轮模型');
+    await dialog.getByText('暂无可用模型', { exact: true }).waitFor();
     assert.equal(
       await dialog.getByRole('button', { name: '创建分支', exact: true }).isDisabled(),
       true,
     );
     assert.equal(forks.length, 0);
-    modelConfigured = true;
+    available = true;
     await dialog.getByRole('button', { name: '重新检查工作区和凭据', exact: true }).click();
+    await branchModel.selectOption(platform);
 
     await dialog.getByRole('button', { name: '创建分支', exact: true }).click();
     await dialog.getByText('这条历史记录没有可恢复的产物和对话快照', { exact: true }).waitFor();
     assert.equal(forks[0].beforeMessageId, 'message-before');
     assert.equal(forks[0].versionId, undefined);
+    assert.equal(forks[0].modelId, platform);
     baselineMissing = false;
     await dialog.getByRole('button', { name: '创建分支', exact: true }).click();
     await page.waitForFunction(() => (window as any).opened?.s === 'fork-message');
@@ -378,6 +386,7 @@ test(
     );
     assert.equal(await input.inputValue(), original);
     assert.equal(forks[0].clientRequestId, forks[1].clientRequestId);
+    assert.equal(forks[1].modelId, platform);
     assert.equal(sends.length, 0, 'fork不自动发消息');
     assert.equal(
       await page.evaluate(() =>
@@ -405,6 +414,16 @@ test(
       ),
     );
     assert.equal(await input.inputValue(), original);
+    await nextModel.locator(`option:checked[value="${platform}"]`).waitFor({ state: 'attached' });
+    // 刷新后发送恢复的原消息，验证真正入队的选项而非仅检查下拉框。
+    const sent = page.waitForResponse('**/sessions/fork-message/messages');
+    await page.getByRole('button', { name: '发送给 Agent', exact: true }).click();
+    await sent;
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].body.modelId, platform);
+    assert.equal(sends[0].body.content, original);
+    await page.waitForFunction(() => document.querySelector('textarea')?.value === '');
+    modelConfigured = true;
     await page.evaluate(() => (window as any).resetSession());
     await page.getByRole('button', { name: '从此处创建分支', exact: true }).waitFor();
     await page.getByRole('button', { name: '查看会话版本' }).click();
@@ -414,9 +433,21 @@ test(
       .filter({ has: page.getByText('frozen-version', { exact: true }) });
     await ready.getByAltText('frozen-version · 运行截图').waitFor();
     assert.equal(await panel.locator('img[src*="design-must-not-show"]').count(), 0);
-    await ready.getByAltText('frozen-version · 运行截图').click();
-    await page.locator('.ant-image-preview').waitFor();
-    await page.locator('.ant-image-preview-close').click();
+    // 点击整张图的交互容器，避免悬停时浮层截获 img 的点击。
+    await ready.locator('.version-runtime-cover .ant-image').click();
+    // 预览根节点负责遮罩和进退场动画，进入期间关闭可能打断过渡。
+    const preview = page.getByRole('dialog', { name: 'frozen-version · 运行截图' });
+    await preview.waitFor();
+    await page.waitForFunction(() => {
+      const root = document.querySelector('.ant-image-preview');
+      return (
+        root &&
+        getComputedStyle(root).opacity === '1' &&
+        !root.getAnimations().some((animation) => animation.playState === 'running')
+      );
+    });
+    await preview.locator('.ant-image-preview-close').click();
+    await preview.waitFor({ state: 'hidden' });
     await page.locator('.ant-image-preview-mask').waitFor({ state: 'hidden' });
     assert.equal(usedVersions.length, 0, '读取列表和截图不续期');
     const expired = panel
@@ -440,12 +471,15 @@ test(
     await versionPage.close();
 
     await ready.getByRole('button', { name: '创建聊天分支', exact: true }).click();
+    await branchModel.selectOption({ label: '个人 · demo' });
     await dialog.getByRole('button', { name: '创建分支', exact: true }).click();
     await page.waitForFunction(() => (window as any).opened?.s === 'fork-version');
     assert.equal(forks.at(-1).versionId, 'frozen-version');
+    assert.equal(forks.at(-1).modelId, personal);
+    await nextModel.locator(`option:checked[value="${personal}"]`).waitFor({ state: 'attached' });
     assert.equal(forks.at(-1).beforeMessageId, undefined);
     assert.equal(usedVersions.length, 1, '创建分支不额外调用use');
-    assert.equal(sends.length, 0);
+    assert.equal(sends.length, 1, '版本分支不自动发送');
     // 任务执行中显式选择稍后发送；失败保留草稿，重试同requestId；双击不重复写。
     await page.evaluate(() => (window as any).resetSession());
     status = 'running';
@@ -460,9 +494,9 @@ test(
     holdQueue = true;
     await page.getByRole('button', { name: '稍后发送', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('textarea')?.disabled);
-    assert.equal(sends.length, 2);
-    assert.equal(sends[0].body.clientRequestId, sends[1].body.clientRequestId);
-    assert.equal(sends[1].body.mode, 'queue');
+    assert.equal(sends.length, 3);
+    assert.equal(sends[1].body.clientRequestId, sends[2].body.clientRequestId);
+    assert.equal(sends[2].body.mode, 'queue');
     releaseQueue!();
     holdQueue = false;
     await page.waitForFunction(
@@ -496,7 +530,7 @@ test(
     await page.locator('.repository-sending').getByText('暂停后新需求').waitFor();
     await input.fill('下一条草稿');
     await input.press('Enter');
-    assert.equal(sends.length, 3);
+    assert.equal(sends.length, 4);
     holdQueue = false;
     releaseQueue!();
     await page.locator('.repository-sending').waitFor({ state: 'detached' });
@@ -530,11 +564,14 @@ test(
     await imageOnly.getByAltText('聊天图片').waitFor();
     await imageOnly.getByRole('button', { name: '从此处创建分支', exact: true }).click();
     const priorSends = sends.length;
+    await branchModel.selectOption({ label: '平台 · demo' });
     await dialog.getByRole('button', { name: '创建分支', exact: true }).click();
     await page.waitForFunction(() => (window as any).opened?.s === 'fork-message');
     await page.locator('.draft-images img').waitFor();
     assert.equal(await input.inputValue(), '');
     assert.equal(sends.length, priorSends);
+    assert.equal(forks.at(-1).modelId, platform);
+    await nextModel.locator(`option:checked[value="${platform}"]`).waitFor({ state: 'attached' });
     assert.equal(uploadCalls, 0);
     assert.match(
       await page.locator('.draft-images img').getAttribute('src'),
@@ -549,6 +586,8 @@ test(
     await page.locator('.draft-images').waitFor({ state: 'hidden' });
     assert.deepEqual(sends.at(-1)!.body.attachmentIds, ['copied-image']);
     assert.equal(sends.at(-1)!.body.content, '');
+    assert.equal(sends.at(-1)!.body.modelId, platform);
+    assert.equal(sends.at(-1)!.path, '/sessions/fork-message/messages');
     assert.deepEqual(Object.keys(sends.at(-1)!.body).sort(), [
       'attachmentIds',
       'clientRequestId',

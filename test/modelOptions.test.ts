@@ -11,6 +11,8 @@ import { createModelCredentialService } from '../src/functions/d2c/credential/mo
 import { modelOptions } from '../src/functions/d2c/credential/modelOptions';
 import sessionRoutes from '../src/functions/d2c/session';
 import { createMessageQueueService } from '../src/functions/d2c/session/queue';
+import { createRunLeases } from '../src/functions/d2c/run/leases';
+import { createRunPersistence, replayHistory } from '../src/functions/d2c/run/persistence';
 import { messageFixture } from './helpers/messages';
 
 const secret = 'test-private-token';
@@ -265,4 +267,71 @@ test('引导、恢复保留当前轮次快照，选中个人连接的密钥不�
   f.tables.D2cRun[0].status = 'interrupted';
   await f.messages.resume(f.owner, f.id, run.runId, 'resume');
   assert.deepEqual(f.tables.D2cRun[1].modelSnapshot, original);
+});
+
+for (const source of ['legacy', 'platform', 'personal'] as const) {
+  for (const anchored of [false, true]) {
+    test(`队列投递、认领、历史回放与续聊 ${source} baseline=${anchored}`, async () => {
+      const f = await fixture();
+      const modelId =
+        source === 'legacy' ? undefined : source === 'personal' ? f.personal.id : f.first.id;
+      const queue = createMessageQueueService(f.mysql, {
+        readConfig: () => f.runtime,
+        ...(anchored
+          ? { freezeBeforeMessage: async () => ({ versionId: 'baseline', throughSeq: 0 }) }
+          : {}),
+      });
+      const leases = createRunLeases(f.mysql, { leaseMs: 60000, now: async () => 1700000000000 });
+      for (const content of ['first', 'followup']) {
+        const queued = await queue.enqueue(f.owner, f.id, {
+          clientRequestId: content,
+          content,
+          mode: 'queue',
+          modelId,
+        });
+        assert.equal('modelCredentialId' in queued, false);
+        await queue.promote();
+        const run = f.tables.D2cRun.at(-1)!;
+        const lease = (await leases.claim(run.runId, 'worker'))!;
+        await createRunPersistence(f.mysql, leases, lease, {
+          limits: f.runtime.d2c.limits,
+          notify: () => {},
+          redact: (v) => v,
+        }).load();
+        const history = replayHistory(f.tables.D2cTimeline as never);
+        assert.deepEqual(
+          history.map((item) => 'content' in item && item.content),
+          content === 'first' ? ['first'] : ['first', 'followup'],
+        );
+        assert.ok(!JSON.stringify(history).includes('modelCredentialId'));
+        Object.assign(run, {
+          status: 'succeeded',
+          stage: 'succeeded',
+          leaseOwner: null,
+          leaseExpiresAt: null,
+        });
+        f.tables.D2cSession[0].activeRunId = null;
+      }
+    });
+  }
+}
+test('队列元数据拒绝非法字段和伪装的工具消息', () => {
+  const modelId = 'a'.repeat(64);
+  for (const sdkItem of [
+    { modelCredentialId: 'orphan' },
+    { modelId: '' },
+    { modelId: 3 },
+    { modelId, modelCredentialId: 'bad/id' },
+    { modelId, role: 'user', content: 'broken' },
+    { modelId, type: 'function_call' },
+    { modelId, branchBaseline: null },
+  ]) {
+    assert.throws(
+      () =>
+        replayHistory([
+          { completed: true, kind: 'stage', displayPayload: { action: 'message_queue' }, sdkItem },
+        ]),
+      { code: 'HISTORY_INVALID' },
+    );
+  }
 });

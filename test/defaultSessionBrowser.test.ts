@@ -199,10 +199,12 @@ test(
         return send({ public: false, shareId: null, canManage: false });
       if (path.endsWith('/timeline')) return send({ entries: [], nextSeq: 8, hasMore: false });
       if (path.endsWith('/message-queue')) return send({ items: [] });
-      if (path === '/credentials/model/status')
+      if (path === '/credentials/model/options')
         return send({
-          configured: modelConfigured,
-          credentialId: modelConfigured ? 'own-model' : null,
+          userId: 'owner',
+          options: modelConfigured
+            ? [{ id: 'b'.repeat(64), source: 'platform', modelName: 'demo' }]
+            : [],
         });
       if (path === '/credentials/figma/status')
         return send({ configured: true, credentialId: 'own-design' });
@@ -283,7 +285,7 @@ test(
       const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
       await dialog.getByText(/当前会话最新保存的对话和代码/).waitFor();
       const create = dialog.getByRole('button', { name: /创建分支$/ });
-      await dialog.getByText('需要本人的模型 Token', { exact: true }).waitFor();
+      await dialog.getByText('暂无可用模型', { exact: true }).waitFor();
       assert.equal(await create.isDisabled(), true);
       modelConfigured = true;
       await dialog.getByRole('button', { name: '重新检查工作区和凭据' }).click();
@@ -309,6 +311,7 @@ test(
       assert.deepEqual(forkRequests[0], {
         clientRequestId: forkRequests[0].clientRequestId,
         credentialId: 'own-design',
+        modelId: 'b'.repeat(64),
         name: 'one-old 分支',
         workspaceId: 'two',
       });

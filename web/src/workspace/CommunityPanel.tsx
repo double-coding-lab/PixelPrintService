@@ -133,7 +133,6 @@ export function PublicSession({
               <ForkSession
                 source={{ kind: 'plaza', id: shareId }}
                 sourceName={detail.name}
-                requireModelCredential
                 disabled={navigationDisabled || dirty || editorBusy}
                 onBusy={forkBusyChanged}
                 onOpenSession={onOpenSession}

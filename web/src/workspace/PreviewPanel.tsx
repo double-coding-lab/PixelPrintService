@@ -1,10 +1,19 @@
 import { comparePreviewEntries } from './previewEntry';
-import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
+import PhonePreview, {
+  PhonePreviewButton,
+  PhonePreviewSettingsButton,
+  usePhonePreview,
+} from './PhonePreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Tooltip } from 'antd';
 import { data, errorMessage, id } from './api';
 import Icon from '../components/Icon';
-import PreviewInspector, { PreviewInspectorButton, usePreviewInspector } from './PreviewInspector';
+import PreviewInspector, {
+  PreviewInspectorButton,
+  PreviewInspectorToggle,
+  usePreviewInspector,
+  type PreviewDiagnosticsRenderer,
+} from './PreviewInspector';
 import type { FileInfo, Target } from './types';
 
 type Preview = {
@@ -87,11 +96,13 @@ export default function PreviewPanel({
   target,
   active = true,
   onPreviewLinkChange,
+  renderDiagnostics,
 }: {
   versionId: string;
   files: FileInfo[];
   target: Target;
   active?: boolean;
+  renderDiagnostics?: PreviewDiagnosticsRenderer;
   onPreviewLinkChange?: (link: PreviewLink | null) => void;
 }) {
   const entries = previewEntries(files);
@@ -122,7 +133,8 @@ export default function PreviewPanel({
   const phone = usePhonePreview(active && !!ticket && !expired);
   const inspector = usePreviewInspector(
     `${versionId}:${selectedEntry}:${ticket?.url ?? ''}:${width}`,
-    active && !!ticket && !expired,
+    active && !expired,
+    !ticket || loadedUrl !== ticket.url,
   );
   const building = !!preview && preview.status !== 'ready' && preview.status !== 'failed';
   const previewLoading =
@@ -196,6 +208,7 @@ export default function PreviewPanel({
     const controller = new AbortController();
     setBusy('ticket');
     setTicket(null);
+    setLoadedUrl(null);
     setError('');
     data<Ticket>(`/previews/${id(preview.previewId)}/ticket`, {
       method: 'POST',
@@ -346,6 +359,23 @@ export default function PreviewPanel({
             />
           </Tooltip>
         )}
+        {preview?.status === 'ready' && (
+          <div className="preview-actions" role="group" aria-label="版本预览操作">
+            <Button
+              size="small"
+              title="刷新预览"
+              icon={<Icon name="refresh" />}
+              loading={busy === 'ticket'}
+              disabled={!!busy}
+              onClick={openPreview}
+            >
+              刷新预览
+            </Button>
+            <PreviewInspectorButton inspector={inspector} renderDiagnostics={renderDiagnostics} />
+            <PhonePreviewSettingsButton preview={phone} />
+            <PhonePreviewButton preview={phone} />
+          </div>
+        )}
       </div>
       {checking && <p role="status">正在查询已有预览…</p>}
       {!preview && !checking && !busy && !error && (
@@ -354,11 +384,7 @@ export default function PreviewPanel({
         </p>
       )}
       {error && <Alert type="error" title={error} showIcon />}
-      {preview && (
-        <p role="status">
-          {building ? '正在生成预览…' : preview.status === 'ready' ? '预览已就绪' : '预览生成失败'}
-        </p>
-      )}
+      {building && <p role="status">正在生成预览…</p>}
       {preview?.status === 'failed' && (
         <Alert
           type="error"
@@ -375,21 +401,21 @@ export default function PreviewPanel({
           action={<Button onClick={() => setPollRetry((value) => value + 1)}>重试查询</Button>}
         />
       )}
-      {preview?.status === 'ready' && (
-        <div className="version-preview-controls">
-          <Button loading={busy === 'ticket'} disabled={!!busy} onClick={openPreview}>
-            刷新预览
-          </Button>
-          <PreviewInspectorButton inspector={inspector} />
-          <PhonePreviewButton preview={phone} />
-        </div>
-      )}
-      <PreviewInspector inspector={inspector} />
+      <PreviewInspector
+        inspector={inspector}
+        portalRoot={phone.fullscreen ? phone.root.current : null}
+      />
       {ticket && expired && (
         <Alert type="warning" title="预览票据已到期，请手动点击刷新预览" showIcon />
       )}
       {(previewLoading || (ticket && !expired)) && (
-        <PhonePreview preview={phone} loading={previewLoading}>
+        <PhonePreview
+          preview={phone}
+          loading={previewLoading}
+          settingsMode="popover"
+          onResetFrame={ticket && !expired && !previewLoading ? openPreview : undefined}
+          toolbarStart={phone.fullscreen && <PreviewInspectorToggle inspector={inspector} />}
+        >
           {ticket && !expired && (
             <div className="version-preview-viewport">
               <iframe

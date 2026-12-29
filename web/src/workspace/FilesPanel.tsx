@@ -4,6 +4,7 @@ import EditImageResources from './EditImageResources';
 import FileTypeIcon from '../components/FileTypeIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Input, Tree, Segmented, Typography, Tag, Button } from 'antd';
+import PreviewDiagnostics from './PreviewDiagnostics';
 import SessionPreviewPanel from './SessionPreviewPanel';
 import { data, errorMessage, id } from './api';
 import FilePreview from './FilePreview';
@@ -22,6 +23,7 @@ export default function FilesPanel({
   repository,
   repositoryChat,
   onReference,
+  onAttachDiagnostics,
   sessionId,
   refresh,
   versionRefresh = 0,
@@ -29,6 +31,7 @@ export default function FilesPanel({
   busy = false,
   validationState,
 }: {
+  onAttachDiagnostics?: (report: string) => void;
   onReference?: (path: string) => void;
   repository?: import('./types').Session['repository'];
   repositoryChat?: React.ComponentProps<typeof SessionPreviewPanel>['repositoryChat'];
@@ -111,9 +114,18 @@ export default function FilesPanel({
       {repository && (
         <div className="repo-meta">
           <div>
-            <strong title={repository.url}>
-              {repository.url.replace(/^https?:\/\//, '').replace(/\.git$/, '')}
-            </strong>
+            <Typography.Text
+              className="repository-name"
+              title={repository.url}
+              ellipsis
+              copyable={{ text: repository.url, tooltips: ['复制仓库地址', '已复制'] }}
+            >
+              {repository.url
+                .split('/')
+                .filter(Boolean)
+                .at(-1)
+                ?.replace(/\.git$/, '')}
+            </Typography.Text>
             <Tag title={repository.branch}>{repository.branch}</Tag>
             {repository.newBranch && (
               <Tag title={repository.newBranch}>→ {repository.newBranch}（待创建）</Tag>
@@ -135,6 +147,9 @@ export default function FilesPanel({
       )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <SessionPreviewPanel
+        renderDiagnostics={(frame) => (
+          <PreviewDiagnostics frame={frame} onAttach={onAttachDiagnostics} />
+        )}
         repositoryChat={repositoryChat}
         tabs={
           <>
@@ -154,10 +169,9 @@ export default function FilesPanel({
               compact
               key={sessionId}
               sessionId={sessionId}
+              initialPath={showFile && showFile.kind === 'source' ? showFile.path : undefined}
               disabled={
-                loading ||
-                listSessionId !== sessionId ||
-                !list?.files.some((file) => file.kind === 'source')
+                listSessionId !== sessionId || !list?.files.some((file) => file.kind === 'source')
               }
               sourceSearch={sourceSearch}
               onApplied={() => setReload((value) => value + 1)}
@@ -171,9 +185,7 @@ export default function FilesPanel({
         previewRevision={previewRevision}
         active={view === 'preview'}
         onLocateSource={
-          listSessionId === sessionId &&
-          !loading &&
-          list?.files.some((file) => file.kind === 'source')
+          listSessionId === sessionId && list?.files.some((file) => file.kind === 'source')
             ? (request) => setSourceSearch({ ...request, requestId: crypto.randomUUID() })
             : undefined
         }

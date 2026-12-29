@@ -7,6 +7,7 @@ import uploadRoutes from './upload';
 import workspaceRoutes from './workspace';
 import credentialRoutes from './credential';
 import sessionRoutes from './session';
+import designUsageRoutes from './designUsage';
 import pluginRoutes from './plugin';
 import teamRoutes from './team';
 
@@ -32,6 +33,7 @@ export default async function d2cRoutes(
   app.register(credentialRoutes);
   /** 会话入口：消息入队、后台执行、文件管理及时间线 SSE。 */
   app.register(sessionRoutes);
+  app.register(designUsageRoutes);
   app.register(pluginRoutes);
   app.register(sharingRoutes);
 }

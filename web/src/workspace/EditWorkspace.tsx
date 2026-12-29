@@ -46,6 +46,7 @@ const CodeEditor = lazy(() => import('./CodeEditor'));
 export default function EditWorkspace({
   sessionId,
   disabled = false,
+  initialPath,
   onApplied,
   onSaved,
   sourceSearch,
@@ -61,6 +62,7 @@ export default function EditWorkspace({
   sourceName?: string;
   sessionId: string;
   disabled?: boolean;
+  initialPath?: string;
   onApplied: () => void;
   onSaved?: () => void;
 }) {
@@ -76,7 +78,7 @@ export default function EditWorkspace({
       <Button
         size="small"
         aria-label={label}
-        title={label}
+        title={initialPath ? '编辑 ' + initialPath : label}
         type={compact ? 'text' : 'default'}
         disabled={disabled}
         onClick={() => setOpen(true)}
@@ -88,6 +90,7 @@ export default function EditWorkspace({
           key={`${sessionId}:${options?.root ?? 'private'}`}
           options={options}
           sessionId={sessionId}
+          initialPath={sourceSearch ? undefined : initialPath}
           sourceSearch={sourceSearch}
           sourceName={sourceName}
           onClose={() => setOpen(false)}
@@ -199,6 +202,7 @@ export function EditWorkspacePreviewFrames({
 
 /** 编辑器与独立沙盒并排；仅保存副本，应用动作显式提交当前已保存修订。 */
 export function EditWorkspaceSurface({
+  initialPath,
   sessionId,
   sourceSearch,
   sourceName,
@@ -211,6 +215,7 @@ export function EditWorkspaceSurface({
   onBusy,
 }: {
   embedded?: boolean;
+  initialPath?: string;
   onDirty?: (value: boolean) => void;
   onBusy?: (value: boolean) => void;
   options?: EditWorkspaceOptions;
@@ -225,7 +230,7 @@ export function EditWorkspaceSurface({
   const detached = !!options?.detached;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { copy, files, entryPath, pending, error } = state;
-  const [selectedPath, setSelectedPath] = useState('');
+  const [selectedPath, setSelectedPath] = useState(initialPath ?? '');
   const [resourceView, setResourceView] = useState<'source' | 'images'>('source');
   const [confirmClose, setConfirmClose] = useState(false);
   const [naming, setNaming] = useState(false);

@@ -52,6 +52,7 @@ export function installSharingEditors(app: FastifyInstance) {
       ...options,
       sharing: createSharingService(app.mysql, {
         ...options,
+        readConfig,
         personalModelCredential: async (userId) => {
           const modelCredentials = createModelCredentialService(
             app.mysql,

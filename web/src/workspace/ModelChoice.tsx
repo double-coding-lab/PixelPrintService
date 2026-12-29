@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { data } from './api';
 
 type Option = { id: string; source: 'personal' | 'platform'; modelName: string };
-type Catalog = { userId: string; options: Option[] };
+export type ModelCatalog = { userId: string; options: Option[] };
+const unsaved = new Map<string, string>();
 const changed = 'pixelprint:model-options-changed';
 
 function key(user: string, workspace: string, session: string) {
@@ -13,8 +14,9 @@ function key(user: string, workspace: string, session: string) {
 function remember(name: string, id: string) {
   try {
     localStorage.setItem(name, id);
+    unsaved.delete(name);
   } catch {
-    /* memory only */
+    unsaved.set(name, id);
   }
 }
 
@@ -27,7 +29,7 @@ export function useModelChoice(
   lastModelId?: string,
 ) {
   const scope = JSON.stringify([workspace, session, team]);
-  const [state, set] = useState<Catalog & { scope: string; preference?: string }>();
+  const [state, set] = useState<ModelCatalog & { scope: string; preference?: string }>();
   const [failure, setFailure] = useState(false);
   const [revision, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
@@ -38,14 +40,16 @@ export function useModelChoice(
     }
     const request = new AbortController();
     setFailure(false);
-    data<Catalog>('/credentials/model/options', { signal: request.signal })
+    data<ModelCatalog>('/credentials/model/options', { signal: request.signal })
       .then(({ userId, options }) => {
         if (request.signal.aborted) return;
         if (!userId || !Array.isArray(options)) throw Error('模型列表不可用');
         let preference: string | undefined;
         if (session) {
+          const name = key(userId, workspace, session);
+          preference = unsaved.get(name);
           try {
-            preference = localStorage.getItem(key(userId, workspace, session)) || undefined;
+            preference ??= localStorage.getItem(name) || undefined;
           } catch {
             /* memory only */
           }
@@ -73,6 +77,7 @@ export function useModelChoice(
     if (!name) return;
     function sync(event: StorageEvent) {
       if ((event.key === name || event.key === null) && event.storageArea === window.localStorage) {
+        unsaved.delete(name!);
         set((last) =>
           last && last.scope === scope
             ? { ...last, preference: event.newValue || undefined }
@@ -96,6 +101,7 @@ export function useModelChoice(
           ? '请先配置个人模型'
           : '';
   return {
+    userId: current?.userId,
     modelId,
     options,
     error,

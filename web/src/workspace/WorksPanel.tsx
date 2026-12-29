@@ -1,3 +1,4 @@
+import PreviewDiagnostics from './PreviewDiagnostics';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
@@ -410,6 +411,7 @@ export default function WorksPanel({
                     ),
                     children: (
                       <PreviewPanel
+                        renderDiagnostics={(frame) => <PreviewDiagnostics frame={frame} />}
                         key={versionId}
                         versionId={versionId}
                         files={detail.files}

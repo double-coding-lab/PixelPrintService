@@ -23,10 +23,14 @@ import {
   type SessionPreviewSummary,
 } from './sessionPreview';
 
-import PreviewInspector, { PreviewInspectorButton, usePreviewInspector } from './PreviewInspector';
+import PreviewInspector, {
+  PreviewInspectorButton,
+  PreviewInspectorToggle,
+  usePreviewInspector,
+} from './PreviewInspector';
 
 import type { FileInfo } from './types';
-import type { InspectorSourceRequest } from './PreviewInspector';
+import type { InspectorSourceRequest, PreviewDiagnosticsRenderer } from './PreviewInspector';
 
 type Frame = { url: string; expiresAt: string; preview: SessionPreviewSummary };
 type SessionFrame = Frame & { sessionId: string };
@@ -86,6 +90,7 @@ export default function SessionPreviewPanel({
   active,
   tabs,
   onLocateSource,
+  renderDiagnostics,
   repositoryChat,
 }: {
   sessionId: string;
@@ -94,6 +99,7 @@ export default function SessionPreviewPanel({
   busy?: boolean;
   active: boolean;
   tabs?: React.ReactNode;
+  renderDiagnostics?: PreviewDiagnosticsRenderer;
   onLocateSource?: (request: InspectorSourceRequest) => void;
   repositoryChat?: {
     mount: (host: HTMLDivElement | null) => void;
@@ -147,6 +153,7 @@ export default function SessionPreviewPanel({
   const inspector = usePreviewInspector(
     `${sessionId}:${selectedEntry}:${shown?.url ?? ''}:${width}`,
     active,
+    !shown || (loading && !waiting),
   );
 
   useEffect(() => {
@@ -243,6 +250,16 @@ export default function SessionPreviewPanel({
     };
   }, [frameKey, ticketRetry, frameError]);
 
+  /** 丢弃当前面板的内存帧和票据。网关响应为 no-store，无需访问工作台共享存储。 */
+  function resetFrame() {
+    if (!shown || loading || ready?.previewId !== shown.preview.previewId) return;
+    frameFailures.current = 0;
+    setFrameError('');
+    setShown(null);
+    setIncoming(null);
+    setTicketRetry((value) => value + 1);
+  }
+
   const entrySelector = !!state && (state.entries.length > 1 || !!selectedEntry) && (
     <label className="session-entry-select">
       页面入口
@@ -269,7 +286,11 @@ export default function SessionPreviewPanel({
       <div className="session-files-tabs">
         {tabs}
         {active && (
-          <div className="session-preview-toolbar">
+          <div
+            className="session-preview-toolbar preview-actions"
+            role="group"
+            aria-label="运行预览操作"
+          >
             {ready?.target === 'rn' && (
               <Tooltip
                 title="RN Web 兼容预览，实际效果以原生端为准。"
@@ -300,7 +321,7 @@ export default function SessionPreviewPanel({
             >
               刷新
             </Button>
-            <PreviewInspectorButton inspector={inspector} />
+            <PreviewInspectorButton inspector={inspector} renderDiagnostics={renderDiagnostics} />
             <PhonePreviewSettingsButton preview={phone} />
             <PhonePreviewButton preview={phone} />
           </div>
@@ -362,7 +383,7 @@ export default function SessionPreviewPanel({
           <PreviewInspector
             inspector={inspector}
             onLocateSource={onLocateSource}
-            portalRoot={fullChat ? phone.root.current : null}
+            portalRoot={phone.fullscreen ? phone.root.current : null}
             onReference={
               fullChat?.reference
                 ? (selector) => {
@@ -377,31 +398,28 @@ export default function SessionPreviewPanel({
           <PhonePreview
             preview={phone}
             settingsMode="popover"
+            onResetFrame={
+              shown && ready?.previewId === shown.preview.previewId && !loading && !error
+                ? resetFrame
+                : undefined
+            }
             toolbarStart={
-              fullChat ? (
+              phone.fullscreen && (
                 <>
-                  <Button
-                    size="small"
-                    aria-expanded={chatOpen}
-                    onClick={() => setChatOpen(!chatOpen)}
-                    icon={<Icon name="chat" />}
-                  >
-                    {chatOpen ? '收起对话' : '对话'}
-                  </Button>
+                  {fullChat && (
+                    <Button
+                      size="small"
+                      aria-expanded={chatOpen}
+                      onClick={() => setChatOpen(!chatOpen)}
+                      icon={<Icon name="chat" />}
+                    >
+                      {chatOpen ? '收起对话' : '对话'}
+                    </Button>
+                  )}
                   {entrySelector}
-                  <Button
-                    size="small"
-                    disabled={!inspector.available}
-                    aria-pressed={inspector.enabled}
-                    onClick={inspector.toggle}
-                    icon={<Icon name="pointer" />}
-                  >
-                    {inspector.enabled ? '退出审查' : '审查元素'}
-                  </Button>
+                  <PreviewInspectorToggle inspector={inspector} />
                 </>
-              ) : phone.fullscreen ? (
-                entrySelector
-              ) : undefined
+              )
             }
             sidebar={
               fullChat &&

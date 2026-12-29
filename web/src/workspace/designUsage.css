@@ -1,0 +1,40 @@
+.design-usage-entry {
+  margin-top: 16px;
+}
+.design-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.design-usage p,
+.design-usage-name small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.design-usage-name {
+  max-width: 215px;
+  overflow-wrap: anywhere;
+}
+.design-usage-name small {
+  display: block;
+}
+.design-usage-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 14px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 12px;
+}
+.design-usage-summary strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--accent-strong);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}

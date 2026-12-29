@@ -35,7 +35,7 @@ test(
       const [referenced,setReferenced]=useState('');
       const[open,setOpen]=useState(false);return <>
       <ActionMenu label="会话操作"><Button onClick={()=>setOpen(true)}>打开操作对话框</Button><SessionSharing sessionId="demo"/><Modal title="操作对话框" open={open} onCancel={()=>setOpen(false)} onOk={()=>setOpen(false)}><input aria-label="对话框输入"/></Modal></ActionMenu>
-      <div style={{height:600,display:'flex'}}><FilesPanel key={String(repo)} sessionId="demo" refresh={0}
+      <div style={{height:600,display:'flex'}}><FilesPanel key={String(repo)} sessionId="demo" refresh={0} busy={repo}
         repository={repo ? {url:'https://github.com/example/demo.git',root:'apps/site',branch:'main',sha:'1234567890'} : undefined}
         onReference={setReferenced}/></div>
       <button onClick={()=>setRepo(true)}>查看仓库会话</button><output>{referenced}</output></>};
@@ -55,7 +55,7 @@ test(
           name: 'isolate-heavy-previews',
           setup(builder) {
             builder.onResolve(
-              { filter: /^\.\/(?:SessionPreviewPanel|EditWorkspace|VersionsPanel|FilePreview)$/ },
+              { filter: /^\.\/(?:SessionPreviewPanel|CodeEditor|VersionsPanel|FilePreview)$/ },
               (args) => ({ path: args.path, namespace: 'fixture' }),
             );
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
@@ -155,7 +155,8 @@ test(
     await images.getByLabel('搜索图片资源').fill('');
     await images.getByAltText('assets/red.png', { exact: true }).click();
     await page.locator('.ant-image-preview').waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.ant-image-preview-close').click();
+    await page.locator('.ant-image-preview-mask').waitFor({ state: 'hidden' });
     for (const width of [1000, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await page.screenshot({ path: `/tmp/session-resource-gallery-${width}.png` });
@@ -170,6 +171,9 @@ test(
     await page.locator('.repo-meta').getByText('/apps/site', { exact: true }).waitFor();
     await page.locator('.file-tree-name').filter({ hasText: 'App.tsx' }).click();
     await page.locator('.repo-meta').getByText('apps/site/src/App.tsx', { exact: true }).waitFor();
+    const editing = page.getByRole('button', { name: '在线编辑', exact: true });
+    assert.equal(await editing.isEnabled(), true);
+    assert.equal(await editing.getAttribute('title'), '编辑 src/App.tsx');
     await page.getByRole('button', { name: '引用到对话' }).click();
     assert.equal(await page.locator('output').textContent(), 'src/App.tsx');
     assert.equal(writes, 1);

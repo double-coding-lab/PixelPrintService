@@ -3,6 +3,8 @@ import { assertVersionAvailable, retainReferencedVersion } from '../version/rete
 import { deadlockTransaction } from '@/common/deadlockTransaction';
 import { createHash, randomUUID } from 'node:crypto';
 import { Op, type Transaction, type Sequelize, type CreationAttributes } from 'sequelize';
+import type { D2cRuntimeConfig } from '@/config/d2c';
+import { checkSelectedCredential, resolveModelOption } from '../credential/modelOptions';
 import type { D2cSession } from '@/models/D2cSession';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cCredential } from '@/models/D2cCredential';
@@ -35,12 +37,14 @@ import { publishedSession, requireSharingIdentity } from './access';
 export type ForkInput = {
   workspaceId: string;
   credentialId: string;
+  modelId?: string;
   clientRequestId: string;
   name?: string;
   versionId?: string;
   beforeMessageId?: string;
 };
 export type ForkOptions = {
+  readConfig?: () => D2cRuntimeConfig;
   readLimits?: () => { textFileBytes: number; filesPerSession: number };
   personalModelCredential?: (userId: string) => Promise<string>;
 };
@@ -303,9 +307,13 @@ export async function forkSession(
   });
   if (!ownCredential || ownCredential.ownerUserId !== userId || ownCredential.status !== 'active')
     throw new SessionError(422, 'CREDENTIAL_UNAVAILABLE', '请先配置自己的 Figma Token');
-  if (!options.personalModelCredential)
-    throw new SessionError(503, 'MODEL_CREDENTIAL_UNAVAILABLE', '个人模型凭据服务尚未就绪');
-  const personalModelId = await options.personalModelCredential(userId);
+  // 未传 modelId 的旧客户端沿用本人凭据绑定，显式选择只在目标工作区事务中解析。
+  let legacyCredentialId: string | null = null;
+  if (input.modelId === undefined) {
+    if (!options.personalModelCredential)
+      throw new SessionError(503, 'MODEL_CREDENTIAL_UNAVAILABLE', '个人模型凭据服务尚未就绪');
+    legacyCredentialId = await options.personalModelCredential(userId);
+  }
   if (!['h5', 'rn'].includes(source.session.target ?? ''))
     throw new SessionError(503, 'SOURCE_INVALID', '来源目标无效');
   requireRevision(source.session.fileRevision);
@@ -649,10 +657,25 @@ export async function forkSession(
     });
     if (!credential || credential.ownerUserId !== userId || credential.status !== 'active')
       throw new SessionError(422, 'CREDENTIAL_UNAVAILABLE', '请先配置自己的 Figma Token');
-    if (direct) {
+    let modelCredentialId = legacyCredentialId;
+    if (input.modelId !== undefined) {
+      if (!options.readConfig)
+        throw new SessionError(503, 'RUNTIME_UNAVAILABLE', '执行配置尚未就绪');
+      const runtime = options.readConfig();
+      const selected = await resolveModelOption(
+        mysql,
+        transaction,
+        runtime,
+        userId,
+        target.teamId,
+        input.modelId,
+      );
+      modelCredentialId = selected.credentialId;
+      await checkSelectedCredential(mysql, transaction, runtime, userId, modelCredentialId);
+    } else if (direct) {
       const model = await credentials.findOne({
         where: {
-          credentialId: personalModelId,
+          credentialId: legacyCredentialId,
           ownerUserId: userId,
           kind: 'model',
           status: 'active',
@@ -674,7 +697,7 @@ export async function forkSession(
         target: source.session.target,
         figmaUrl: direct ? figmaAddress(sourceAddress ?? undefined) : publicFigma(messages),
         credentialId: input.credentialId,
-        ...(personalModelId ? { modelCredentialId: personalModelId } : {}),
+        modelCredentialId,
         fileRevision: preparedFiles.length ? 1 : 0,
         timelineSeq: entries.length,
         activeRunId: null,

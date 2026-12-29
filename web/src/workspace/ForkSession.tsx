@@ -2,6 +2,7 @@ import PandaLoading from '../components/PandaLoading';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Alert, Button, Input, Modal, type ButtonProps } from 'antd';
+import { ModelChoice, useModelChoice, type ModelCatalog } from './ModelChoice';
 import { saveForkAttachments, saveForkDraft } from './sessionDraft';
 import type { MessageAttachment } from './attachments';
 import { data, errorMessage, id, page } from './api';
@@ -23,7 +24,6 @@ export type ForkSessionProps = {
   sourceName: string;
   preferredWorkspaceId?: string;
   disabled?: boolean;
-  requireModelCredential?: boolean;
   onBusy?: (value: boolean) => void;
   onOpenSession: (workspaceId: string, sessionId: string) => void;
 };
@@ -53,7 +53,6 @@ function ForkDialog({
   sourceName,
   preferredWorkspaceId,
   disabled,
-  requireModelCredential = false,
   onBusy,
   onOpenSession,
   onClose,
@@ -63,7 +62,7 @@ function ForkDialog({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState(preferredWorkspaceId ?? '');
   const [credential, setCredential] = useState<Credential | null>(null);
-  const [modelCredential, setModelCredential] = useState<Credential | null>(null);
+  const models = useModelChoice(workspaceId, '', false, !!workspaceId);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -105,11 +104,8 @@ function ForkDialog({
     void Promise.all([
       readWorkspaces(),
       data<Credential>('/credentials/figma/status', { signal: controller.signal }),
-      requireModelCredential
-        ? data<Credential>('/credentials/model/status', { signal: controller.signal })
-        : Promise.resolve(null),
     ]).then(
-      ([rows, status, modelStatus]) => {
+      ([rows, status]) => {
         if (controller.signal.aborted) return;
         setWorkspaces(rows);
         setWorkspaceId((selected) =>
@@ -118,31 +114,30 @@ function ForkDialog({
             : (rows[0]?.workspaceId ?? ''),
         );
         setCredential(status);
-        setModelCredential(modelStatus);
         setLoading(false);
       },
       (reason) => {
         if (controller.signal.aborted) return;
         setError(errorMessage(reason));
         setCredential(null);
-        setModelCredential(null);
         setLoading(false);
       },
     );
     return () => controller.abort();
-  }, [reload, requireModelCredential]);
+  }, [reload]);
+
+  const canCreate =
+    !disabled &&
+    !loading &&
+    !pending &&
+    !!workspaceId &&
+    credential?.configured &&
+    !!models.modelId &&
+    !models.error;
 
   /** 提交前重取本人的凭据 ID，服务端核对来源访问权限、目标工作区和凭据归属。 */
   async function submit() {
-    if (
-      pendingRef.current ||
-      disabled ||
-      loading ||
-      !workspaceId ||
-      !credential?.configured ||
-      (requireModelCredential && !modelCredential?.configured)
-    )
-      return;
+    if (pendingRef.current || !canCreate) return;
     const trimmed = name.trim();
     if (!trimmed || trimmed.length > 200 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
       setError('分支名称须为 1–200 个字符，且不能包含控制字符');
@@ -156,7 +151,7 @@ function ForkDialog({
       draftMessage?: string;
       draftAttachments?: MessageAttachment[];
     };
-    let actor = '';
+    const actor = models.userId;
     try {
       const status = await data<Credential>('/credentials/figma/status');
       if (!mounted.current) return;
@@ -164,25 +159,12 @@ function ForkDialog({
       if (!status.configured || !status.credentialId) {
         throw new Error('请先在页面顶部配置本人的 Figma 凭据，再重新检查');
       }
-      if (requireModelCredential) {
-        const modelStatus = await data<Credential>('/credentials/model/status');
-        if (!mounted.current) return;
-        setModelCredential(modelStatus);
-        if (!modelStatus.configured || !modelStatus.credentialId) {
-          throw new Error('请先在页面顶部的「模型凭据」中保存本人的模型 Token，再重新检查');
-        }
-      }
-      if (source.kind === 'session' && source.beforeMessageId) {
-        const response = await fetch('/auth/me', {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          redirect: 'error',
-        });
-        if (!response.ok) throw new Error('无法确认当前身份，请刷新后重试');
-        const user = (await response.json()) as { userId?: string };
-        actor = typeof user.userId === 'string' ? user.userId : '';
-        if (!actor) throw new Error('无法确认当前身份，请刷新后重试');
-        if (!mounted.current) return;
+      const catalog = await data<ModelCatalog>('/credentials/model/options');
+      if (!mounted.current) return;
+      if (!actor || catalog.userId !== actor) throw new Error('当前身份已变化，请刷新页面后重试');
+      if (!catalog.options.some((item) => item.id === models.modelId)) {
+        models.refresh();
+        throw new Error('所选模型不可用，请重新选择');
       }
       const path =
         source.kind === 'session'
@@ -194,6 +176,7 @@ function ForkDialog({
           workspaceId,
           name: trimmed,
           credentialId: status.credentialId,
+          modelId: models.modelId,
           clientRequestId,
           ...(source.kind === 'session' && source.versionId ? { versionId: source.versionId } : {}),
           ...(source.kind === 'session' && source.beforeMessageId
@@ -202,7 +185,11 @@ function ForkDialog({
         }),
       });
     } catch (reason) {
-      if (mounted.current) setError(errorMessage(reason));
+      if (mounted.current) {
+        if ((reason as { reason?: string })?.reason === 'MODEL_OPTION_UNAVAILABLE')
+          models.refresh();
+        setError(errorMessage(reason));
+      }
       return;
     } finally {
       pendingRef.current = false;
@@ -221,6 +208,7 @@ function ForkDialog({
     if (actor && Array.isArray(created.draftAttachments)) {
       saveForkAttachments(actor, created.workspaceId, created.sessionId, created.draftAttachments);
     }
+    models.created(created.sessionId);
     onClose();
     onOpenSession(created.workspaceId, created.sessionId);
   }
@@ -245,13 +233,7 @@ function ForkDialog({
       confirmLoading={pending}
       okButtonProps={{
         'aria-label': '创建分支',
-        disabled:
-          disabled ||
-          loading ||
-          pending ||
-          !workspaceId ||
-          !credential?.configured ||
-          (requireModelCredential && !modelCredential?.configured),
+        disabled: !canCreate,
       }}
       onOk={() => void submit()}
     >
@@ -301,15 +283,32 @@ function ForkDialog({
             description="请取消此窗口，在页面顶部的「Figma 凭据」中配置；配置后重新打开窗口，或点击重新检查。"
           />
         )}
-        {!loading && requireModelCredential && modelCredential && !modelCredential.configured && (
-          <Alert
-            type="info"
-            showIcon
-            title="需要本人的模型 Token"
-            description="请取消此窗口，在页面顶部的「模型凭据」中保存自己的模型 Token；保存后重新打开窗口，或点击重新检查。"
-          />
+        {workspaceId && (
+          <>
+            <span>分支模型</span>
+            {models.loaded && !models.options.length && !models.failed ? (
+              <Alert
+                type="info"
+                showIcon
+                title="暂无可用模型"
+                description="请在页面顶部的「模型凭据」中配置个人模型后重新检查。"
+              />
+            ) : (
+              <ModelChoice
+                choice={models}
+                label="分支模型"
+                disabled={!!(loading || pending || disabled)}
+              />
+            )}
+          </>
         )}
-        <Button disabled={pending || loading} onClick={() => setReload((value) => value + 1)}>
+        <Button
+          disabled={pending || loading}
+          onClick={() => {
+            models.refresh();
+            setReload((value) => value + 1);
+          }}
+        >
           重新检查工作区和凭据
         </Button>
         <p className="muted">
@@ -320,7 +319,7 @@ function ForkDialog({
                 ? '从这个冻结版本恢复产物和对应的对话历史，新分支不会自动执行。'
                 : '将复制当前会话最新保存的对话和代码到你的工作区。分支使用你自己的 Figma 凭据。'
             : '将复制公开聊天和当前代码，在你的工作区独立继续，使用你自己的 Figma 凭据。源作品保持不变。'}
-          {requireModelCredential ? '（分支沿用本人模型 Token）' : ''}
+          选中的模型用于下一条消息，发送前可以更换。
         </p>
       </div>
     </Modal>

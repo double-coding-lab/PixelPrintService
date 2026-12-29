@@ -15,7 +15,7 @@ const playwright = fileURLToPath(
 
 /** 复用离线 browser fixture：真实广场、编辑控制器、凭据、弹窗及路径导航，仅替换 Monaco。 */
 test(
-  '公仓广场创建分支：本人双凭据、全部分页、草稿保护与通用组件 Figma 模式',
+  '公仓广场创建分支：本人 Figma、分支选模、全部分页与草稿保护',
   {
     skip:
       process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
@@ -91,6 +91,9 @@ test(
     const unexpected: string[] = [];
     const forks: { body: any; csrf: string | undefined }[] = [];
     let configured = true;
+    const personal = 'a'.repeat(64);
+    const platform = 'b'.repeat(64);
+    let platformEnabled = false;
     let modelConfigured = true;
     let failModelStatus = false;
     let modelSaves = 0;
@@ -182,6 +185,16 @@ test(
           configured,
           credentialId: configured ? credentialId : undefined,
           revision: 1,
+        });
+      }
+      if (url.pathname === '/api/d2c/credentials/model/options') {
+        if (failModelStatus) return fail(503, '本人模型凭据状态暂不可用');
+        return send({
+          userId: 'viewer',
+          options: [
+            ...(modelConfigured ? [{ id: personal, source: 'personal', modelName: 'demo' }] : []),
+            ...(platformEnabled ? [{ id: platform, source: 'platform', modelName: 'demo' }] : []),
+          ],
         });
       }
       if (url.pathname === '/api/d2c/credentials/model/status') {
@@ -319,7 +332,7 @@ test(
 
     modelConfigured = false;
     await open.click();
-    await dialog.getByText('需要本人的模型 Token', { exact: true }).waitFor();
+    await dialog.getByText('暂无可用模型', { exact: true }).waitFor();
     await dialog.getByText('页面顶部的「模型凭据」', { exact: false }).waitFor();
     assert.equal(await create.isDisabled(), true);
     assert.equal(await dialog.locator('input[type="password"]').count(), 0);
@@ -359,11 +372,10 @@ test(
     await ready();
     await name.fill('保留模型凭据失败时的名称');
     await workspace.selectOption('workspace-40');
+    await ready();
     modelConfigured = false;
     await create.click();
-    await dialog
-      .getByText('请先在页面顶部的「模型凭据」中保存本人的模型 Token，再重新检查', { exact: true })
-      .waitFor();
+    await dialog.getByText('所选模型不可用，请重新选择', { exact: true }).waitFor();
     assert.equal(forks.length, 0);
     assert.equal(await name.inputValue(), '保留模型凭据失败时的名称');
     assert.equal(await workspace.inputValue(), 'workspace-40');
@@ -463,10 +475,12 @@ test(
     assert.deepEqual(Object.keys(forks[0].body).sort(), [
       'clientRequestId',
       'credentialId',
+      'modelId',
       'name',
       'workspaceId',
     ]);
     assert.equal(forks[0].body.credentialId, credentialId);
+    assert.equal(forks[0].body.modelId, personal);
     assert.equal(forks[0].body.name, '我的独立分支');
     assert.equal(forks[0].csrf, 'PixelPrint');
     assert.match(forks[0].body.clientRequestId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
@@ -482,10 +496,12 @@ test(
     assert.deepEqual(await page.evaluate(() => (window as any).openEvents), []);
     await close();
 
+    platformEnabled = true;
     await open.click();
     await ready();
     assert.equal(await name.inputValue(), '公开作品 分支');
     await workspace.selectOption('workspace-40');
+    await dialog.getByLabel('分支模型').selectOption({ label: '平台 · demo' });
     failFork = false;
     hold = true;
     const held = new Promise<void>((done) => (onHeld = done));
@@ -493,6 +509,7 @@ test(
     await held;
     await page.waitForFunction(() => (window as any).guard.busy);
     assert.equal(forks.length, 3);
+    assert.equal(forks[2].body.modelId, platform);
     assert.notEqual(forks[2].body.clientRequestId, forks[0].body.clientRequestId);
     assert.equal(await create.isDisabled(), true);
     assert.equal(await cancel.isDisabled(), true);
@@ -512,9 +529,7 @@ test(
     await page.mouse.click(5, 5);
     assert.equal(await dialog.isVisible(), true);
     assert.equal(forks.length, 3);
-    const screenshot = `/tmp/plaza-fork-${process.pid}.png`;
-    await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-    t.diagnostic(`分支创建交互截图：${screenshot}`);
+    assert.equal(await dialog.getByLabel('分支模型').isDisabled(), true);
     releaseFork!();
     await page.getByText('已进入新会话', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/workbench/workspace-40/sessions/fork-session');
@@ -522,22 +537,30 @@ test(
       { workspaceId: 'workspace-40', sessionId: 'fork-session', busy: false, dirty: false },
     ]);
     assert.equal(await page.evaluate(() => (window as any).guard.busy), false);
-    // 默认接口仍只依赖 Figma；模型状态不可用时也不请求模型接口。
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage.getItem(
+          'pixelprint:model:v1:' + JSON.stringify(['viewer', 'workspace-40', 'fork-session']),
+        ),
+      ),
+      platform,
+    );
+    // 仅有平台模型的本地账号可创建分支，无需再请求个人模型状态。
     const modelReads = () =>
       reads.filter((path) => path === '/api/d2c/credentials/model/status').length;
     const beforeGeneric = modelReads();
     modelConfigured = false;
-    failModelStatus = true;
     hold = false;
     await page.goto(`${origin}/plaza/share?figmaOnly=1`);
     await open.click();
     await ready();
-    assert.equal(await dialog.getByText('需要本人的模型 Token', { exact: true }).count(), 0);
+    assert.equal(await dialog.getByLabel('分支模型').inputValue(), platform);
     await create.click();
     await page.getByText('已进入新会话', { exact: true }).waitFor();
     assert.equal(modelReads(), beforeGeneric);
     assert.equal(forks.length, 4);
     assert.equal(forks[3].body.credentialId, credentialId);
+    assert.equal(forks[3].body.modelId, platform);
     assert.equal('modelCredentialId' in forks[3].body, false);
     assert.equal(new URL(page.url()).pathname, '/workbench/workspace-20/sessions/fork-session');
     assert.deepEqual(unexpected, []);
