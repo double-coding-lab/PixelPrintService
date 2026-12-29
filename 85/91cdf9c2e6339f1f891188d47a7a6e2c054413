@@ -1,0 +1,69 @@
+web/src/workspace/ComposerJsonUpload.tsx
+  s_cf05011a651109::t_903ad7b07be3ef 50,64,69
+web/src/workspace/uploadSessionJson.ts
+  s_cf05011a651109::t_6b021d64396168 35-36,44,52
+  s_cf05011a651109::t_3681a1c209c7d0 37-43,45-51
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_4f0646304938ca 2
+web/src/workspace/EditableFileTree.tsx
+  s_cf05011a651109::t_3681a1c209c7d0 27-30,65-67
+  s_cf05011a651109::t_6b021d64396168 5,26,31,52,79
+test/sessionUiCompactBrowser.test.ts
+  s_cf05011a651109::t_d72097246c9f11 97,149-156
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_4f0646304938ca 3,268-271,274
+web/src/workspace/fileTree.ts
+  s_cf05011a651109::t_3681a1c209c7d0 4-7
+  s_cf05011a651109::t_6b021d64396168 3,8-9
+web/src/workspace/FilesPanel.tsx
+  s_cf05011a651109::t_3681a1c209c7d0 79,81,283-284,309-324,334-338
+  s_cf05011a651109::t_6b021d64396168 15,75-78,82,308,325
+src/functions/d2c/lottie/import.ts
+  s_cf05011a651109::t_3681a1c209c7d0 99-104
+  s_cf05011a651109::t_6b021d64396168 89
+test/composerJsonUpload.test.ts
+  s_cf05011a651109::t_6b021d64396168 96,100,106,110,112
+  s_cf05011a651109::t_3681a1c209c7d0 101-103
+  s_cf05011a651109::t_903ad7b07be3ef 80
+src/functions/d2c/run/execute.ts
+  s_cf05011a651109::t_6b021d64396168 383
+src/functions/d2c/session.ts
+  s_cf05011a651109::t_6b021d64396168 279-282
+test/lottieDownloadDiagnostics.test.ts
+  s_cf05011a651109::t_049fd3cad3f596 3-4,14-17,139-184
+  s_cf05011a651109::t_fd1b57da5ba96d 185
+src/functions/d2c/lottie/download.ts
+  s_cf05011a651109::t_3681a1c209c7d0 82-84,122-131,133-134
+  s_cf05011a651109::t_546a2fa934ae97 86-87,113-118
+  s_cf05011a651109::t_6b021d64396168 5,69,76,81,85,88,94,105,121,132,136,141-143,154,162,183-184
+src/functions/d2c/run/instructions.ts
+  s_cf05011a651109::t_30aa02b0957972 16
+  s_cf05011a651109::t_3681a1c209c7d0 17-19
+src/functions/d2c/lottie/routes.ts
+  s_cf05011a651109::t_6b021d64396168 13,32
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_4f0646304938ca 217-220,223
+web/src/styles.css
+  s_cf05011a651109::t_6b021d64396168 1423-1428
+src/functions/d2c/run/agent/agent.ts
+  s_cf05011a651109::t_30aa02b0957972 374
+test/fileTree.test.ts
+  s_cf05011a651109::t_3681a1c209c7d0 82-98
+  s_cf05011a651109::t_30aa02b0957972 9,80-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "8591cdf9c2e6339f1f891188d47a7a6e2c054413",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
