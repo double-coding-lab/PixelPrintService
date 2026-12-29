@@ -1,0 +1,49 @@
+.Knowledge/matchers/m-d2c-team-collaboration.json
+  s_e16f52fd1de115::t_ef759a45c32957 6-7
+.Knowledge/stock-docs/d2c-team-collaboration.md
+  s_e16f52fd1de115::t_324ec990dd3e4c 81-86
+.Knowledge/topics/d2c-team-collaboration.md
+  s_e16f52fd1de115::t_6bc4301f59ec5c 99-104
+docs/sql/schema.sql
+  s_e16f52fd1de115::t_1b978da031da56 503-513
+docs/sql/team-join-requests.sql
+  s_e16f52fd1de115::t_8b02336668f755 1-10
+src/models/index.ts
+  s_e16f52fd1de115::t_f62975d1c2d511 6,32
+test/helpers/sessionStore.ts
+  s_e16f52fd1de115::t_89858a3fd37be5 18
+test/teamSettingsBrowser.test.ts
+  s_cf05011a651109::t_729a433783f46a 36,43,99,127-142,208-217
+test/teamWorkspaceAccess.test.ts
+  s_cf05011a651109::t_6fe606760dd2ac 3,25,686-732
+test/teamWorkspaceUi.test.ts
+  s_e16f52fd1de115::t_697957934cacf5 621-623
+web/src/components/PandaErrorState.tsx
+  s_e16f52fd1de115::t_3624774216c164 42,52,76
+web/src/workspace/TeamSettings.tsx
+  s_e16f52fd1de115::t_40bd28793053e3 4,492
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "ca4e0edb79d1122d9de3a466e83a9363b92e074f",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
