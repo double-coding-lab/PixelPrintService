@@ -1,0 +1,38 @@
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_2211641e84da2b 217-218
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_2211641e84da2b 3,268
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_2211641e84da2b 2-3
+test/lottieDownloadDiagnostics.test.ts
+  s_cf05011a651109::t_5a0249cdc40c8a 12-15,88-91,94-100,103,105-109,112,115-134
+  s_cf05011a651109::t_a1bed6d2d26344 7-11,84-87,92-93,101-102,104,110-111,113-114
+src/functions/d2c/lottie/download.ts
+  s_cf05011a651109::t_5aca2bd32a34be 8-27,63-70,75-76,106,108-110,113,131-141,143-147
+src/functions/d2c/lottie/import.ts
+  s_cf05011a651109::t_e6b8c3fc01657e 9,86-90,97-101,106,152
+src/functions/d2c/lottie/routes.ts
+  s_cf05011a651109::t_d02693ed510134 5,9,29-33
+src/functions/d2c/run/execute.ts
+  s_cf05011a651109::t_878ebdc8da3cdf 45,60,383-388
+src/functions/d2c/run/worker.ts
+  s_cf05011a651109::t_322a69d1bc7832 17,39,168
+src/functions/d2c/session.ts
+  s_cf05011a651109::t_5f608f6127ac1f 1,117-122,160,279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "47ee3625a3637e8eac79e96e2d75d0ce5c677da5",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
