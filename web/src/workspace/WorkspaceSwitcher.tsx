@@ -18,10 +18,31 @@ import type { Workspace } from './types';
 import Icon from '../components/Icon';
 import { useHeaderPanel, useCloseHeaderPanels } from '../components/HeaderPanels';
 
+/** 会话顶栏共用工作区详情，列表分页和筛选不影响当前归属。 */
+export function useSelectedWorkspace(workspaceId: string) {
+  const { workspaceRevision } = useTeams();
+  const [result, setResult] = useState<{ id: string; workspace: Workspace | null }>();
+  useEffect(() => {
+    if (!workspaceId) return;
+    const controller = new AbortController();
+    const update = (workspace: Workspace | null) => {
+      if (!controller.signal.aborted) setResult({ id: workspaceId, workspace });
+    };
+    data<Workspace>(`/workspaces/${id(workspaceId)}`, { signal: controller.signal }).then(
+      update,
+      () => update(null),
+    );
+    return () => controller.abort();
+  }, [workspaceId, workspaceRevision]);
+  if (!workspaceId) return null;
+  return result?.id === workspaceId ? result.workspace : undefined;
+}
+
 /** 顶部工作区切换器保留分页、创建和删除入口，页面仅常驻会话导航。 */
 export default function WorkspaceSwitcher({
   startSession = false,
   selected,
+  selectedWorkspace,
   onSelect,
   blocked,
   onBusy,
@@ -29,6 +50,7 @@ export default function WorkspaceSwitcher({
 }: {
   startSession?: boolean;
   selected: string;
+  selectedWorkspace?: Workspace | null;
   onSelect: (workspaceId: string) => void;
   blocked: boolean;
   onBusy: (busy: boolean) => void;
@@ -43,25 +65,8 @@ export default function WorkspaceSwitcher({
   const [creating, setCreating] = useState(false);
   const { open, setOpen } = useHeaderPanel('workspace');
   const closeHeaderPanels = useCloseHeaderPanels();
-  const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
   const currentWorkspace =
-    list.rows.find((workspace) => workspace.workspaceId === selected) ??
-    (selectedWorkspace?.workspaceId === selected ? selectedWorkspace : null);
-  useEffect(() => {
-    if (!selected) {
-      setSelectedWorkspace(null);
-      return;
-    }
-    const controller = new AbortController();
-    /** 翻页后仍保留当前工作区名称与归属，不将名称写入地址栏。 */
-    data<Workspace>(`/workspaces/${id(selected)}`, { signal: controller.signal }).then(
-      (workspace) => {
-        if (!controller.signal.aborted) setSelectedWorkspace(workspace);
-      },
-      () => {},
-    );
-    return () => controller.abort();
-  }, [selected, directory.workspaceRevision]);
+    selectedWorkspace ?? list.rows.find((workspace) => workspace.workspaceId === selected);
   const [search, setSearch] = useState('');
   useEffect(() => {
     /** 欢迎页入口只打开本地创建表单，不触发业务写入。 */

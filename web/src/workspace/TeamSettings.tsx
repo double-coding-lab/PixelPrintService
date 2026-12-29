@@ -277,7 +277,15 @@ export function openTeamCreation(onCreated?: TeamCreationReturn) {
 }
 
 /** 团队管理保留当前工作台，通过账号添加成员，不展示或修改其他人的凭据。 */
-export default function TeamSettings({ sidebar = false }: { sidebar?: boolean }) {
+export default function TeamSettings({
+  sidebar = false,
+  workspaceTeamId,
+  loadingWorkspace = false,
+}: {
+  sidebar?: boolean;
+  workspaceTeamId?: string | null;
+  loadingWorkspace?: boolean;
+}) {
   const closeHeaderPanels = useCloseHeaderPanels();
   const creationReturn = useRef<TeamCreationReturn | null>(null);
   const directory = useTeams();
@@ -483,9 +491,11 @@ export default function TeamSettings({ sidebar = false }: { sidebar?: boolean })
       <Button
         className="team-settings-trigger"
         title="团队管理"
+        disabled={loadingWorkspace}
         type="text"
         onClick={() => {
           closeHeaderPanels();
+          if (workspaceTeamId) setSelected(workspaceTeamId);
           setCreating(false);
           setName('');
           setError('');

@@ -202,8 +202,13 @@ test(
       if (path.endsWith('/timeline')) return send({ entries: [], nextSeq: 0, hasMore: false });
       if (path.endsWith('/message-queue')) return send({ items: [] });
       if (path.endsWith('/sharing')) return send({ public: false, canManage: false });
-      if (path === '/teams')
-        return rows([{ teamId: 'team', name: '设计团队', isOwner: false, memberCount: 2 }]);
+      const teams = [
+        { teamId: 'first', name: '默认团队', isOwner: false, memberCount: 0 },
+        { teamId: 'team', name: '设计团队', isOwner: false, memberCount: 0 },
+      ];
+      if (path === '/teams') return rows(teams);
+      if (path.startsWith('/teams/'))
+        return send({ ...teams.find((team) => path === '/teams/' + team.teamId), members: [] });
       if (path === '/sessions/active') return rows([]);
       if (path === '/workspaces') {
         if (url.searchParams.get('pageSize') === '100') {
@@ -238,7 +243,8 @@ test(
             json: { success: false, resultMessage: '原工作区已失权' },
           });
         if (path.endsWith('/sessions')) return rows([session()]);
-        return send(workspace(path.split('/')[2]));
+        const workspaceId = path.split('/')[2];
+        return send(workspace(workspaceId, workspaceId === 'team-target' ? 'team' : null));
       }
       return send({ configured: false });
     });
@@ -334,6 +340,19 @@ test(
       { workspaceId: 'team-target', expectedWorkspaceId: 'source' },
       { workspaceId: 'team-target', expectedWorkspaceId: 'source' },
     ]);
+    const manage = page.getByRole('button', { name: '团队管理', exact: true });
+    const teamDialog = page.getByRole('dialog', { name: '团队管理' });
+    await manage.click();
+    await teamDialog.locator('.team-heading').getByText('设计团队', { exact: true }).waitFor();
+    await teamDialog.getByLabel('选择团队').click();
+    await page.locator('.ant-select-item-option').filter({ hasText: '默认团队' }).click();
+    await teamDialog.locator('.team-heading').getByText('默认团队', { exact: true }).waitFor();
+    await teamDialog.locator('.ant-modal-close').click();
+    await teamDialog.waitFor({ state: 'hidden' });
+    await manage.click();
+    await teamDialog.locator('.team-heading').getByText('设计团队', { exact: true }).waitFor();
+    await teamDialog.locator('.ant-modal-close').click();
+    await teamDialog.waitFor({ state: 'hidden' });
     // 旧深链场景从无未提交草稿的页面开始；上文已独立验证迁移时的草稿保护。
     await page.evaluate(() => localStorage.clear());
     denySource = true;

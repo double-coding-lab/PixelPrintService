@@ -17,7 +17,7 @@ import { createRoot } from 'react-dom/client';
 import { App as AntApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useConfirm } from './components/useConfirm';
-import WorkspaceSwitcher from './workspace/WorkspaceSwitcher';
+import WorkspaceSwitcher, { useSelectedWorkspace } from './workspace/WorkspaceSwitcher';
 import ActiveSessions from './workspace/ActiveSessions';
 import RecentSessions from './workspace/RecentSessions';
 import WorkspacePanel from './workspace/WorkspacePanel';
@@ -71,6 +71,7 @@ function App() {
     };
   }
   const [works, setWorks] = useState(() => workSelection(initialRoute));
+  const selectedWorkspace = useSelectedWorkspace(works.active ? '' : selection.workspaceId);
   const [createIn, setCreateIn] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -275,6 +276,7 @@ function App() {
               {!works.active && (
                 <WorkspaceSwitcher
                   selected={selection.workspaceId}
+                  selectedWorkspace={selectedWorkspace}
                   onSelect={(workspaceId) => select(workspaceId)}
                   blocked={busy}
                   onBusy={changeBusy}
@@ -304,7 +306,10 @@ function App() {
                 <>
                   <CredentialSettings />
                   <ModelCredentialSettings />
-                  <TeamSettings />
+                  <TeamSettings
+                    workspaceTeamId={selectedWorkspace?.teamId}
+                    loadingWorkspace={selectedWorkspace === undefined}
+                  />
                 </>
               )}
               <AccountMenu />
