@@ -46,6 +46,8 @@ async function scenario(
     | 'horizontal-stalled'
     | 'horizontal-pass'
     | 'summary-after-failure'
+    | 'supplement-success'
+    | 'replace-label'
     | 'planner-timeout'
     | 'planner-cutoff'
     | 'pass'
@@ -53,6 +55,7 @@ async function scenario(
     | 'no-actions'
     | 'mutated'
     | 'guidance'
+    | 'guided-result'
     | 'nested'
     | 'reads'
     | 'reads-then-verify'
@@ -120,6 +123,27 @@ async function scenario(
         content: '完成',
         response_metadata: calls === 1 ? {} : { finish_reason: 'length' },
       });
+      return { generations: [{ text: message.text, message }] };
+    }
+    if (kind === 'guided-result' && calls === 3) {
+      const message = new AIMessage('已更新图片，并验证了选项切换。');
+      return { generations: [{ text: message.text, message }] };
+    }
+    if (kind === 'replace-label') {
+      assert.equal(calls, 1);
+      const message = tool('inspect_preview', {
+        actions: [
+          { type: 'expect', selector: '#one .on', state: 'text', text: 'selected' },
+          { type: 'click', selector: '#two' },
+          { type: 'expect', selector: '#two .on', state: 'text', text: 'selected' },
+          { type: 'click', selector: '#one' },
+          { type: 'expect', selector: '#one .on', state: 'text', text: 'selected' },
+        ],
+      });
+      return { generations: [{ text: '', message }] };
+    }
+    if (kind === 'supplement-success') {
+      const message = calls === 2 ? new AIMessage('已完成') : tool('inspect_preview', { actions });
       return { generations: [{ text: message.text, message }] };
     }
     if (kind === 'summary-after-failure' || kind.startsWith('horizontal-')) {
@@ -268,6 +292,7 @@ async function scenario(
         inspections++;
         if (kind === 'edit-conflict' && inspections === 1) sourceText = 'concurrent-change';
         const passed =
+          !(kind === 'supplement-success' && inspections === 1) &&
           ![
             'summary-after-failure',
             'fail',
@@ -296,7 +321,9 @@ async function scenario(
                     : 0
                   : action.type === 'expect' && action.state === 'text'
                     ? action.text
-                    : undefined,
+                    : action.type === 'expect' && kind === 'replace-label'
+                      ? action.state === 'visible'
+                      : undefined,
               passed: passed || (kind === 'assertion-progress' && inspections === 3 && index === 0),
             })),
           },
@@ -328,7 +355,7 @@ async function scenario(
           message.additional_kwargs.reasoning_content,
           `private thinking ${message.id.slice('model-reasoning-'.length)}`,
         );
-      if (message.id && message.text.startsWith('本次交互')) finalIds.push(message.id);
+      if (message.id && message.text.includes('尚未通过验证')) finalIds.push(message.id);
     },
     reasoningUserText: requestText,
     reasoningAdmissionId: 'request',
@@ -342,7 +369,7 @@ async function scenario(
     contextBudgetTokens: 100000,
     signal: new AbortController().signal,
     assertLease: async () => {},
-    ...(kind === 'guidance'
+    ...(kind === 'guidance' || kind === 'guided-result'
       ? {
           readGuidance: async (applied: string[]) => {
             if (!guided && inspections === 1) {
@@ -353,7 +380,7 @@ async function scenario(
                   message: {
                     role: 'user' as const,
                     id: 'new-guidance',
-                    content: '点击名字并支持滑动',
+                    content: kind === 'guided-result' ? '增加点击切换选项' : '点击名字并支持滑动',
                   },
                 },
               ];
@@ -390,7 +417,7 @@ test('真实交互断言通过后立即交付，不再进入模型重复读图�
   const f = await scenario('pass');
   assert.equal(f.calls, 1);
   assert.equal(f.inspections, 1);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('最多一轮验收加两轮复验，失败交回未完成项而非模型无限空转', async () => {
@@ -398,7 +425,7 @@ test('最多一轮验收加两轮复验，失败交回未完成项而非模型�
   assert.equal(f.inspections, 3);
   assert.equal(f.calls, 3);
   assert.match(f.result.output, /尚未通过/);
-  assert.doesNotMatch(f.result.output, /交互修改已完成/);
+  assert.doesNotMatch(f.result.output, /已在预览中验证/);
 });
 
 test('没有动作证据时不能只凭模型宣称完成，两次收尾后明确未通过', async () => {
@@ -413,7 +440,7 @@ test('同批写入和验收由平台串行，复用计划且只检查一次', as
   assert.equal(f.mutations, 1);
   assert.equal(f.inspections, 1);
   assert.equal(f.calls, 1);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('运行中新增滑动要求重新核对验收范围，不复用旧点击通过结论', async () => {
@@ -482,7 +509,7 @@ test('静态列表三次滑动加body可见不能证明循环；真实状态变�
 test('内部滚动覆盖提示不阻止真实动作断言通过', async () => {
   const f = await scenario('nested');
   assert.equal(f.inspections, 1);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 test('首次截图前连续读取无新验收也有界交回，不抛模型轮次耗尽异常', async () => {
   const f = await scenario('reads');
@@ -495,7 +522,7 @@ test('连续无进展的工具结果后保留独立验收机会', async () => {
   const f = await scenario('reads-then-verify');
   assert.equal(f.calls, 10);
   assert.equal(f.inspections, 1);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('拖动过程中切换必须有松手前两处同一选中状态的观测', () => {
@@ -528,7 +555,7 @@ test('平台用改前画面复核最新修订，发现间距变化时补一次�
   assert.equal(f.mutations, 2);
   assert.equal(f.inspections, 5);
   assert.equal(f.calls, 7);
-  assert.match(f.result.output, /浏览器动作与断言检查/);
+  assert.match(f.result.output, /已在预览中验证/);
   assert.match(f.result.output, /视觉一致：标签恢复了原有间距/);
 });
 
@@ -537,7 +564,7 @@ test('持续保存新源码版本超过八步仍可完成实现再验收', async
   assert.equal(f.mutations, 12);
   assert.equal(f.inspections, 1);
   assert.equal(f.calls, 13);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('改前截图后复用绑定版本的编辑和动作计划，不再要求模型生成补丁', async () => {
@@ -570,7 +597,7 @@ test('连续成功清理源码计为进展，不在八步时禁止后续实现',
   const f = await scenario('deletions');
   assert.equal(f.mutations, 12);
   assert.equal(f.inspections, 1);
-  assert.match(f.result.output, /交互修改已完成/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 test('恢复时核对完整历史，已发出的编辑不会因继续消息遮住回执而重发', async () => {
   const edit = {
@@ -655,7 +682,7 @@ test('简单交互即使支持图片也不强制补改前截图或额外视觉�
   assert.equal(f.inspections, 1);
   assert.equal(f.mutations, 1);
   assert.equal(f.sourceText, 'changed');
-  assert.match(f.result.output, /通过当前源码修订/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('真实修复进展允许超过三次检查，重复相同失败仍有界结束', async () => {
@@ -663,7 +690,7 @@ test('真实修复进展允许超过三次检查，重复相同失败仍有界�
   assert.equal(f.mutations, 4);
   assert.equal(f.inspections, 4);
   assert.equal(f.calls, 8);
-  assert.match(f.result.output, /通过当前源码修订/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('弹窗开关、表单值和选中状态用同一对象的真实变化验收', () => {
@@ -704,7 +731,7 @@ test('失败后取得更多真实断言证据可以继续复验', async () => {
   const f = await scenario('assertion-progress');
   assert.equal(f.inspections, 4);
   assert.equal(f.mutations, 0);
-  assert.match(f.result.output, /通过当前源码修订/);
+  assert.match(f.result.output, /已在预览中验证/);
 });
 
 test('旧检查点恢复后沿用已消耗的失败次数', async () => {
@@ -779,16 +806,18 @@ test('坐席区左右滑动只接受同一容器的横向手势与实际位移',
   );
   const ok = await scenario('horizontal-pass');
   assert.equal(ok.inspections, 1);
-  assert.match(ok.result.output, /通过当前源码修订/);
+  assert.match(ok.result.output, /已在预览中验证/);
   const failed = await scenario('horizontal-stalled');
   assert.equal(failed.inspections, 2);
   assert.equal(failed.mutations, 2);
   assert.equal(failed.calls, 4);
-  assert.match(failed.result.output, /尚未通过.*scrollLeft/s);
+  assert.match(failed.result.output, /横向滚动尚未通过.*内容横向移动/s);
 });
-test('当前版本已有失败证据，输出总结后不再请求补验模型', async () => {
+test('当前版本已有失败记录，结束前仅补一次受限验证，无法通过时说明具体操作', async () => {
   const f = await scenario('summary-after-failure');
-  assert.equal(f.calls, 2);
+  assert.equal(f.calls, 3);
+  assert.match(f.result.output, /点击.*运行预览/);
+  assert.doesNotMatch(f.result.output, /拖动|回环|居中|浏览器证据|已保存/);
   assert.match(f.result.output, /尚未通过/);
 });
 test('补验模型输出被截断时不重新规划', async () => {
@@ -803,4 +832,25 @@ test('独立补验超时会取消模型调用且保留未通过结论', async (t
   const f = await scenario('planner-timeout');
   assert.equal(f.calls, 2);
   assert.match(f.result.output, /尚未通过/);
+});
+
+test('追加交互验证通过后，回到原任务并保留合并总结', async () => {
+  const f = await scenario('guided-result');
+  assert.equal(f.inspections, 2);
+  assert.equal(f.calls, 3);
+  assert.equal(f.result.output, '已更新图片，并验证了选项切换。');
+});
+
+test('补验成功覆盖提前收尾的说法，不重复写入', async () => {
+  const f = await scenario('supplement-success');
+  assert.equal(f.calls, 3);
+  assert.equal(f.inspections, 2);
+  assert.equal(f.mutations, 0);
+  assert.match(f.result.output, /已在预览中验证点击/);
+});
+test('不同子元素显示同一标签时，自动补测原标签显隐，无需追加模型调用', async () => {
+  const f = await scenario('replace-label');
+  assert.equal(f.inspections, 2);
+  assert.equal(f.calls, 1);
+  assert.match(f.result.output, /已在预览中验证点击/);
 });

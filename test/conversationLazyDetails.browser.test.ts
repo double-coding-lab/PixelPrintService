@@ -37,7 +37,14 @@ const process=[...Array.from({length:500},(_,i)=>entry(i+1,'tool_call',{name:'re
 const main=createRoot(document.getElementById('activity')); window.renderProcess=(seq=501)=>main.render(<TimelineActivity entries={[...process.slice(0,-1),thought(seq)]} active={false} onLayoutChange={()=>{}}/>);window.renderProcess();
 window.locateHistory=()=>revealPagedOverview(document.getElementById('history'),findPagedEntry(document.getElementById('history'),501));
 const child=createRoot(document.getElementById('child'));child.render(<SubagentTranscript entries={[entry(1,'stage',{stage:'subagent',agentId:'a',status:'message',message:{role:'assistant',text:'Child reply'}}),entry(2,'stage',{stage:'subagent',agentId:'a',status:'reasoning',reasoning:{streamId:'child',status:'completed',text:'CHILD_THOUGHT'}}),entry(3,'stage',{stage:'subagent',agentId:'a',status:'tool_feedback',tool:'read_file',callId:'c',detail:'CHILD_TOOL',feedback:{action:'adjust',code:'INVALID_ARGUMENT',message:'Feedback detail'}})]}/>);
-const round=createRoot(document.getElementById('round'));round.render(<ConversationRound entries={[entry(1,'message',{role:'user',text:'Request'}),...Array.from({length:5},(_,i)=>entry(i+2,'message',{role:'assistant',text:'Reply '+i}))]} active={false} onLayoutChange={()=>{}} renderMessage={entry=><MarkdownMessage text={entry.data.text||''}/>}/>);
+const round=createRoot(document.getElementById('round'));
+window.showCapture=(done)=>round.render(<ConversationRound
+ entries={[entry(1,'message',{role:'user',text:'Request'}),
+ entry(2,'message',{role:'assistant',text:'运行截图 · 文件修订 r8', attachments:[{attachmentId:'example'}]}),
+ ...Array.from({length:4},(_,i)=>entry(i+3,'message',{role:'assistant',text:'Progress '+i})),
+ ...(done?[entry(7,'message',{role:'assistant',text:'Final outcome'}),entry(8,'run_status',{status:'succeeded'})]:[])]}
+ active={!done} onLayoutChange={()=>{}} renderMessage={entry=><span>{entry.data.text}</span>}/>);
+round.render(<ConversationRound entries={[entry(1,'message',{role:'user',text:'Request'}),...Array.from({length:5},(_,i)=>entry(i+2,'message',{role:'assistant',text:'Reply '+i}))]} active={false} onLayoutChange={()=>{}} renderMessage={entry=><MarkdownMessage text={entry.data.text||''}/>}/>);
 `,
       },
       bundle: true,
@@ -86,7 +93,7 @@ const round=createRoot(document.getElementById('round'));round.render(<Conversat
         else respond();
         return;
       }
-      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(
         '<style>#history{height:240px;overflow:auto}summary{cursor:pointer}.activity-entries{height:180px;overflow:auto}</style><ol id="history"><li style="height:300px">Earlier messages</li><li data-page-first="1" data-page-last="999"><div id="activity"></div></li></ol><div id="round"></div><div id="child"></div><script src="/app.js"></script>',
       );
@@ -160,5 +167,19 @@ const round=createRoot(document.getElementById('round'));round.render(<Conversat
     await page.waitForFunction(
       () => document.querySelectorAll('.event-reply-history .markdown-message').length === 0,
     );
+
+    await page.evaluate(() => (window as any).showCapture(false));
+    const round = page.locator('#round');
+    await round.getByText('运行截图 · 文件修订 r8').waitFor();
+    await round.locator('.event-reply-history summary').click();
+    await round.getByText('Progress 0').waitFor();
+    await page.evaluate(() => (window as any).showCapture(true));
+    await round.getByText('Final outcome').waitFor();
+    assert.equal(await round.locator('.from-agent').count(), 1);
+    assert.equal(await round.locator('details[open]').count(), 0);
+    assert.equal(await round.getByText('Request').count(), 1);
+    await round.getByText(/含 1 张截图/).click();
+    await round.getByText('运行截图 · 文件修订 r8').waitFor();
+    await round.getByText('Progress 3').waitFor();
   },
 );

@@ -457,3 +457,63 @@ test(
     assert.equal(interactionStateEvidence(text, actions, result.interaction?.steps), true);
   },
 );
+
+test(
+  '真实浏览器：往返点击时切换子元素，补测显隐能区分真正切换与静态标签',
+  { skip: !browser, timeout: 45000 },
+  async () => {
+    const { interactionStateEvidence, supplementToggleCheck } = await import(
+      '../src/functions/d2c/run/agent/incrementalVerification'
+    );
+    const text = '点击切换选项';
+    const script = `
+    document.body.innerHTML='<button id="a"></button><button id="b"></button><footer>Actions</footer>';
+    const buttons=document.querySelectorAll('button');
+    const render=active=>buttons.forEach((button,i)=>{
+      button.innerHTML=i===active?'<span class="on">Chosen</span>':'<span class="off">Choose</span>';
+      button.onclick=()=>render(i);
+    });
+    render(0);
+  `;
+    const label = (selector: string, text: string) => ({
+      type: 'expect' as const,
+      selector,
+      state: 'text' as const,
+      text,
+    });
+    const actions: NonNullable<PreviewInspectionOptions['actions']> = [
+      label('#a .on', 'Chosen'),
+      { type: 'click', selector: '#b' },
+      label('#b .on', 'Chosen'),
+      label('#a .off', 'Choose'),
+      { type: 'click', selector: '#a' },
+      label('#a .on', 'Chosen'),
+      label('#b .off', 'Choose'),
+      { type: 'expect', selector: 'footer', state: 'visible' },
+    ];
+    const original = await runLocalPreviewCapture(fixture(script, { actions }));
+    assert.equal(original.interaction?.passed, true);
+    assert.equal(interactionStateEvidence(text, actions, original.interaction?.steps), false);
+    const next = supplementToggleCheck({ actions });
+    assert.ok(next);
+    assert.equal(next.actions?.length, 11);
+    const checked = await runLocalPreviewCapture(fixture(script, next));
+    assert.equal(checked.interaction?.passed, true, JSON.stringify(checked.interaction));
+    assert.equal(interactionStateEvidence(text, next.actions, checked.interaction?.steps), true);
+    const unchanged = await runLocalPreviewCapture(
+      fixture(
+        `
+    document.body.innerHTML='<button id="a"></button><button id="b"></button><footer>Actions</footer>';
+    document.querySelectorAll('button').forEach(b=>b.innerHTML='<span class="on">Chosen</span><span class="off">Choose</span>');
+  `,
+        next,
+      ),
+    );
+    assert.equal(unchanged.interaction?.passed, false);
+    assert.equal(interactionStateEvidence(text, next.actions, unchanged.interaction?.steps), false);
+    assert.equal(
+      supplementToggleCheck({ actions: [...actions, actions[7], actions[7]] }),
+      undefined,
+    );
+  },
+);

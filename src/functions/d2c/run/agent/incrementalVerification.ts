@@ -72,7 +72,7 @@ function horizontalEvidence(actions: unknown[], steps?: unknown[]) {
 }
 
 export const interactionVerificationPrompt =
-  '平台交互验收：按本次要求先用expect记录初始状态，再执行真实操作并断言同一对象发生预期变化。弹窗/面板打开关闭用hidden和visible，表单用value或checked，页签用text或attribute；不要用body可见或改默认值代替操作证据。点击居中用centered。拖动途中切换用同一swipe的during两处断言；循环覆盖双向及重复回环。本次单独调用inspect_preview验收最新修订。';
+  '平台交互验收：按本次要求先用expect记录初始状态，再执行真实操作并断言同一对象发生预期变化。弹窗/面板打开关闭用hidden和visible，表单用value或checked，页签用text或attribute；若切换前后子元素不同，请对同一选中标记检查visible→hidden或hidden→visible，或比较稳定父元素的属性与文本。每次点击后都检查变化，不要用body可见或改默认值代替操作证据。点击居中用centered。拖动途中切换用同一swipe的during两处断言；循环覆盖双向及重复回环。本次单独调用inspect_preview验收最新修订。';
 
 const visualSnapshot = z.object({
   entryPath: z.string().max(512),
@@ -161,13 +161,13 @@ const checkpointSchema = z.object({
   seen: z.array(z.string()).default([]),
   inspections: z.number().int().nonnegative().default(0),
   repeatedFailures: z.number().int().nonnegative().optional(),
-  inspectedCurrentRevision: z.boolean().default(false),
   inspectedEntry: z.string().max(512).optional(),
   bestMatchedAssertions: z.number().int().nonnegative().default(0),
   reminders: z.number().int().nonnegative().default(0),
   sinceInspection: z.number().int().nonnegative().default(0),
   progress: z.array(z.string()).default([]),
   passed: z.boolean().default(false),
+  supplemented: z.boolean().default(false),
   verificationOnly: z.boolean().default(false),
   pendingInspection: inspectionArgs.optional(),
   pendingEdits: z.array(deferredEdit).max(32).optional(),
@@ -337,9 +337,85 @@ export function incrementalVerification(state: Record<string, unknown>) {
   return parsed.success && parsed.data.enabled ? parsed.data : undefined;
 }
 
-const incomplete = '本次交互验收尚未通过。已保存的文件和进度会保留。';
-const passed =
-  '本次交互修改已完成，并通过当前源码修订的浏览器动作与断言检查。本次验收范围为修改的交互。';
+/**
+ * 选中标记被另一元素替换时，原有文本检查只能证明各自存在。
+ * 保留全部原断言，在独立预览中实测同一标记的显隐。仅扩充两次点击后回到初态的计划。
+ */
+export function supplementToggleCheck(args: unknown) {
+  const parsed = inspectionArgs.safeParse(args);
+  if (!parsed.success) return;
+  const actions = parsed.data.actions;
+  if (
+    !actions ||
+    actions.length > 9 ||
+    actions.some((a) => a.type !== 'click' && a.type !== 'expect')
+  )
+    return;
+  const clicks = actions.flatMap((a, i) => (a.type === 'click' ? [i] : []));
+  if (clicks.length !== 2) return;
+  const [first, second] = clicks;
+  for (const initial of actions.slice(0, first)) {
+    if (initial.type !== 'expect' || initial.state !== 'text' || !initial.text.trim()) continue;
+    const { selector, text } = initial;
+    const middle = actions.slice(first + 1, second);
+    if (
+      middle.some((a) => a.selector === selector) ||
+      !middle.some((a) => a.type === 'expect' && a.state === 'text' && a.text === text) ||
+      !actions
+        .slice(second + 1)
+        .some(
+          (a) =>
+            a.type === 'expect' && a.state === 'text' && a.selector === selector && a.text === text,
+        )
+    )
+      continue;
+    const visible = { type: 'expect', selector, state: 'visible' } as const;
+    return inspectionArgs.parse({
+      ...parsed.data,
+      actions: [
+        ...actions.slice(0, first),
+        visible,
+        ...actions.slice(first, second),
+        { ...visible, state: 'hidden' },
+        ...actions.slice(second),
+        visible,
+      ],
+    });
+  }
+}
+
+/** 仅描述本轮用户要求，避免把其他交互的检查项目带入结果。 */
+function interactionLabel(text: string) {
+  if (plainHorizontalScroll(text)) return '横向滚动';
+  if (requiresSelectionDuringDrag(text)) return '拖动过程中的选中变化';
+  if (/循环|无限|loop|infinite/iu.test(text)) return '循环切换';
+  if (/点击.{0,35}(?:居中|在中间|到中间|正中)|click.{0,35}center/isu.test(text))
+    return '点击后的居中效果';
+  if (/弹窗|面板|对话框|dialog|modal/iu.test(text)) return '弹窗或面板的显隐变化';
+  if (/复选|勾选|checkbox/iu.test(text)) return '勾选状态变化';
+  if (/滑动|拖拽|拖动|swipe|drag/iu.test(text)) return '滑动后的页面变化';
+  if (/点击|click|tap/iu.test(text))
+    return /切换|选中|选择|select|toggle/iu.test(text) ? '点击切换选中状态' : '点击后的页面变化';
+  return '操作后的页面变化';
+}
+
+/** 自动结束时只报告已经核实的范围，不把动作成功当成整页验收。 */
+function verificationSummary(state: Verification) {
+  const label = interactionLabel(state.text);
+  const saved = state.sourceChanged ? '修改已保存。' : '';
+  const reason = state.problems[0];
+  const missing =
+    !reason || reason.includes('浏览器证据') || reason.includes('scrollLeft')
+      ? '还无法确认操作前后的变化。'
+      : reason;
+  const check = state.passed
+    ? `已在预览中验证${label}。`
+    : `${label}尚未通过验证。${missing}请在运行预览中手动确认。`;
+  const visual =
+    state.visualConclusion ??
+    (state.visualBaseline && state.sourceChanged ? '改动前后的外观还未确认。' : '');
+  return saved + check + visual;
+}
 
 /**
  * 原生检查点累计无进展的验收失败；新的源码版本或更多已证实的断言允许复验。
@@ -356,20 +432,7 @@ export function createIncrementalVerificationMiddleware(input: {
       id: createHash('sha256')
         .update(JSON.stringify([state.admissionId ?? 'resume', state.guidance.at(-1) ?? 'initial']))
         .digest('hex'),
-      content: state.passed
-        ? [
-            passed,
-            ...(state.sourceChanged
-              ? [state.visualConclusion ?? '外观未完成对比，请核对改动前后的运行预览。']
-              : []),
-          ].join('\n')
-        : [
-            incomplete,
-            ...new Set([
-              ...state.problems,
-              ...(state.visualConclusion ? [state.visualConclusion] : []),
-            ]),
-          ].join('\n'),
+      content: verificationSummary(state),
     });
     await input.finish(message);
     return {
@@ -447,7 +510,8 @@ export function createIncrementalVerificationMiddleware(input: {
             );
             if (changed) {
               current.sourceChanged = true;
-              current.inspectedCurrentRevision = false;
+              current.supplemented = false;
+              current.problems = [];
               current.passed = false;
               current.visualCandidate = undefined;
             }
@@ -493,7 +557,8 @@ export function createIncrementalVerificationMiddleware(input: {
           });
         if (mutated) {
           current.sourceChanged = true;
-          current.inspectedCurrentRevision = false;
+          current.supplemented = false;
+          current.problems = [];
           current.passed = false;
           current.visualCandidate = undefined;
         }
@@ -580,7 +645,6 @@ export function createIncrementalVerificationMiddleware(input: {
               continue;
             }
             current.verificationOnly = false;
-            current.inspectedCurrentRevision = true;
             current.inspections++;
             current.sinceInspection = 0;
             current.inspectedEntry = undefined;
@@ -594,15 +658,18 @@ export function createIncrementalVerificationMiddleware(input: {
               )
                 current.inspectedEntry = report.entryPath;
               const validPlan = satisfiesInteractionPlan(current.text, call.args.actions);
-              current.passed =
-                result.status !== 'error' &&
-                report.ok === true &&
+              const steps = report.interaction?.steps;
+              const actions = call.args.actions;
+              const ran = result.status !== 'error' && report.ok === true;
+              const completed =
                 report.interaction?.passed === true &&
-                report.interaction.steps?.filter((step: { type?: string }) => step.type !== 'focus')
-                  .length === call.args.actions?.length &&
-                report.interaction.steps.every(
-                  (step: { passed?: boolean }) => step.passed === true,
-                ) &&
+                Array.isArray(steps) &&
+                steps.length === call.args.actions.length &&
+                steps.every(
+                  (step: { type?: string; passed?: boolean }, i: number) =>
+                    step.passed === true && step.type === actions[i].type,
+                );
+              const clean =
                 !report.errors?.some(
                   (error: { code?: string }) =>
                     ![
@@ -610,41 +677,49 @@ export function createIncrementalVerificationMiddleware(input: {
                       'SCREENSHOT_BYTE_LIMIT',
                       'NESTED_SCROLL_CONTAINER_CLIPPED',
                     ].includes(error.code ?? ''),
-                ) &&
-                !report.missingAssets?.length &&
+                ) && !report.missingAssets?.length;
+              const evidence =
+                completed &&
                 validPlan &&
-                interactionStateEvidence(current.text, call.args.actions, report.interaction.steps);
-              if (result.status !== 'error' && report.ok === true && validPlan)
-                matched = matchedAssertions(call.args.actions, report.interaction?.steps);
+                interactionStateEvidence(current.text, call.args.actions, steps);
+              if (ran && validPlan) matched = matchedAssertions(call.args.actions, steps);
+              current.passed = ran && completed && clean && evidence;
               if (current.passed && Number.isSafeInteger(report.fileRevision))
                 current.actionRevision = report.fileRevision;
-              current.problems = current.passed
-                ? []
-                : [
-                    report.ok !== true
-                      ? '浏览器预览或动作执行不可用，请核对预览诊断。'
-                      : plainHorizontalScroll(current.text) &&
-                          (!validPlan ||
-                            !interactionStateEvidence(
-                              current.text,
-                              call.args.actions,
-                              report.interaction?.steps,
-                            ))
-                        ? '未验证横向滑动前后同一滚动容器的 scrollLeft 变化。'
-                        : report.interaction?.passed !== true
-                          ? '实际浏览器动作或预期状态断言未通过，请核对工具返回的失败步骤。'
-                          : !validPlan ||
-                              !interactionStateEvidence(
-                                current.text,
-                                call.args.actions,
-                                report.interaction.steps,
-                              )
-                            ? '缺少选中状态变化、点击居中、拖动途中切换或双向回环所要求的浏览器证据。'
-                            : '当前预览仍有运行错误、缺失图片或不完整的动作结果。',
-                  ];
+              current.problems = [];
+              if (!ran) current.problems.push('预览未能正常运行。');
+              else if (!completed) {
+                const reason = steps?.find((step: { passed: boolean }) => !step.passed)?.reason;
+                current.problems.push(
+                  ['not_found', 'not_visible', 'ambiguous_selector', 'invalid_selector'].includes(
+                    reason,
+                  )
+                    ? '自动检查没能准确找到要操作的元素。'
+                    : reason === 'assertion_failed'
+                      ? '实际显示的状态与预期不符。'
+                      : '浏览器未能完成预期操作。',
+                );
+              } else if (!clean)
+                current.problems.push(
+                  report.missingAssets?.length ? '预览中有资源未加载。' : '预览运行时出现错误。',
+                );
+              else if (!evidence) {
+                current.problems.push(
+                  !validPlan
+                    ? '自动检查未覆盖要求的操作。'
+                    : plainHorizontalScroll(current.text)
+                      ? '没有检测到内容横向移动。'
+                      : '操作已执行，但未能确认同一元素前后的状态变化。',
+                );
+                if (!current.supplemented && !plainHorizontalScroll(current.text)) {
+                  current.supplemented = true;
+                  if (validPlan) current.pendingInspection = supplementToggleCheck(call.args);
+                  if (!current.pendingInspection) current.verificationOnly = true;
+                }
+              }
             } catch {
               current.passed = false;
-              current.problems = ['无法读取可信的浏览器动作验收结果。'];
+              current.problems = ['浏览器没有返回完整的检查结果。'];
             }
             if (
               current.passed ||
@@ -686,25 +761,23 @@ export function createIncrementalVerificationMiddleware(input: {
             };
             return { _pixelprintIncrementalVerification: current };
           }
+          // 运行中追加的交互只是本轮的一部分。保留原任务的合并与交付检查，让模型合并回答。
+          if (current.guidance.length) return { _pixelprintIncrementalVerification: current };
           return terminal(current);
         }
         if (plainHorizontalScroll(current.text) && current.repeatedFailures >= 2)
-          return terminal({
-            ...current,
-            problems: [
-              ...current.problems,
-              '两次横向滑动检查均未通过，请在预览中确认实际滑动效果。',
-            ],
-          });
+          return terminal(current);
         if (current.repeatedFailures >= 3) return terminal(current);
         if (current.sinceInspection >= 8) {
-          if (current.inspectedCurrentRevision) return terminal(current);
+          if (current.supplemented && !current.pendingInspection && !current.verificationOnly)
+            return terminal(current);
           if (current.verificationOnly && !current.pendingInspection)
             return terminal({
               ...current,
-              problems: ['未能生成可执行的浏览器动作计划，未完成交互验收。'],
+              problems: ['自动检查未能启动。'],
             });
           current.verificationOnly = true;
+          current.supplemented = true;
         }
         return { _pixelprintIncrementalVerification: current };
       },
@@ -750,18 +823,18 @@ export function createIncrementalVerificationMiddleware(input: {
               visualConclusion: prefix ? prefix[0] : '外观对比未得到明确结论。',
             });
           }
+          if (current.guidance.length && last.text.trim()) return;
           return terminal(current);
         }
-        if (current.inspectedCurrentRevision || current.verificationOnly || current.reminders >= 1)
+        if (current.supplemented || current.verificationOnly || current.reminders >= 1)
           return terminal({
             ...current,
-            problems: current.problems.length
-              ? current.problems
-              : ['尚未执行本次交互所需的动作与断言。'],
+            problems: current.problems.length ? current.problems : ['自动检查未能启动。'],
           });
         return {
           _pixelprintIncrementalVerification: {
             ...current,
+            supplemented: true,
             verificationOnly: true,
             reminders: current.reminders + 1,
           },

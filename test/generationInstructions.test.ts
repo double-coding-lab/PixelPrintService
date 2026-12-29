@@ -6,6 +6,7 @@ import { createGenerationInstructions } from '../src/functions/d2c/run/instructi
 /** 验证可执行约束和能力边界，允许周围说明改写，不匹配整段或整句提示词。 */
 function assertExecutionContract(prompt: string) {
   const rules: Array<[string, RegExp]> = [
+    ['单条结果汇总', /每轮结束只给一条.*一至三句.*没有验证的效果不能宣称成功/],
     ['会话文件读取', /read_file\(resource=false\)[^\n]*pp-d2c\.config\.json/],
     ['固定资源读取', /read_file\(resource=true\)/],
     ['讨论与生成区分', /讨论[^\n]*不主动改文件/],

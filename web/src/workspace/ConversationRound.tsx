@@ -139,6 +139,7 @@ export default function ConversationRound({
     );
   }
 
+  const ended = ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(round.status ?? '');
   const process = (
     <li
       key="process"
@@ -147,7 +148,7 @@ export default function ConversationRound({
       data-page-last={entries.at(-1)!.seq}
     >
       <TimelineActivity
-        key={JSON.stringify([entries[0].sessionId, entries[0].runId ?? entries[0].seq])}
+        key={JSON.stringify([entries[0].sessionId, entries[0].runId ?? entries[0].seq, ended])}
         entries={round.process}
         active={round.active}
         revision={revision}
@@ -162,7 +163,25 @@ export default function ConversationRound({
   const isReply = (entry: TimelineEntry) =>
     entry.kind === 'text_delta' || (entry.kind === 'message' && entry.data.role === 'assistant');
   const replies = round.foreground.filter(isReply);
-  const folded = new Set(replies.slice(0, -2).map((entry) => entry.entryId));
+  // 运行截图由服务端作为附件消息发布，不能让后续进度把它挤出可见区。
+  const isCapture = (entry: TimelineEntry) =>
+    Boolean(entry.data.attachments?.length) &&
+    /^(?:运行截图|局部高清对比.*) · 文件修订 r\d+/u.test(entry.data.text ?? '');
+  const latestCapture = replies.filter(isCapture).at(-1);
+  const texts = replies.filter((entry) => !isCapture(entry));
+  const result = texts.at(-1);
+  const hasResult =
+    round.status === 'succeeded' &&
+    result?.kind === 'message' &&
+    Boolean(result.data.text?.trim()) &&
+    !entries.some(
+      (entry) =>
+        entry.seq > result.seq && (entry.kind === 'tool_call' || entry.data.role === 'user'),
+    );
+  const visibleReplies = ended ? (hasResult ? [result] : []) : [...texts.slice(-2), latestCapture];
+  const folded = new Set(
+    replies.filter((entry) => !visibleReplies.includes(entry)).map((entry) => entry.entryId),
+  );
   const messages: ReactNode[] = [];
   let older: TimelineEntry[] = [];
   /** 连续的较早正文共用一个折叠入口，用户消息与错误仍保持原来的时间顺序。 */
@@ -170,9 +189,18 @@ export default function ConversationRound({
     if (!older.length) return;
     const group = older;
     older = [];
+    const captures = group.filter(isCapture).length;
     messages.push(
-      <li className="event-reply-history" key={`history:${group[0].entryId}`}>
-        <LazyDetails summary={<>较早回复 · {group.length} 条</>} onOpenChange={onLayoutChange}>
+      <li className="event-reply-history" key={`history:${ended}:${group[0].entryId}`}>
+        <LazyDetails
+          summary={
+            <>
+              {ended ? '过程回复' : '较早回复'} · {group.length} 条
+              {captures > 0 && `（含 ${captures} 张截图）`}
+            </>
+          }
+          onOpenChange={onLayoutChange}
+        >
           {() => <ol>{group.map(message)}</ol>}
         </LazyDetails>
       </li>,
@@ -192,5 +220,28 @@ export default function ConversationRound({
   }
   flushOlder();
   if (hasRun && !processAdded) messages.push(process);
+  // 部分历史轮次只有工具进度或附件。缺少最终正文时，不把过程计划当成结果。
+  if (
+    hasRun &&
+    ended &&
+    !hasResult &&
+    !round.foreground.some((entry) => entry.data.failure || entry.data.feedback?.action === 'user')
+  ) {
+    const summary =
+      round.status === 'cancelled'
+        ? '本轮已停止。'
+        : round.status === 'interrupted'
+          ? '本轮已暂停，继续执行后可查看结果。'
+          : round.status === 'failed'
+            ? '本轮执行失败，请展开执行过程查看原因。'
+            : latestCapture
+              ? '本轮已生成运行截图，可展开过程回复查看。其他结果尚未确认。'
+              : '本轮已结束，未收到结果说明。请展开执行过程查看详情。';
+    messages.push(
+      <li className="event-message from-agent" key="outcome">
+        {summary}
+      </li>,
+    );
+  }
   return <>{messages}</>;
 }

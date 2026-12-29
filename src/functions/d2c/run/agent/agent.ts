@@ -1993,7 +1993,14 @@ export async function runAgent(input: AgentRunInput): Promise<{
     preparation = createModelPreparation();
     await guard();
     const followup = incrementalVerification(request.state);
-    if (followup) {
+    if (followup?.passed && followup.guidance.length && !followup.visualCandidate) {
+      request = {
+        ...request,
+        systemMessage: request.systemMessage.concat(
+          '\n本轮追加的交互已在浏览器验证。继续核对原任务剩余要求，只补未完成项。源码未变时不重复测试。完成后用一条简短回复汇总原任务和追加需求，区分已验证的交互与其他未核实的效果。',
+        ),
+      };
+    } else if (followup) {
       request = {
         ...request,
         systemMessage: request.systemMessage.concat(
@@ -2145,7 +2152,9 @@ export async function runAgent(input: AgentRunInput): Promise<{
             }
           : {}),
         tools: request.tools.filter((value) => 'name' in value && value.name === 'inspect_preview'),
-        systemMessage: request.systemMessage.concat(`\n${interactionVerificationPrompt}`),
+        systemMessage: request.systemMessage.concat(
+          `\n${interactionVerificationPrompt}\n请对照上次动作结果，针对缺口重新设计检查，不重复无效步骤，保留原需求的所有操作和预期。`,
+        ),
       };
     }
     const inspection =
