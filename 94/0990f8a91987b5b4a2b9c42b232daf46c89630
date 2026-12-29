@@ -1,0 +1,69 @@
+src/functions/d2c/run/errorDiagnostics.ts
+  s_a4e26e740c8ebc::t_a89cd83221d0e8 133-139
+src/functions/d2c/run/toolActivity.ts
+  s_a4e26e740c8ebc::t_a89cd83221d0e8 1,54-59
+web/src/workspace/FilesPanel.tsx
+  s_a4e26e740c8ebc::t_800a1571b252bb 159-166,169
+  s_a4e26e740c8ebc::t_4c71833ffa3d48 18,158,167-168,170-171
+src/functions/d2c/run/agent/agent.ts
+  s_a4e26e740c8ebc::t_a89cd83221d0e8 1982-1993
+src/functions/d2c/session.ts
+  s_a4e26e740c8ebc::t_204f8828037cdc 568,580-588,604,609
+web/src/workspace/SessionPanel.tsx
+  s_a4e26e740c8ebc::t_a89cd83221d0e8 1,1300-1306,1308-1318,1320-1377
+preview-template/container/build.mjs
+  s_a4e26e740c8ebc::t_ccc06e6b091455 170-171,181-191,227
+  s_a4e26e740c8ebc::t_e13b7f5afd39ae 3,235,269,276-284
+src/functions/d2c/run/errors.ts
+  s_a4e26e740c8ebc::t_a89cd83221d0e8 194-195
+.Knowledge/.last-sync.json
+  s_a4e26e740c8ebc::t_4a1337c7096688 2-3
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_385fe503c39921 46-48,52
+.Knowledge/matchers/m-community-cli.json
+  s_a4e26e740c8ebc::t_f15d48d5dca938 6-10
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_a4e26e740c8ebc::t_b9b40ffadebae2 6-10
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_a4e26e740c8ebc::t_6587f73e04e6bc 6-10
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_a4e26e740c8ebc::t_e3fcca9dca37a8 6-9
+.Knowledge/stock-docs/community-cli_终稿.md
+  s_a4e26e740c8ebc::t_18628dfd3979a2 39-46
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_b691b6cc1d63f6 171-179
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_c52ec86292dc65 222-227
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_c13f205a123149 328-333
+.Knowledge/topics/community-cli.md
+  s_a4e26e740c8ebc::t_348a66831f5e8e 3,18,56,63-70
+.Knowledge/topics/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_d24462c4a7ae48 3,272-280
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_71923a42a009e7 3,269-274
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_2726bdfa5c5d92 3,500-505
+docs/CLI与Figma插件.md
+  s_a4e26e740c8ebc::t_333697f417b0a8 38-40,72
+docs/使用指南.md
+  s_a4e26e740c8ebc::t_a9da1870174ad9 221,223
+src/functions/d2c/preview/browserDiagnostics.ts
+  s_a4e26e740c8ebc::t_7d810804476fd8 11-17,47,52-187,207,248-301,338-356,404-405,418
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "940990f8a91987b5b4a2b9c42b232daf46c89630",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  }
+}
