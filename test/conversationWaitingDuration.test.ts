@@ -57,3 +57,9 @@ test('等待结束仅结算已执行时间；缺失等待端点保持未知', ()
   events[1].at = 'invalid';
   assert.equal(projectConversationRound(events, false).durationMs, null);
 });
+
+test('暂停轮次只在执行栏展示状态与耗时，正文没有占位消息', () => {
+  const html = render([entry(1, 0, 'running'), entry(2, 22, 'interrupted')]);
+  assert.match(html, /已暂停 · 22 秒/);
+  assert.doesNotMatch(html, /本轮已暂停|class="event-message from-agent"/);
+});

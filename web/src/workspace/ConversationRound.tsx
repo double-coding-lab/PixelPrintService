@@ -224,19 +224,18 @@ export default function ConversationRound({
   if (
     hasRun &&
     ended &&
+    round.status !== 'interrupted' &&
     !hasResult &&
     !round.foreground.some((entry) => entry.data.failure || entry.data.feedback?.action === 'user')
   ) {
     const summary =
       round.status === 'cancelled'
         ? '本轮已停止。'
-        : round.status === 'interrupted'
-          ? '本轮已暂停，继续执行后可查看结果。'
-          : round.status === 'failed'
-            ? '本轮执行失败，请展开执行过程查看原因。'
-            : latestCapture
-              ? '本轮已生成运行截图，可展开过程回复查看。其他结果尚未确认。'
-              : '本轮已结束，未收到结果说明。请展开执行过程查看详情。';
+        : round.status === 'failed'
+          ? '本轮执行失败，请展开执行过程查看原因。'
+          : latestCapture
+            ? '本轮已生成运行截图，可展开过程回复查看。其他结果尚未确认。'
+            : '本轮已结束，未收到结果说明。请展开执行过程查看详情。';
     messages.push(
       <li className="event-message from-agent" key="outcome">
         {summary}
