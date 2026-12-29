@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 94
+revision: 95
 summary: "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -497,3 +497,9 @@ H5 新建和修改均按 flat 交付，保留独立 blocks，页面代码和样�
 排队消息晋升为执行轮次后，回放器可识别 action 为 `message_queue` 的 stage 记录。允许经过校验的 `modelId`、与它一同出现的可选 `modelCredentialId` 及已有的 `branchBaseline`，同时兼容仅有基线的历史记录。选模信息用于执行，不能作为对话或工具内容进入模型上下文。
 
 遇到 HISTORY_INVALID 时，先检查记录类型、字段集合、标识格式和分支基线。额外字段、孤立凭据和伪造的工具内容仍会被拒绝。回归见 `test/modelOptions.test.ts`，覆盖排队、晋升、领取、回放与后续发送。
+
+## 从对话中读取预览诊断
+
+用户确认把诊断摘要附到草稿并发送后，主 Agent 可用 `read_browser_diagnostics` 读取本轮最后一份格式有效的摘要。该摘要可能过时或由用户自行编辑，只用于分析。恢复执行和子 Agent 不自动复用此权限。
+
+用户一并选择了目标时，`request_click_test` 可针对该标识提出一项检查建议。用户在当前预览中采用建议并确认后，浏览器才执行一次点击。需要再次主动分享才能把实际结果带入对话。工具本身没有实时页面访问权限，不能据建议推断点击已经完成。见 `run/agent/browserObservation.ts` 及 `test/previewDiagnostics.test.ts`。

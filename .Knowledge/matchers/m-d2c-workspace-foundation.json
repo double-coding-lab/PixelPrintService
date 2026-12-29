@@ -3,6 +3,11 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "远端刷新",
+    "仓库切换分支",
+    "用量趋势",
+    "渠道汇总",
+    "任务明细",
     "Lottie",
     "import_lottie",
     "动画导入",

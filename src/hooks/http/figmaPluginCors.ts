@@ -12,13 +12,16 @@ function pluginOrigin(request: FastifyRequest) {
 }
 
 const id = '[A-Za-z0-9][A-Za-z0-9_-]{0,63}';
+const destinations = /^\/api\/d2c\/(?:teams|workspaces)$/;
 const reads = [
+  destinations,
   /^\/api\/d2c\/credentials\/model\/options$/,
   /^\/api\/d2c\/credentials\/(model|figma)\/status$/,
   new RegExp(`^/api/d2c/workspaces/${id}$`),
   new RegExp(`^/api/d2c/sessions/${id}(?:/timeline)?$`),
 ];
 const writes = [
+  destinations,
   /^\/api\/d2c\/workspaces\/cli$/,
   new RegExp(`^/api/d2c/workspaces/${id}/sessions$`),
 ];

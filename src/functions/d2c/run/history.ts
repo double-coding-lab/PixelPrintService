@@ -29,6 +29,8 @@ const toolNames = new Set([
   'check_rules',
   'build_preview',
   'inspect_preview',
+  'read_browser_diagnostics',
+  'request_click_test',
   'delegate_agent',
   'wait_subagents',
   'ask_user',

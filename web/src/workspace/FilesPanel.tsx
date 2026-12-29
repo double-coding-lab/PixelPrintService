@@ -15,6 +15,7 @@ import Icon from '../components/Icon';
 import { buildSourceFileTree, directoryKeys, isPreviewImage } from './fileTree';
 import EditWorkspace from './EditWorkspace';
 import LottieImport from './LottieImport';
+import RepositorySnapshot from './RepositorySnapshot';
 import DesignReferencePanel from './DesignReferencePanel';
 import type { InspectorSourceRequest } from './PreviewInspector';
 import { regenerateDesignReferenceCommand } from '../../../src/shared/designReferenceCommand';
@@ -154,6 +155,20 @@ export default function FilesPanel({
                 引用到对话
               </Button>
             )}
+            <RepositorySnapshot
+              key={JSON.stringify([
+                sessionId,
+                repository,
+                list?.fileRevision,
+                busy,
+                loading,
+                error,
+              ])}
+              sessionId={sessionId}
+              source={repository}
+              fileRevision={listSessionId === sessionId ? list?.fileRevision : undefined}
+              busy={busy || loading || !!error}
+            />
           </div>
         </div>
       )}

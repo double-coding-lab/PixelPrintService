@@ -51,6 +51,34 @@
         </div>
         <p id="credentials-status" class="hint" role="status"></p>
       </section>
+      <section id="destination" class="card" hidden>
+        <div class="row">
+          <strong>保存位置</strong><button class="text" id="refresh-lists">刷新列表</button>
+        </div>
+        <label
+          >归属<select id="team">
+            <option value="">个人</option>
+          </select></label
+        >
+        <button id="more-teams" class="text" hidden>加载更多团队</button>
+        <details id="new-team">
+          <summary>新建团队</summary>
+          <label>团队名称<input id="team-name" maxlength="200" /></label>
+          <button id="create-team">创建并选择团队</button>
+        </details>
+        <label
+          >工作区<select id="workspace">
+            <option value="">按生成目标使用默认工作区</option>
+          </select></label
+        >
+        <button id="more-workspaces" class="text" hidden>加载更多工作区</button>
+        <details id="new-workspace">
+          <summary>在当前归属下新建工作区</summary>
+          <label>工作区名称<input id="workspace-name" maxlength="200" /></label>
+          <button id="create-workspace">创建并选择工作区</button>
+        </details>
+        <p class="hint" id="scope-hint"></p>
+      </section>
       <section class="card">
         <label>生成模型<select id="model" disabled></select></label>
         <label
@@ -59,7 +87,6 @@
             <option value="rn">React Native</option>
           </select></label
         >
-        <p class="hint">保存到对应目标的个人 CLI 工作区，可在平台继续管理。</p>
         <label
           >补充需求<textarea
             id="requirement"
@@ -68,6 +95,12 @@
             placeholder="例如：实现按钮点击切换"
           ></textarea></label
         ><button id="generate" class="primary" disabled>生成代码</button>
+        <div id="retry" hidden>
+          <p class="hint">
+            提交结果未确认。保持选区、工作区、模型和需求不变，点击“生成代码”重试。另开任务可能重复生成。
+          </p>
+          <button id="fresh" class="text">另开新任务</button>
+        </div>
       </section>
       <section id="task" class="card" hidden>
         <div class="row">

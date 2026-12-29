@@ -46,6 +46,8 @@ const tools = new Set([
   'check_rules',
   'build_preview',
   'inspect_preview',
+  'read_browser_diagnostics',
+  'request_click_test',
 ]);
 const commands = new Set([
   'verify-token',
@@ -128,7 +130,13 @@ function category(
   if (Object.hasOwn(ruleMessages, code)) return 'rule';
   if (code === 'STORAGE_FAILED' || stage === 'storage') return 'storage';
   if (['SUBAGENT_REQUEST_LIMIT', 'SUBAGENT_OUTPUT_LIMIT'].includes(code)) return 'subagent';
-  if (tool === 'build_preview' || tool === 'inspect_preview') return 'preview';
+  if (
+    tool === 'build_preview' ||
+    tool === 'inspect_preview' ||
+    tool === 'read_browser_diagnostics' ||
+    tool === 'request_click_test'
+  )
+    return 'preview';
   if (code.startsWith('MODEL_') || code === 'CONTEXT_LIMIT' || stage === 'model') return 'model';
   if (code === 'SUBAGENT_FAILED') return 'subagent';
   if (stage === 'tool' || code === 'TOOL_FAILED') return 'tool';

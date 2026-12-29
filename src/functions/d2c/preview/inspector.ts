@@ -1,3 +1,4 @@
+import { injectEditRefresh } from './editRefresh';
 import { previewDiagnosticsScript } from './browserDiagnostics';
 import { previewDebuggerScript } from './debugger';
 
@@ -240,7 +241,7 @@ export function injectPreviewInspector(
   const baseline =
     '<style data-pixelprint-preview-base>:where(html,body){margin:0;padding:0}*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}</style>';
   const diagnostics = previewDiagnosticsScript(nonce);
-  const source = content.toString('utf8');
+  const source = injectEditRefresh(content.toString('utf8'), nonce, debuggerUrl);
   const head = /<head(?:\s[^>]*)?>(?:\s*<meta\s[^>]*>)*/i;
   const hasHead = head.test(source);
   const html = hasHead

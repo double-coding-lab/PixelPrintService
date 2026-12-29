@@ -22,7 +22,19 @@ export function safeHttpsLink(value) {
 }
 export function cleanSettings(raw = {}) {
   const valid = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
+  const pending = Array.isArray(raw?.pending)
+    ? raw.pending
+        .filter(
+          (item) =>
+            typeof item?.fingerprint === 'string' &&
+            /^[a-f0-9]{64}$/.test(item.fingerprint) &&
+            valid(item.clientRequestId),
+        )
+        .slice(-8)
+        .map(({ fingerprint, clientRequestId }) => ({ fingerprint, clientRequestId }))
+    : [];
   return {
+    ...(pending.length ? { pending } : {}),
     platformOrigin:
       safeHttpsLink(raw?.platformOrigin) && /^https:\/\/[A-Za-z0-9.:-]+$/.test(raw.platformOrigin)
         ? raw.platformOrigin

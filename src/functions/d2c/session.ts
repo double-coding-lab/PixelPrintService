@@ -565,6 +565,7 @@ export default async function sessionRoutes(
    * POST /workspaces/:id/sessions：在当前用户工作区内创建会话，成功返回 201。
    * 仅接受可选 name（最多200字符，留空自动生成）、target（h5/rn），以及可选 figmaUrl、
    * credentialId、modelId、initialMessage；设计稿与可选需求合并为一条消息，无设计稿时可直接提供需求。
+   * 可用 teamId（个人传 null）约束归属，用 clientRequestId 重试首轮生成。
    * 首条消息与会话在同一事务内创建并仅入队一次；均未提供时保持空闲，入队后由 Worker 后台执行。
    */
   app.post('/workspaces/:id/sessions', async (request, reply) => {
@@ -576,6 +577,15 @@ export default async function sessionRoutes(
         figmaUrl: z.string().optional(),
         credentialId: z.string().min(1).max(64).optional(),
         modelId,
+        teamId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
+          .nullable()
+          .optional(),
+        clientRequestId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
+          .optional(),
         startGeneration: z.boolean().optional(),
         initialMessage: z.string().trim().min(1).max(messageMaxBytes).optional(),
       })
@@ -591,12 +601,12 @@ export default async function sessionRoutes(
           (await request.getUser()).name || undefined,
           input.startGeneration === false
             ? undefined
-            : async (session, transaction) => {
+            : async (session, transaction, requestHash) => {
                 await messageService().enqueue(
                   userId,
                   session.sessionId!,
                   {
-                    clientRequestId: session.sessionId!,
+                    clientRequestId: requestHash ?? session.sessionId!,
                     modelId: input.modelId,
                     content: session.figmaUrl
                       ? `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}${input.initialMessage ? `\n用户需求：${input.initialMessage}` : ''}`

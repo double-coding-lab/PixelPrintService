@@ -1,3 +1,4 @@
+import { BrowserAdvice, suggestedCheck } from './BrowserAdvice';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Button, Popover } from 'antd';
 import { bindDiagnostics, checks, type Check, type Snapshot } from './previewDiagnosticsBridge';
@@ -18,9 +19,13 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
   const [index, setIndex] = useState(-1);
   const [check, setCheck] = useState<Check>('text');
   const [waiting, setWaiting] = useState(false);
+  const [pinned, setPinned] = useState<string>();
+  const advice = suggestedCheck(React.useContext(BrowserAdvice), pinned);
+  const active = open || !!pinned;
   const bridge = useRef<ReturnType<typeof bindDiagnostics> | null>(null);
   useLayoutEffect(() => {
     setOpen(false);
+    setPinned(undefined);
   }, [frame, disabled]);
   useLayoutEffect(() => {
     setIndex(-1);
@@ -28,10 +33,11 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
     setSnapshot(undefined);
     setReport('');
     setError(false);
-    if (!frame || disabled || !open) return;
+    if (!frame || disabled || !active) return;
     const binding = bindDiagnostics(
       frame,
       (data, summary) => {
+        if (data.result !== 'snapshot') setPinned(undefined);
         setSnapshot(data);
         setReport(summary);
         setWaiting(false);
@@ -39,6 +45,7 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
       () => {
         setSnapshot(undefined);
         setReport('');
+        setPinned(undefined);
         setError(true);
         setWaiting(false);
       },
@@ -48,7 +55,7 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
       binding.close();
       bridge.current = null;
     };
-  }, [frame, disabled, open, revision]);
+  }, [frame, disabled, active, revision]);
 
   const content = (
     <div style={{ width: 'min(340px, 80vw)', display: 'grid', gap: 10 }}>
@@ -70,6 +77,7 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
                 disabled={waiting}
                 onChange={(e) => {
                   const next = Number(e.target.value);
+                  setPinned(undefined);
                   setIndex(next);
                   bridge.current?.highlight(next);
                 }}
@@ -85,7 +93,7 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
               </select>
             </label>
             <label>
-              点击 500ms 后验证
+              点击后验证（页面状态 500ms，响应 4 秒）
               <select
                 style={{ width: '100%' }}
                 disabled={waiting}
@@ -99,6 +107,11 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
                 ))}
               </select>
             </label>
+            {advice && (
+              <Button size="small" disabled={waiting} onClick={() => setCheck(advice)}>
+                采用建议 · {checks[advice]}
+              </Button>
+            )}
             <Button
               size="small"
               disabled={index < 0 || waiting}
@@ -112,9 +125,19 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
         ) : (
           <span>当前视口未找到可操作的按钮或选项卡。</span>
         ))}
-      <small>网络仅记录同源或外部、类型、状态、耗时和错误计数。目标有效期 30 秒。</small>
+      <small>
+        仅显示脱敏请求与资源摘要。安全策略可能阻止联网。选择控件后附入对话可请求 Agent 建议，30
+        秒内有效，实际点击需确认。
+      </small>
       <div style={{ display: 'flex', gap: 8 }}>
-        <Button size="small" disabled={waiting} onClick={() => refresh((n) => n + 1)}>
+        <Button
+          size="small"
+          disabled={waiting}
+          onClick={() => {
+            setPinned(undefined);
+            refresh((n) => n + 1);
+          }}
+        >
           刷新诊断
         </Button>
         {onAttach && (
@@ -124,7 +147,12 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
             disabled={!report || waiting}
             onClick={() => {
               if (report && bridge.current?.current()) {
-                onAttach(report);
+                const ref =
+                  snapshot?.result === 'snapshot' && index >= 0
+                    ? crypto.randomUUID().replaceAll('-', '').slice(0, 16)
+                    : undefined;
+                setPinned(ref);
+                onAttach(ref ? report + '\n建议目标 ' + ref : report);
                 setOpen(false);
               }
             }}
@@ -144,7 +172,7 @@ export default function PreviewDiagnostics({ frame, disabled, onAttach }: Previe
       destroyOnHidden
     >
       <Button size="small" disabled={!frame || disabled}>
-        预览诊断
+        {advice ? '预览诊断 · 有建议' : '预览诊断'}
       </Button>
     </Popover>
   );

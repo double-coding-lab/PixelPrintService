@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "浏览器诊断工具",
+    "建议点击",
+    "read_browser_diagnostics",
+    "request_click_test",
     "排队选模",
     "队列历史回放",
     "HISTORY_INVALID",

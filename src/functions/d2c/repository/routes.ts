@@ -9,7 +9,9 @@ import { contentModel, prepareTextContent, resolveTextContent } from '../content
 import { ownedWorkspace, ownedSession, SessionError } from '../session/access';
 import type { SessionService } from '../session/service';
 import { imageContentType } from '../utils/imageObjectName';
-import { connection, repository, repositorySources } from './git';
+import { connection, repository, repositorySources, repositoryBranches, type Binding } from './git';
+import { conflict, existingSnapshot, snapshotRequest, snapshotSource } from './snapshot';
+import type { Transaction } from 'sequelize';
 const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const params = z.object({ id: z.string().min(1).max(64) });
 const reject = (msg: string) => new SessionError(422, 'REPOSITORY_INVALID', msg);
@@ -43,8 +45,78 @@ export function registerRepository(
       .parse(request.body);
 
     const result = await repository(remote);
+    const data = await importSnapshot(user.userId, user.name, id, name, result, {
+      ...result.binding,
+      ...(remote.newBranch ? { newBranch: remote.newBranch } : {}),
+    });
+    return responseData.success({ data });
+  });
+
+  /** Omitting the target lists heads. Opening a target never writes to the source session. */
+  app.post('/sessions/:id/repository-snapshot', async (request) => {
+    const { id } = params.parse(request.params);
+    const user = await request.getUser();
+    const input = snapshotRequest.parse(request.body);
+    const source = await snapshotSource(app, user.userId, id, input);
+    const { target, workspaceId } = input;
+    const remote = connection.parse({
+      url: source.url,
+      root: source.root,
+      branch: target?.branch,
+      username: input.username,
+      token: input.token,
+    });
+    if (!target) return responseData.success({ data: await repositoryBranches(remote) });
+    const refreshing = target.branch === source.branch;
+    if (!target.branch || (!refreshing && !target.sha)) throw reject('请重新选择远端分支');
+    const result = await repository(remote);
+    if (target.sha && result.binding.sha !== target.sha)
+      throw conflict('远端分支已变化，请重新加载分支并选择');
+    const binding = {
+      ...result.binding,
+      ...(refreshing && source.newBranch ? { newBranch: source.newBranch } : {}),
+    };
+    const find = (transaction: Transaction, insertingId?: string) =>
+      existingSnapshot(app, user.userId, id, input, binding, transaction, insertingId);
+    const existing = await mysql.transaction((transaction) => find(transaction));
+    if (existing)
+      return responseData.success({
+        data: { workspaceId, sessionId: existing, repository: binding, reused: true },
+      });
+    const name = [
+      source.url.split('/').pop()!.slice(0, -4).slice(0, 80),
+      binding.branch.slice(0, 90),
+      binding.sha.slice(0, 8),
+    ].join(' · ');
+    const created = await importSnapshot(
+      user.userId,
+      user.name,
+      workspaceId,
+      name,
+      result,
+      binding,
+      async (transaction, sessionId) => {
+        if (await find(transaction, sessionId))
+          throw conflict('此版本已在其他窗口导入，请重试以打开已有会话');
+      },
+    );
+    return responseData.success({
+      data: { workspaceId, sessionId: created.sessionId, repository: binding, reused: false },
+    });
+  });
+
+  /** Imports and in-session navigation share the same byte limits, storage and atomic seed. */
+  async function importSnapshot(
+    userId: string,
+    creatorName: string | undefined | null,
+    id: string,
+    name: string,
+    result: Awaited<ReturnType<typeof repository>>,
+    binding: Binding & { newBranch?: string },
+    beforeInsert?: (transaction: Transaction, sessionId: string) => Promise<void>,
+  ) {
     if (!result.files) throw reject('没有源码');
-    const { files, binding } = result;
+    const { files } = result;
     const limits = read().d2c.limits;
     if (files.size > limits.filesPerSession) throw reject('文件过多，请选择子目录');
     const sessionId = randomUUID();
@@ -82,22 +154,22 @@ export function registerRepository(
         revision: 1,
       });
     }
-    const data = await service.create(
-      user.userId,
+    return service.create(
+      userId,
       id,
       { name: name || binding.url.split('/').pop()!.slice(0, -4), target: 'h5' },
-      user.name || undefined,
+      creatorName || undefined,
       undefined,
       {
         sessionId,
-        binding: { ...binding, ...(remote.newBranch ? { newBranch: remote.newBranch } : {}) },
+        binding,
         insert: async (transaction) => {
+          await beforeInsert?.(transaction, sessionId);
           for (const row of rows) await model().create(row, { transaction });
         },
       },
     );
-    return responseData.success({ data });
-  });
+  }
   app.post('/sessions/:id/repository-delivery', async (request) => {
     const { id } = params.parse(request.params);
     const { userId } = await request.getUser();
@@ -144,7 +216,15 @@ export function registerRepository(
       expected: prior?.sha,
       beforePush: async () => {
         const { session: now } = await ownedSession(mysql, userId, id);
-        if (now.activeRunId || now.fileRevision !== session.fileRevision)
+        if (
+          now.activeRunId ||
+          now.fileRevision !== session.fileRevision ||
+          now.workspaceId !== session.workspaceId ||
+          now.repository?.sha !== prior?.sha ||
+          now.repository?.branch !== prior?.branch ||
+          now.repository?.root !== prior?.root ||
+          now.repository?.url !== prior?.url
+        )
           throw reject('文件版本已变化，请重新审阅');
       },
     });

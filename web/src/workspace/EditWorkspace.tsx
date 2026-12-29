@@ -1,3 +1,4 @@
+import { updateEditFrame } from './editRefresh';
 import { usePreviewHandoff } from './previewRecovery';
 import PandaLoading from '../components/PandaLoading';
 import PhonePreview, { PhonePreviewButton, usePhonePreview } from './PhonePreview';
@@ -144,6 +145,8 @@ export function EditWorkspacePreviewFrames({
   width,
   inspectorRef,
   onShown,
+  expiresAt,
+  entryPath,
   onTimeout,
   stopped,
 }: {
@@ -152,15 +155,71 @@ export function EditWorkspacePreviewFrames({
   width: string | number;
   inspectorRef: Ref<HTMLIFrameElement>;
   onShown?: (url: string) => void;
+  expiresAt?: string;
+  entryPath?: string | null;
   onTimeout?: (url: string) => void;
   stopped?: boolean;
 }) {
-  const [shown, setShown] = useState<{ url: string; revision: number } | null>(null);
+  // Keep the mounted src/key separate from the last acknowledged ticket.
+  const [shown, setShown] = useState<{
+    url: string;
+    revision: number;
+    latest: string;
+    entryPath?: string | null;
+    expiry: number;
+  } | null>(null);
+  const [reload, setReload] = useState<string | null>(null);
+  const active = useRef<HTMLIFrameElement | null>(null);
+  const bind = useCallback(
+    (node: HTMLIFrameElement | null) => {
+      active.current = node;
+      if (typeof inspectorRef === 'function') return inspectorRef(node);
+      if (inspectorRef) inspectorRef.current = node;
+    },
+    [inspectorRef],
+  );
   const currentUrl = useRef(url);
   currentUrl.current = url;
+  const expiry = Date.parse(expiresAt ?? '');
+  const incoming = url && url !== shown?.latest ? url : null;
+  const refresh =
+    incoming &&
+    shown &&
+    entryPath === shown.entryPath &&
+    revision > shown.revision &&
+    incoming !== reload &&
+    Math.min(expiry, shown.expiry) > Date.now()
+      ? incoming
+      : null;
+  useEffect(() => {
+    if (!refresh || !shown || !active.current) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    let cancelled = false;
+    updateEditFrame(active.current, refresh, revision, controller.signal)
+      .catch(() => false)
+      .then((ok) => {
+        clearTimeout(timer);
+        if (cancelled || currentUrl.current !== refresh) return;
+        if (!ok || controller.signal.aborted || Math.min(expiry, shown.expiry) <= Date.now()) {
+          setReload(refresh);
+          return;
+        }
+        setShown({ ...shown, latest: refresh });
+        onShown?.(refresh);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [refresh, shown, revision, expiry, onShown]);
   const frames = shown ? [shown] : [];
-  if (url && url !== shown?.url) frames.push({ url, revision });
-  const next = frames.find((frame) => frame.url !== shown?.url);
+  const next =
+    incoming && !refresh
+      ? { url: incoming, latest: incoming, revision, entryPath, expiry }
+      : undefined;
+  if (next) frames.push(next);
   const handoff = usePreviewHandoff(
     next?.url,
     () => {
@@ -181,7 +240,7 @@ export function EditWorkspacePreviewFrames({
           url={frame.url}
           width={width}
           active={frame.url === shown?.url}
-          inspectorRef={frame.url === shown?.url ? inspectorRef : handoff.frame}
+          inspectorRef={frame.url === shown?.url ? bind : handoff.frame}
           onLoad={frame.url === next?.url ? handoff.onLoad : undefined}
         />
       ))}
@@ -671,6 +730,9 @@ export function EditWorkspaceSurface({
             >
               <div className="edit-workspace-stage">
                 <EditWorkspacePreviewFrames
+                  key={width}
+                  expiresAt={copy.preview.expiresAt}
+                  entryPath={copy.entryPath}
                   url={url}
                   revision={copy.revision}
                   width={width}

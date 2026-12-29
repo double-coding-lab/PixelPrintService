@@ -1,16 +1,18 @@
-export const checks = {
-  text: '目标文字变化',
-  hidden: '目标消失或隐藏',
-  pressed: '按下状态变化',
-  expanded: '展开状态变化',
-  selected: '选中状态变化',
-};
+import {
+  browserChecks as checks,
+  observationTitle,
+  requestLine,
+  validBrowserRequest,
+  type BrowserRequest,
+} from '../../../src/shared/browserObservation';
+export { checks };
 export type Check = keyof typeof checks;
 type Sample = { scope: 'same-origin' | 'external'; kind: string; status: number; ms: number };
 type Point = { x: number; y: number };
 export type Snapshot = {
   result: 'snapshot' | 'passed' | 'failed' | 'stale';
   network: Sample[];
+  requests?: BrowserRequest[];
   truncated: boolean;
   blocked: number;
   errors: number;
@@ -50,6 +52,7 @@ export function readDiagnostics(
       'type',
       'channel',
       'network',
+      ...(data && typeof data === 'object' && Object.hasOwn(data, 'requests') ? ['requests'] : []),
       'truncated',
       'blocked',
       'errors',
@@ -72,6 +75,14 @@ export function readDiagnostics(
     (data.result !== 'snapshot' && data.targets.length)
   )
     return null;
+  const requests: BrowserRequest[] = [];
+  if (Object.hasOwn(data, 'requests')) {
+    if (!Array.isArray(data.requests) || data.requests.length > 16) return null;
+    for (const row of data.requests) {
+      if (!validBrowserRequest(row)) return null;
+      requests.push(row);
+    }
+  }
   const network: Sample[] = [];
   const targets: Point[] = [];
   for (const entry of data.network) {
@@ -94,6 +105,7 @@ export function readDiagnostics(
   }
   return {
     network,
+    requests,
     targets,
     blocked: data.blocked,
     errors: data.errors,
@@ -105,18 +117,24 @@ export function readDiagnostics(
 /** 附入对话的内容只由白名单字段与主站已确认的操作组成。 */
 export function diagnosticReport(data: Snapshot, action?: { point: Point; check: Check }) {
   const lines = [
-    '【当前浏览器预览 · 脱敏诊断】',
+    observationTitle,
     `资源计时${data.truncated ? '（仅最近 16 条）' : ''} · 加载错误 ${data.errors} · CSP 拦截 ${data.blocked}`,
     data.network
       .map(({ scope, kind, status, ms }) => `${scope} ${kind} ${status || '状态未知'} ${ms}ms`)
       .join('，') || '暂无资源计时记录',
   ];
+  lines.push(...(data.requests ?? []).map(requestLine));
   if (data.result === 'stale') lines.push('目标已失效，未点击。');
   else if (action && data.result !== 'snapshot') {
     const { point, check } = action;
-    lines.push(
-      `点击视口 (${point.x}, ${point.y})，500ms 后断言「${checks[check]}」${data.result === 'passed' ? '通过' : '失败'}。`,
-    );
+    if (check === 'response') {
+      lines.push(
+        `点击视口 (${point.x}, ${point.y})，4 秒内${data.result === 'passed' ? '观察到新请求返回 HTTP 2xx' : '未观察到新请求返回 HTTP 2xx'}。仅统计点击时同步发起的请求，无法确认异步请求或业务结果。`,
+      );
+    } else
+      lines.push(
+        `点击视口 (${point.x}, ${point.y})，500ms 后断言「${checks[check]}」${data.result === 'passed' ? '通过' : '失败'}。`,
+      );
   }
   return lines.join('\n');
 }
@@ -208,7 +226,8 @@ export function bindDiagnostics(
       if (!current()) return false;
       phase = 'click';
       action = { point, check };
-      timer = host.setTimeout(expire, 3000);
+      host.clearTimeout(timer);
+      timer = host.setTimeout(expire, check === 'response' ? 5500 : 3000);
       send('click', { index, check });
       return true;
     },

@@ -23,6 +23,38 @@ export function remote(form: HTMLFormElement) {
   );
 }
 
+/** Shared one-request access fields for imports and snapshot navigation. */
+export function RepositoryAccess({
+  disabled,
+  onChange,
+}: {
+  disabled: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <details className="repo-access">
+      <summary>私有仓库授权（公开仓库可跳过）</summary>
+      <input
+        name="username"
+        aria-label="Git 用户名"
+        autoComplete="off"
+        placeholder="Git 用户名（Gitee 私仓请填写）"
+        disabled={disabled}
+        onChange={onChange}
+      />
+      <input
+        name="token"
+        aria-label="个人访问令牌"
+        type="password"
+        autoComplete="new-password"
+        placeholder="个人访问令牌，仅本次使用"
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </details>
+  );
+}
+
 type Sources = {
   branches: string[];
   branch: string;
@@ -128,26 +160,7 @@ export function RepositoryPicker({
           {level ? '重新加载' : '加载仓库'}
         </Button>
       </div>
-      <details className="repo-access">
-        <summary>私有仓库授权（公开仓库可跳过）</summary>
-        <input
-          name="username"
-          aria-label="Git 用户名"
-          autoComplete="off"
-          placeholder="Git 用户名（Gitee 私仓请填写）"
-          disabled={disabled}
-          onChange={reset}
-        />
-        <input
-          name="token"
-          aria-label="个人访问令牌"
-          type="password"
-          autoComplete="new-password"
-          placeholder="个人访问令牌，仅本次使用"
-          disabled={disabled}
-          onChange={reset}
-        />
-      </details>
+      <RepositoryAccess disabled={disabled} onChange={reset} />
       {!level && (
         <small>支持 GitHub、GitLab.com 和 Gitee。导入的源码和资源对工作区成员可见。</small>
       )}

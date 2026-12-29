@@ -1,3 +1,4 @@
+import { browserObservationTools } from './browserObservation';
 import { paintInstructions } from '../instructions';
 import { messageReasoningContent, messageReasoningFields } from './reasoningContent';
 import {
@@ -1978,7 +1979,18 @@ export async function runAgent(input: AgentRunInput): Promise<{
   );
   const controlledTools = input.specialist
     ? supportedTools.filter((value) => subagentToolsForRole(input.specialist!).includes(value.name))
-    : [...supportedTools, ...delegatedTools, ...waitingTools, ...questionTools, ...previewTools];
+    : [
+        ...supportedTools,
+        ...delegatedTools,
+        ...waitingTools,
+        ...questionTools,
+        ...previewTools,
+        ...(!input.resume && currentInputId
+          ? browserObservationTools(
+              input.messages.filter(HumanMessage.isInstance).at(-1)?.text ?? '',
+            )
+          : []),
+      ];
   // 本轮工具契约固定，避免每次提示预算及请求预算重复转换同一 schema。
   const modelToolSchemas = controlledTools.map((value) => ({
     name: value.name,

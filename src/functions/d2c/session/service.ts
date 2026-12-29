@@ -1,3 +1,4 @@
+import { checkGenerationScope, generationConflict, generationReceipt } from './generationReceipt';
 import { legacyForkInfo } from './forkHistory';
 import type { D2cRuntimeConfig } from '@/config/d2c';
 import {
@@ -16,7 +17,7 @@ import { defaultSessionName } from './name';
 import { userQuestionSchema, publicQuestion } from '../run/interaction';
 import { sliceProgressSchema } from '../run/sliceProgress';
 import { randomUUID } from 'node:crypto';
-import { Op, Transaction, type Sequelize } from 'sequelize';
+import { Op, Transaction, UniqueConstraintError, type Sequelize } from 'sequelize';
 import { z } from 'zod';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import { managedTeamIds, sameUser } from '../team/access';
@@ -474,11 +475,17 @@ export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRun
         target: D2cTarget;
         figmaUrl?: string;
         credentialId?: string;
+        teamId?: string | null;
+        clientRequestId?: string;
         initialMessage?: string;
         modelId?: string;
       },
       creatorName?: string,
-      startGeneration?: (session: D2cSession, transaction: Transaction) => Promise<void>,
+      startGeneration?: (
+        session: D2cSession,
+        transaction: Transaction,
+        requestHash?: string,
+      ) => Promise<void>,
       seed?: {
         sessionId: string;
         binding: NonNullable<D2cSession['repository']>;
@@ -499,6 +506,26 @@ export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRun
         if (workspace.status !== 'ready' || !workspace.activeResourceRevisionId) {
           throw new SessionError(409, 'WORKSPACE_NOT_READY', '工作区尚未就绪');
         }
+        if (input.teamId !== undefined)
+          await checkGenerationScope(mysql, transaction, workspace, userId, input.teamId);
+        if (
+          input.clientRequestId !== undefined &&
+          (seed || !startGeneration || (!figmaUrl && !input.initialMessage))
+        )
+          throw new SessionError(422, 'INVALID_INPUT', '生成请求标识需要首轮消息');
+        const receipt =
+          input.clientRequestId === undefined
+            ? undefined
+            : await generationReceipt(
+                mysql,
+                transaction,
+                userId,
+                workspaceId,
+                workspace.teamId || null,
+                input.clientRequestId,
+                { ...input, figmaUrl },
+              );
+        if (receipt?.prior) return summary(receipt.prior, workspace, userId);
         if (input.credentialId) {
           const credential = await credentials.findOne({
             where: {
@@ -536,30 +563,36 @@ export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRun
           });
           modelCredentialId = personalModel?.credentialId ?? null;
         }
-        const session = await sessions.create(
-          {
-            sessionId: seed?.sessionId ?? randomUUID(),
-            ...(seed ? { repository: seed.binding } : {}),
-            workspaceId,
-            createdUserId: userId,
-            creatorName: creatorName?.trim().slice(0, 100) || null,
-            name,
-            target: input.target,
-            figmaUrl,
-            credentialId: input.credentialId ?? null,
-            modelCredentialId,
-            fileRevision: seed ? 1 : 0,
-            timelineSeq: 0,
-            activeRunId: null,
-            contextSummary: null,
-            summaryThroughSeq: 0,
-            validationState: { status: 'not_checked' },
-          },
-          { transaction },
-        );
+        const session = await sessions
+          .create(
+            {
+              sessionId: receipt?.sessionId ?? seed?.sessionId ?? randomUUID(),
+              ...(seed ? { repository: seed.binding } : {}),
+              workspaceId,
+              createdUserId: userId,
+              creatorName: creatorName?.trim().slice(0, 100) || null,
+              name,
+              target: input.target,
+              figmaUrl,
+              credentialId: input.credentialId ?? null,
+              modelCredentialId,
+              fileRevision: seed ? 1 : 0,
+              timelineSeq: 0,
+              activeRunId: null,
+              contextSummary: null,
+              summaryThroughSeq: 0,
+              validationState: { status: 'not_checked' },
+            },
+            { transaction },
+          )
+          .catch((error) => {
+            // Concurrent reuse in a different workspace races on the unique sessionId index.
+            if (receipt && error instanceof UniqueConstraintError) throw generationConflict();
+            throw error;
+          });
         if (seed) await seed.insert(transaction);
         if ((figmaUrl || input.initialMessage) && startGeneration) {
-          await startGeneration(session, transaction);
+          await startGeneration(session, transaction, receipt?.requestHash);
           const started = await sessions.findOne({
             where: { sessionId: session.sessionId },
             transaction,

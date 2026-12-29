@@ -46,6 +46,7 @@ test(
       page.setDefaultTimeout(10000);
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
+      const teamRequests = [];
       let challenge,
         writes = 0;
       await page.route('https://pp.lantao.work/**', async (route) => {
@@ -71,8 +72,55 @@ test(
           data = { status: 'ok', token: 'fixture-memory-token', expiresAt: Date.now() + 60000 };
         } else {
           assert.equal(request.headers().authorization, 'Bearer fixture-memory-token');
-          if (url.pathname.endsWith('/model/options'))
+          if (url.pathname.endsWith('/teams') || url.pathname.endsWith('/workspaces')) {
+            const teams = url.pathname.endsWith('/teams');
+            if (request.method() === 'GET') {
+              const rows = teams
+                ? [{ teamId: 'existing', name: 'Existing team' }]
+                : url.searchParams.has('teamId')
+                  ? []
+                  : [
+                      {
+                        workspaceId: 'preparing',
+                        name: 'Preparing',
+                        teamId: null,
+                        status: 'preparing',
+                      },
+                    ];
+              return route.fulfill({
+                headers,
+                contentType: 'application/json',
+                body: JSON.stringify({ success: true, rows, total: rows.length, data: null }),
+              });
+            }
+            if (teams) {
+              assert.deepEqual(body, { name: 'Design' });
+              data = { teamId: 'group', name: body.name };
+            } else {
+              assert.deepEqual(body, { name: 'Project', teamId: 'group' });
+              data = {
+                workspaceId: 'project',
+                ...body,
+                status: 'ready',
+                activeResourceRevisionId: 'r',
+              };
+            }
+          } else if (url.pathname.endsWith('/workspaces/project')) {
             data = {
+              workspaceId: 'project',
+              teamId: 'group',
+              status: 'ready',
+              activeResourceRevisionId: 'r',
+            };
+          } else if (url.pathname.endsWith('/project/sessions')) {
+            assert.equal(body.teamId, 'group');
+            assert.equal(body.modelId, 'mine');
+            teamRequests.push(body.clientRequestId);
+            if (teamRequests.length === 1) return route.abort('failed');
+            data = { workspaceId: 'project', sessionId: 'recovered' };
+          } else if (url.pathname.endsWith('/model/options'))
+            data = {
+              userId: 'member',
               options: [
                 { id: 'mine', source: 'personal', modelName: 'demo' },
                 { id: 'shared', source: 'platform', modelName: 'demo' },
@@ -186,7 +234,41 @@ test(
       }
       await frame.locator('#reconnect').click();
       assert.equal(writes, 1);
+      assert.equal(
+        await frame
+          .locator('#workspace option[value="preparing"]')
+          .evaluate((option) => option.disabled),
+        true,
+      );
+      await frame.locator('#new-team summary').click();
+      await frame.locator('#team-name').fill('Design');
+      await frame.locator('#create-team').click();
+      await frame.locator('#team option[value="group"]').waitFor({ state: 'attached' });
+      await frame.locator('#model option[value="shared"]').waitFor({ state: 'detached' });
+      assert.equal(await frame.locator('#team').inputValue(), 'group');
+      assert.equal(await frame.locator('#generate').isDisabled(), true);
+      await frame.locator('#new-workspace summary').click();
+      await frame.locator('#workspace-name').fill('Project');
+      await frame.locator('#create-workspace').click();
+      await frame.locator('#workspace option[value="project"]').waitFor({ state: 'attached' });
+      assert.equal(await frame.locator('#workspace').inputValue(), 'project');
+      await frame.locator('#generate').click();
+      await frame.locator('#retry').waitFor();
+      assert.equal(teamRequests.length, 1);
+      assert.equal(
+        (await page.evaluate(() => window.saved)).pending[0].clientRequestId,
+        teamRequests[0],
+      );
+      await frame.locator('#generate').click();
+      await frame.locator('#session-id').filter({ hasText: 'recovered' }).waitFor();
+      assert.equal(teamRequests.length, 2);
+      assert.equal(teamRequests[1], teamRequests[0]);
+      assert.equal(await frame.locator('#retry').isHidden(), true);
       await frame.locator('#logout').click();
+      assert.equal(await frame.locator('#team').inputValue(), '');
+      assert.equal(await frame.locator('#workspace option').count(), 1);
+      assert.equal(await frame.locator('#model option').count(), 0);
+      assert.deepEqual(errors, []);
       assert.equal(await frame.locator('#generate').isDisabled(), true);
     } finally {
       await browser.close();

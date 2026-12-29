@@ -173,7 +173,7 @@ export async function reactRuntime(root, files, target = 'h5') {
     return;
   }
   const digest = createHash('sha256').update(codePrefix).digest('hex');
-  const hasVendor = (chunk) => chunk.moduleIds.some((id) => id.startsWith(prefix));
+  const runtime = 'pp-runtime-' + digest + '.js';
   return {
     name: 'pixelprint-react-runtime',
     enforce: 'pre',
@@ -185,18 +185,19 @@ export async function reactRuntime(root, files, target = 'h5') {
     load(id) {
       if (!id.startsWith(prefix)) return;
       return {
-        code: 'export default __ppVendor.' + id.slice(prefix.length) + ';',
+        code:
+          id === prefix + 'jsx'
+            ? 'export default globalThis.__ppEdit?.jsx ?? globalThis.__ppVendor.jsx;'
+            : 'export default globalThis.__ppVendor.' + id.slice(prefix.length) + ';',
         syntheticNamedExports: true,
       };
     },
-    // Hash the trusted bundle with its owning chunk, but do not re-transform its bytes.
-    augmentChunkHash(chunk) {
-      if (hasVendor(chunk)) return digest;
+    // One trusted runtime per document. Later ticketed modules need no cross-ticket imports.
+    buildStart() {
+      this.emitFile({ type: 'asset', fileName: runtime, source: codePrefix });
     },
-    generateBundle(_, bundle) {
-      for (const file of Object.values(bundle)) {
-        if (file.type === 'chunk' && hasVendor(file)) file.code = codePrefix + '\n' + file.code;
-      }
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { src: './' + runtime }, injectTo: 'head-prepend' }];
     },
   };
 }

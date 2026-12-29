@@ -35,7 +35,9 @@ npm ci
 
 ### 3. 生成、查看进度和打开会话
 
-选择 H5 或 React Native，填写补充需求，点击“生成代码”。任务保存到本人对应目标的默认 CLI 工作区；点击“在 PixelPrint 打开会话”进入网页查看源码、预览、继续修改或下载。
+选择 H5 或 React Native，填写补充需求，点击“生成代码”。默认保存到本人对应目标的 CLI 工作区。也可在“保存位置”选择或创建团队和工作区。团队项目使用本人的个人模型，团队成员可访问生成的会话。点击“在 PixelPrint 打开会话”查看源码、预览、继续修改或下载。
+
+如果提交后没有收到回执，请保留原来的账号、选区、保存位置、生成目标、模型和需求，再点击“生成代码”找回同一次任务。选择“另开新任务”会创建新的生成请求。
 
 ![社区版 Figma 插件：提交生成、进度与在线会话入口（演示）](assets/usage/public-figma-generate.png)
 
@@ -67,6 +69,7 @@ pixelprint pull '<会话ID>' --out ./generated-home-v2
 - `--prompt` 是补充功能或交互需求；`--out` 指定生成成功后的源码下载目录，目录必须尚不存在。
 - 创建会话后会输出在线地址和会话 ID。关闭终端只退出本机等待，可用 `sessions` 找回会话，再用 `progress` 查看进度。
 - 工作区创建者可以在网页的 **工作区设置 → 工作区归属** 中将整个 CLI 工作区转给团队。已有会话随工作区共享。下次默认生成会复用或新建个人工作区，如需继续在团队生成，请用 `--workspace` 指定工作区。
+- 支持团队命令的 CLI 可用 `pixelprint team list` 和 `pixelprint workspaces list --team <团队ID>` 查询目标。生成时可加 `--team <团队ID> --workspace <工作区ID>` 核对归属，也可用 `--team <团队ID> --new-workspace <名称>` 创建团队工作区。先升级服务端，再使用新版 CLI。
 - 默认按目标复用个人 CLI 工作区，`--workspace` 或 `--new-workspace` 可选择其他有权工作区。完整参数见 `pixelprint <命令> --help` 及[CLI README](https://github.com/double-coding-lab/PixelPrintCLI#readme)。
 
 ## 连接自行部署的社区平台

@@ -1,5 +1,6 @@
 import { previewLottie } from './lottie.mjs';
 import { previewLinearGradient } from './linear-gradient.mjs';
+import { editRefresh } from './edit-refresh.mjs';
 import { reactRuntime } from './reactRuntime.mjs';
 import { formatCompilerDiagnostic } from './diagnostics.mjs';
 import {
@@ -166,6 +167,8 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
     (entry) => (entry.isDirectory() ? `${root}/src` : root),
     () => root,
   );
+  // Vite resolves symlinks before load, including a linked template dependency directory.
+  const dependencyRoot = await realpath(dependencies);
   const rpx = createPreviewRpxCompatibility(target, aliasRoot);
   const renderer = incremental && (await reactRuntime(templateRoot, previousFiles, target));
   // A graph must never retain virtual React imports when switching back to normal dependencies.
@@ -175,6 +178,17 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
     envFile: false,
     root,
     base: './',
+    // Hot modules have a newer ticket. Images must still use the document's CSP base.
+    experimental: renderer
+      ? {
+          renderBuiltUrl(filename, { hostType }) {
+            if (hostType === 'js')
+              return {
+                runtime: 'new URL(' + JSON.stringify(filename) + ', document.baseURI).href',
+              };
+          },
+        }
+      : undefined,
     logLevel: 'silent',
     plugins: [
       {
@@ -210,7 +224,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
           if (
             path.isAbsolute(filename) &&
             !filename.startsWith(`${root}/`) &&
-            !filename.startsWith(`${dependencies}/`)
+            !filename.startsWith(`${dependencyRoot}/`)
           )
             throw new Error('PREVIEW_MODULE_BOUNDARY');
         },
@@ -218,6 +232,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
       previewLottie(target),
       previewLinearGradient(target),
       renderer,
+      renderer && editRefresh(root, previousFiles, { target, entry, unit, rawBase }),
       createPreviewSourceNodes(target, root),
       relativeStaticUrls(),
       createPreviewRnAssets(target, root, aliasRoot, inputRoot),
@@ -251,15 +266,22 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
       ...(incremental
         ? {
             minify: false,
+            ...(renderer ? { modulePreload: false } : {}),
             reportCompressedSize: false,
             watch: { chokidar: { usePolling: true, interval: 1000 }, exclude: ['**/*'] },
             rollupOptions: {
               cache,
               output: {
                 indent: false,
-                manualChunks(id) {
-                  if (id.startsWith('\0pp-react:')) return 'pp-runtime';
-                },
+                ...(renderer
+                  ? {
+                      entryFileNames: 'pp-page-[hash].js',
+                      assetFileNames: (asset) =>
+                        asset.names[0]?.endsWith('.css')
+                          ? 'pp-[hash].css'
+                          : 'assets/[name]-[hash][extname]',
+                    }
+                  : {}),
               },
             },
           }

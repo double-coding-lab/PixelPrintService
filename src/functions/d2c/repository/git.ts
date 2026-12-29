@@ -146,6 +146,26 @@ function importable(path: string) {
   );
 }
 
+/** Only offer refs accepted by the import path. Keep the head for a later consistency check. */
+function branchHeads(refs: string) {
+  const heads = refs.split('\n').flatMap((line) => {
+    const match = /^([a-f0-9]+)\trefs\/heads\/(.+)$/.exec(line);
+    return match && branch.safeParse(match[2]).success ? [{ branch: match[2], sha: match[1] }] : [];
+  });
+  if (!heads.length) throw fail('没有可导入的分支，请先向仓库推送代码');
+  return { heads, defaultBranch: refs.match(/^ref: refs\/heads\/(.+)\tHEAD/m)?.[1] };
+}
+
+/** Listing does not depend on the current branch still existing or having a valid tree. */
+export async function repositoryBranches(raw: Input) {
+  const input = connection.parse(raw);
+  return isolated(input, async (git) =>
+    branchHeads(
+      (await git(['ls-remote', '--symref', input.url, 'HEAD', 'refs/heads/*'])).toString(),
+    ),
+  );
+}
+
 /** Inspect one branch without checking out files or creating remote refs. */
 export async function repositorySources(raw: Input) {
   const input = connection.parse(raw);
@@ -153,12 +173,8 @@ export async function repositorySources(raw: Input) {
     const refs = (
       await git(['ls-remote', '--symref', input.url, 'HEAD', 'refs/heads/*'])
     ).toString();
-    const branches = refs.split('\n').flatMap((line) => {
-      const name = /^[a-f0-9]+\trefs\/heads\/(.+)$/.exec(line)?.[1];
-      return name && branch.safeParse(name).success ? [name] : [];
-    });
-    if (!branches.length) throw fail('没有可导入的分支，请先向仓库推送代码');
-    const defaultBranch = refs.match(/^ref: refs\/heads\/(.+)\tHEAD/m)?.[1];
+    const { heads, defaultBranch } = branchHeads(refs);
+    const branches = heads.map((head) => head.branch);
     const selected =
       input.branch ||
       (defaultBranch && branches.includes(defaultBranch) ? defaultBranch : branches[0]);
@@ -223,7 +239,7 @@ export async function repository(
     if (!empty) await git(['fetch', '--depth=1', '--no-tags', '--quiet', input.url, ref(source)]);
     const sha = (await git(empty ? ['mktree'] : ['rev-parse', 'FETCH_HEAD'])).toString().trim();
     if (delivery?.expected && sha !== delivery.expected)
-      throw fail('仓库分支已有新提交，请基于最新版本重新导入或推送至其他分支', 409);
+      throw fail('仓库分支已有新提交，请刷新远端，在最新会话中重新审阅', 409);
     const binding = { url: input.url, root: input.root, branch: source, sha };
     const tree = new Map<string, { mode: string; oid: string; size: number }>();
     for (const row of (await git(['ls-tree', '-rlz', sha])).toString().split('\0')) {

@@ -22,7 +22,12 @@ test('Figma CORS is limited to browser-authorized client operations without Cook
   t.after(() => app.close());
   registerIdentity(app);
   registerFigmaPluginCors(app);
+  const destinations = ['/api/d2c/teams', '/api/d2c/workspaces'];
+  for (const url of destinations) {
+    app.get(url, async (req) => ({ userId: (await req.getUser()).userId }));
+  }
   for (const url of [
+    ...destinations,
     '/api/d2c/workspaces/cli',
     '/api/d2c/workspaces/w/sessions',
     '/api/d2c/credentials/figma',
@@ -49,6 +54,15 @@ test('Figma CORS is limited to browser-authorized client operations without Cook
     'x-requested-with': 'PixelPrint',
     'sec-fetch-site': 'cross-site',
   };
+  for (const url of destinations) {
+    for (const method of ['GET', 'POST'] as const) {
+      const response = await app.inject({ method, url: url + '?page=1', headers });
+      assert.equal(response.headers['access-control-allow-origin'], 'null');
+      assert.equal(response.json().userId, 'plugin-user');
+      const denied = await app.inject({ method, url, headers: { origin: 'null' } });
+      assert.equal(denied.statusCode, 401);
+    }
+  }
   const preflight = await app.inject({
     method: 'OPTIONS',
     url: '/api/d2c/workspaces/w/sessions',

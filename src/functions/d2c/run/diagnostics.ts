@@ -32,6 +32,8 @@ const tools = new Set([
   'report_progress',
   'build_preview',
   'inspect_preview',
+  'read_browser_diagnostics',
+  'request_click_test',
 ]);
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
 type Step = {

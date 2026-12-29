@@ -112,3 +112,14 @@
 .repository-timeline > ol::-webkit-scrollbar {
   display: none;
 }
+
+.repo-snapshot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.repo-snapshot-form .repo-address .ant-select {
+  flex: 1;
+  min-width: 0;
+}

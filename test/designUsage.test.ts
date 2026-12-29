@@ -40,6 +40,7 @@ function fixture() {
     usage: Record<string, unknown> | null = null,
   ) {
     tables.D2cRun.push({
+      createdAt: new Date('2026-04-10T00:00:00Z'),
       id: tables.D2cRun.length + 1,
       sessionId,
       runId,
@@ -140,10 +141,42 @@ test('只读本人有权限的活跃会话，拒绝身份注入、跨人和删�
   assert.equal(response.json().data.totals.runCount, 3);
   assert.equal(response.json().data.totals.inputTokens, 3);
   assert.match(String(response.headers['cache-control']), /no-store/);
-  for (const query of ['?userId=someone', '?limit=999999', '?format=xlsx']) {
+  for (const query of [
+    '?userId=someone',
+    '?limit=999999',
+    '?format=xlsx',
+    '?from=2026-02-29',
+    '?to=2026-04-10T00:00Z',
+    '?from=2026-05-01&to=2026-04-01',
+    '?from=2026-04-01&from=2026-04-02',
+    '?group=shared',
+    '?format=csv&view=other',
+    '?view=tasks',
+  ]) {
     assert.equal((await app.inject(path + query)).statusCode, 422);
   }
+  const filtered = await app.inject(path + '?from=2026-04-10&to=2026-04-10');
+  assert.equal(filtered.json().data.tasks.length, 3);
+  assert.equal((await app.inject(path + '?to=2026-04-09')).json().data.tasks.length, 0);
+  const taskExport =
+    '?format=csv&view=tasks&from=2026-04-10&group=' + filtered.json().data.workspaces[0].reference;
+  const scoped = await app.inject(path + taskExport);
+  assert.match(scoped.body, /任务代号/);
+  assert.match(scoped.body, /自 2026-04-10 UTC/);
+  assert.equal(scoped.body.trim().split('\r\n').length, 3);
+  assert.doesNotMatch(scoped.body, /PRIVATE|reader|someone|figma|节点/i);
+  const sharedOnly = filtered
+    .json()
+    .data.workspaces.map((row: { reference: string }) => row.reference);
   f.tables.D2cTeamMember.length = 0;
+  const after = (await app.inject(path)).json().data;
+  const revoked = sharedOnly.find(
+    (id: string) => !after.workspaces.some((row: { reference: string }) => row.reference === id),
+  );
+  assert.ok(revoked);
+  const rechecked = await app.inject(path + '?format=csv&view=tasks&group=' + revoked);
+  assert.equal(rechecked.body.trim().split('\r\n').length, 2);
+  assert.doesNotMatch(rechecked.body, /T-[a-f0-9]{12}/);
   const csv = await app.inject(path + '?format=csv');
   assert.equal(csv.statusCode, 200);
   assert.match(String(csv.headers['content-type']), /text\/csv/);
@@ -180,4 +213,147 @@ test('有界窗口保留最近轮次并在导出中声明截断', async () => {
   assert.equal(report.totals.inputTokens, null);
   assert.equal(report.totals.taskCount, 1);
   assert.match(designUsageCsv(report), /最近 2000 轮/);
+});
+
+/** 构造单模型的逐轮计数。取消和未结束的请求均不进入模型分组。 */
+function sample(
+  completedRequests: number,
+  failedRequests: number,
+  firstChunkSamples: number,
+  firstChunkTotalMs: number,
+  hits: number,
+  misses: number,
+) {
+  const counters = {
+    completedRequests,
+    failedRequests,
+    firstChunkSamples,
+    firstChunkTotalMs,
+    firstChunkTimeouts: 0,
+    requestTimeouts: 0,
+    cacheReportedRequests: 1,
+    cacheHitTokens: hits,
+    cacheMissTokens: misses,
+  };
+  return {
+    ...usage(hits + misses, 3, hits, misses),
+    ...counters,
+    requests: completedRequests + failedRequests + 7,
+    interruptedRequests: 2,
+    pendingRequests: 5,
+    reportedRequests: completedRequests,
+    modelStats: [{ ...counters, source: 'user', model: 'test-model' }],
+  };
+}
+
+test('UTC 日期含首尾，跨日续跑保持任务代号；各维度明细与导出范围一致', async () => {
+  const f = fixture();
+  Object.assign(f.session('a', 'own'), { target: 'h5' });
+  Object.assign(f.session('b', 'shared'), { target: 'rn' });
+  Object.assign(f.tables.D2cWorkspace[0], { name: 'Test workspace' });
+  const dated = (day: string) =>
+    Object.assign(f.tables.D2cRun.at(-1)!, { createdAt: new Date(day) });
+  f.run('a', 'root', null, 'reader', sample(1, 0, 1, 50, 100, 0));
+  dated('2026-04-09T23:59:59.999Z');
+  f.run('a', 'left', 'root', 'reader', sample(1, 1, 1, 0, 10, 0));
+  dated('2026-04-10T00:00:00Z');
+  f.run('a', 'right', 'root', 'reader', sample(4, 0, 3, 400, 0, 90));
+  dated('2026-04-11T23:59:59.999Z').status = 'succeeded';
+  const other = sample(2, 1, 0, 0, 0, 5);
+  other.modelStats[0].source = 'platform';
+  f.run('b', 'other', null, 'reader', other);
+  dated('2026-04-11T13:00:00Z');
+  f.run('b', 'late', null, 'reader', sample(1, 0, 1, 0, 20, 10));
+  dated('2026-04-12T00:00:00Z');
+  const filter = { from: '2026-04-10', to: '2026-04-11' };
+  const report = await readDesignUsage(f.mysql, 'reader', filter);
+  assert.deepEqual(
+    report.daily.map((r) => [r.reference, r.inputTokens]),
+    [
+      ['2026-04-11', 95],
+      ['2026-04-10', 10],
+    ],
+  );
+  assert.equal(report.totals.runCount, 3);
+  assert.equal(report.totals.taskCount, 2);
+  assert.equal(report.totals.successRate, 7 / 9);
+  assert.equal(report.totals.averageFirstChunkMs, 100);
+  assert.equal(report.totals.firstChunkSamples, 4);
+  assert.equal(report.totals.cacheHitRate, 10 / 105);
+  assert.equal(report.channels.length, 2);
+  const personal = report.channels.find((row) => row.source === 'user')!;
+  assert.equal(personal.successRate, 5 / 6);
+  assert.equal(personal.firstChunkSamples, 4);
+  assert.equal(personal.averageFirstChunkMs, 100);
+  assert.equal(personal.cacheHitRate, 0.1);
+  assert.equal(report.channels.find((row) => row.source === 'platform')!.averageFirstChunkMs, null);
+  const task = report.tasks.find((row) => row.target === 'H5')!;
+  assert.equal(task.runCount, 2);
+  assert.equal(task.firstDay, filter.from);
+  assert.equal(task.lastDay, filter.to);
+  assert.equal(task.lastStatus, '成功');
+  assert.deepEqual(task.channels, [personal.reference]);
+  assert.equal(task.design, report.rows[0].reference);
+  assert.equal(
+    task.workspace,
+    report.workspaces.find((row) => row.displayName === 'Test workspace')!.reference,
+  );
+  assert.ok(
+    (await readDesignUsage(f.mysql, 'reader')).tasks.some(
+      (row) => row.reference === task.reference && row.runCount === 3,
+    ),
+  );
+  for (const group of [task.workspace, 'h5', personal.reference]) {
+    const drill = await readDesignUsage(f.mysql, 'reader', { ...filter, group });
+    assert.deepEqual(drill.tasks, [task]);
+    assert.equal(drill.totals.inputTokens, 100);
+    assert.ok(designUsageCsv(drill, 'tasks').includes(task.reference));
+  }
+  for (const group of ['2026-04-10', task.design]) {
+    const drill = await readDesignUsage(f.mysql, 'reader', { ...filter, group });
+    assert.equal(drill.totals.inputTokens, group === task.design ? 105 : 10);
+  }
+  for (const view of ['tasks', 'daily', 'workspaces', 'targets', 'channels'] as const) {
+    const csv = designUsageCsv(report, view);
+    assert.equal(
+      csv.trim().split('\r\n').length,
+      report[view].length + (view === 'channels' ? 1 : 2),
+    );
+    assert.match(csv, /2026-04-10 UTC · 至 2026-04-11 UTC/);
+    assert.doesNotMatch(csv, /test-model|Test workspace|PRIVATE|reader|figma/i);
+  }
+});
+
+test('缺失、旧版、异常与无完成请求保持未知，失败请求即使不报 Token 也进入成功率', async () => {
+  const f = fixture();
+  f.session('a', 'own');
+  f.run('a', 'old', null, 'reader', { ...sample(1, 0, 1, 12, 3, 0), trackingVersion: 0 });
+  f.run('a', 'cancelled', null, 'reader', {
+    trackingVersion: 1,
+    completedRequests: 0,
+    failedRequests: 0,
+    interruptedRequests: 5,
+    pendingRequests: 2,
+    firstChunkSamples: 1,
+    firstChunkTotalMs: 5,
+    modelStats: [{ ...sample(1, 0, 1, 1, 1, 0).modelStats[0], model: 'invalid model' }, null],
+  });
+  const report = await readDesignUsage(f.mysql, 'reader');
+  assert.equal(report.channels.length, 0);
+  assert.equal(report.totals.successRate, null);
+  assert.equal(report.totals.firstChunkSamples, 0);
+  assert.equal(report.totals.averageFirstChunkMs, null);
+  assert.equal(report.totals.cacheHitRate, null);
+  assert.equal(report.totals.inputTokens, null);
+  assert.equal(report.targets[0].displayName, '未知');
+  f.run('a', 'failed', null, 'reader', {
+    trackingVersion: 1,
+    completedRequests: 0,
+    failedRequests: 2,
+    reportedRequests: 0,
+  });
+  const failed = await readDesignUsage(f.mysql, 'reader');
+  assert.equal(failed.totals.successRate, 0);
+  assert.equal(failed.totals.inputTokens, null);
+  assert.equal(failed.tasks[0].successRate, 0);
 });

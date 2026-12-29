@@ -1,3 +1,4 @@
+import { browserChecks } from '@/shared/browserObservation';
 /** 仅从已脱敏的工具调用提取动作摘要，不公开源码正文、凭据或完整参数。 */
 export function describeToolActivity(item: Record<string, unknown>): string | undefined {
   if (item.type !== 'function_call' || typeof item.arguments !== 'string') return;
@@ -50,6 +51,16 @@ export function describeToolActivity(item: Record<string, unknown>): string | un
       return `准备切图：${value('slug')}`;
     case 'build_preview':
       return `编译当前页面：${value('entryPath') || '默认入口'}`;
+    case 'read_browser_diagnostics':
+      return '读取已附加的浏览器诊断';
+    case 'request_click_test': {
+      const ref = value('target');
+      const check = value('check');
+      if (/^[a-f0-9]{16}$/.test(ref) && Object.hasOwn(browserChecks, check)) {
+        return `建议验证「${browserChecks[check as keyof typeof browserChecks]}」 · ${ref}`;
+      }
+      return '点击建议无效';
+    }
     case 'inspect_preview':
       return `运行截图并检查：${value('entryPath') || '当前页面'}`;
     case 'check_rules':

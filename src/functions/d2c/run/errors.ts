@@ -145,7 +145,9 @@ export type FailureTool =
   | 'wait_subagents'
   | 'check_rules'
   | 'build_preview'
-  | 'inspect_preview';
+  | 'inspect_preview'
+  | 'read_browser_diagnostics'
+  | 'request_click_test';
 export type FailureCommand =
   | 'verify-token'
   | 'cache-check'
@@ -189,6 +191,8 @@ const contextSchema = z.object({
       'check_rules',
       'build_preview',
       'inspect_preview',
+      'read_browser_diagnostics',
+      'request_click_test',
     ])
     .optional(),
   command: z
