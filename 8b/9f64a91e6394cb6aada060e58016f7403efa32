@@ -1,0 +1,204 @@
+src/functions/d2c/run/errors.ts
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 1,39-40,156,171,466-467
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 215-218
+src/shared/failureDetails.ts
+  s_a4e26e740c8ebc::t_94d2c924e662b9 249,255
+src/shared/modelTimeout.ts
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 4-9,12-14,24-27,32-42
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 1-3,10-11,15-23,28-31,43
+src/functions/d2c/session/forkHistory.ts
+  s_a4e26e740c8ebc::t_94d2c924e662b9 4,55,57-67,70,73
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 1-3,5-37,39-45,48-54,68-69,71-72,74-95
+src/functions/d2c/run/agent/modelRetry.ts
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 55-56
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 53-54
+src/functions/d2c/session.ts
+  s_a4e26e740c8ebc::t_8c25d92b0ed78b 39-42,102,409,444,453,561,572,594
+web/src/workspace/DiagnosticsPanel.tsx
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 1,51,55-57,101-102,348-354
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 50,52-54,58-100,355-356
+web/src/workspace/executionDiagnostics.ts
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 1
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 7-11
+src/functions/d2c/credential/modelRoutes.ts
+  s_a4e26e740c8ebc::t_8c25d92b0ed78b 3,14-15,22,34-36,38-39
+  s_a4e26e740c8ebc::t_7e32f13eb8fcca 37
+test/sessionBranchesBrowser.test.ts
+  s_a4e26e740c8ebc::t_720a3ea139d77d 157-161,163,556
+shared/executionDiagnostics.d.ts
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 9
+test/previewLocalRecovery.test.ts
+  s_a4e26e740c8ebc::t_a48a4ea6e594ed 31,56,468,470-472,475-476,488-489,492,494,497-498,500-503,505,508,515-516,518,521,523-525,528,532,534,536,539-540,543-544,546,555-556,568,570-572,574,580,583-584
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 32,45,85-97,469,473-474,477-487,490-491,493,495-496,499,504,506-507,509-514,517,519-520,522,526-527,529-531,533,535,537-538,541-542,545,547-554,564-567,569,573,575-579,581-582
+  s_a4e26e740c8ebc::t_1645afed69bb88 587-605
+src/functions/d2c/session/service.ts
+  s_a4e26e740c8ebc::t_94d2c924e662b9 758-759,768
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 1,59-62,746-748
+  s_a4e26e740c8ebc::t_7e32f13eb8fcca 2-5,7,389,478,515-538,550,618-627,638
+web/src/workspace/roundProjection.ts
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 40,55-58,60
+src/functions/d2c/edit/service.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 284-293,383-388,438,460,484,492-500
+  s_a4e26e740c8ebc::t_5ca4d6427698dc 23,109,276-279,294,304,382
+src/functions/d2c/run/agent/model.ts
+  s_a4e26e740c8ebc::t_1fde216d64adbb 165,189
+  s_a4e26e740c8ebc::t_ac0b7feb0f13cd 1-3,16-17,30-31,87-91,97-100,108-109,112-115,120-121,125-127,146-159,164,166-170,190-204,258,304-307,332-333
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 92-96,101-107,116-119,122-124,128-145,160-163,171-188
+src/functions/d2c/session/messages.ts
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 571-573
+  s_a4e26e740c8ebc::t_7e32f13eb8fcca 1,25-28,30,79,197,213-218,408-423
+src/functions/d2c/credential/modelOptions.ts
+  s_a4e26e740c8ebc::t_7e32f13eb8fcca 29-37
+  s_a4e26e740c8ebc::t_8c25d92b0ed78b 1-9,11-28,38-105,107-113
+src/functions/d2c/run/diagnostics.ts
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 1-2,260,515
+  s_a4e26e740c8ebc::t_1fde216d64adbb 113,119,525,548
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 114-118
+src/functions/d2c/run/persistence.ts
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 14,56
+web/src/workspace/api.ts
+  s_a4e26e740c8ebc::t_482668a7f25ddd 5,33-37,66,70-71
+src/functions/d2c/run/agent/usage.ts
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 24,29-31,59-62,74-85,92-95,98-99
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 2-23,25-28,32-33,58,63-73,86-88,91,96-97,100-102
+src/functions/d2c/preview.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 30
+test/modelTimeoutStats.test.ts
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 13-16,28-38,45-52,55-58,62-66,73-179,183-187,192-206,214-219,221-232,234-247,249-254,258,261-286
+  s_a4e26e740c8ebc::t_49439d4a05fb99 3-12,17-19,21-27,39-44,53-54,59-61,67-72,180-182,188-191,207-213,220,233,248,255-257,259-260,307
+  s_a4e26e740c8ebc::t_1fde216d64adbb 20
+test/previewMissingImages.test.ts
+  s_a4e26e740c8ebc::t_720a3ea139d77d 278-281
+test/contentPreview.test.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 125-134,161-172,675,679,688-692,694-696,698-712,714-720
+  s_a4e26e740c8ebc::t_a48a4ea6e594ed 14,61,91-92,98,122-124,674,676-678,680-687,693,697,713,721
+test/sessionDraftBrowser.test.ts
+  s_a4e26e740c8ebc::t_720a3ea139d77d 89-93,95,115-117,126,129,149-153,156-157,204-207,229,237-240,250-266,270-273,296,316,362,371
+web/src/workspace/FailureNotice.tsx
+  s_a4e26e740c8ebc::t_94d2c924e662b9 17-21
+  s_a4e26e740c8ebc::t_482668a7f25ddd 2-3,8-10,12-13,15-16,22-28,50-53
+src/functions/d2c/preview/service.ts
+  s_a4e26e740c8ebc::t_e9129b5a18e48a 30-31,46-47,60-62,68-82,85-87,98-103,110-111,144-146,422,463,473,482-486,517,520,522,526,531-532,540,555,559,573,609,613-614,846-847,873,1212,1271-1273,1279,1283,1286,1288,1291-1292,1299,1301,1306-1317,1356,1375-1377,1381,1385,1419-1420,1434,1465
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 63-67,83-84,88-97,423-430,542-552,802-807,825-836,874-879,1287,1289-1290,1303-1305,1366-1374,1436-1440
+test/sessionLivePreview.test.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 389-430
+test/forkHistoryDisplay.test.ts
+  s_a4e26e740c8ebc::t_94d2c924e662b9 53,94,115-116,118-123
+  s_a4e26e740c8ebc::t_4684446dd15962 1-24,26-47,49-52,54-62,64-78,80-84,86,89-93,95,97-104,106-112,114,124
+web/src/workspace/sessionPreview.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 149-163,219-224
+web/src/workspace/types.ts
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 200
+test/figmaCredentialShortcut.test.ts
+  s_a4e26e740c8ebc::t_94d2c924e662b9 27-28,30-32,34
+  s_a4e26e740c8ebc::t_720a3ea139d77d 82-183
+web/src/workspace/SessionPanel.tsx
+  s_a4e26e740c8ebc::t_482668a7f25ddd 10,100,132,142,215,227,239,288,299,374,380,383-390,397,1091-1097
+  s_a4e26e740c8ebc::t_720a3ea139d77d 424-430
+src/functions/d2c/run/agent/modelActivity.ts
+  s_a4e26e740c8ebc::t_ac0b7feb0f13cd 1,17,23-28,37-42,51-60,63-64,77-78,120-122,132-138,224,286,301
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 29-36,43-50,61-62,131,180,183-184,216-218
+  s_a4e26e740c8ebc::t_ac0423e0cd8984 177,185,187
+web/src/workspace/WorkspacePanel.tsx
+  s_a4e26e740c8ebc::t_482668a7f25ddd 20,70,72,76,223-226,229,241,260,263,480,504-508,524-525,551-558
+src/functions/d2c/sharing/fork.ts
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 28,402,414,428,450,472,548
+src/config/d2c.ts
+  s_a4e26e740c8ebc::t_17bd4696bc2b5f 1,70-71,90,143-146
+web/src/workspace/ConversationRound.tsx
+  s_a4e26e740c8ebc::t_8c9e06042ae6c0 143-145,177
+web/src/workspace/timeline.ts
+  s_a4e26e740c8ebc::t_482668a7f25ddd 144
+src/hooks/http/figmaPluginCors.ts
+  s_a4e26e740c8ebc::t_8c25d92b0ed78b 16
+test/sharedCompiler.test.ts
+  s_a4e26e740c8ebc::t_0c072c948ff3f1 1-3,10-11,16,21,25-28,30-33,43-44,46,52-53,65,68-70,82,85,88,92-95,99-100,102,104-106,111-112,125
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 5-9,12-15,17-20,22-24,29,34-42,45,47-51,54-64,66-67,71-81,83-84,86-87,89-91,96-98,101,103,107-110
+  s_a4e26e740c8ebc::t_1645afed69bb88 113-124,126-156
+src/shared/modelStats.ts
+  s_a4e26e740c8ebc::t_b4f4e2aef6a3a3 1-6,29-38,44-45
+  s_a4e26e740c8ebc::t_15bdafc1dda0e5 7-28,39-43
+src/functions/d2c/preview/runtime.ts
+  s_a4e26e740c8ebc::t_5ca4d6427698dc 8-10,37-39,55-59,99-100,136-143
+src/functions/d2c/preview/sharedCompiler.ts
+  s_a4e26e740c8ebc::t_2d46bba3bfc3a0 7-11,21-33,38,48-50,52,68-73
+  s_a4e26e740c8ebc::t_5ca4d6427698dc 1-6,12-20,34-37,39-47,51,53-67,74-104
+.Knowledge/.last-sync.json
+  s_a4e26e740c8ebc::t_12ff683df78128 2-3
+.Knowledge/index.md
+  s_a4e26e740c8ebc::t_d43121d99d94ec 45-49,52,93
+.Knowledge/matchers/m-community-cli.json
+  s_a4e26e740c8ebc::t_5d7f8c368f8b11 6-7
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_a4e26e740c8ebc::t_2c23105db92cbf 6-8
+.Knowledge/matchers/m-d2c-session-plaza.json
+  s_a4e26e740c8ebc::t_087801163142a8 6-7
+.Knowledge/matchers/m-d2c-team-collaboration.json
+  s_a4e26e740c8ebc::t_6f01c67b88768c 6-7
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_a4e26e740c8ebc::t_47b52e331b8f10 6-8
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_a4e26e740c8ebc::t_31f8ba7b338ec6 6-8
+.Knowledge/matchers/m-project-config.json
+  s_a4e26e740c8ebc::t_f382fac5e9cdc5 6-8
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_a4e26e740c8ebc::t_99913b2936de4d 85-89
+.Knowledge/stock-docs/community-cli_终稿.md
+  s_a4e26e740c8ebc::t_f5cfabe60ed39b 35-38
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_3c021261fc33d4 161-165
+.Knowledge/stock-docs/d2c-team-collaboration.md
+  s_a4e26e740c8ebc::t_2561712ac3f83c 87-90
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_63f0ef9070bb42 202-207
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_72155396b8ce8c 317-321
+.Knowledge/stock-docs/project-config.md
+  s_a4e26e740c8ebc::t_c206257e4a4eb5 49,57,70-75
+.Knowledge/topics/community-cli.md
+  s_a4e26e740c8ebc::t_2b0d9bf2c6929a 3,54,59-62
+.Knowledge/topics/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_b8d8a87525554e 3,262-266
+.Knowledge/topics/d2c-session-plaza.md
+  s_a4e26e740c8ebc::t_d881bdc18292f2 3,168-172
+.Knowledge/topics/d2c-team-collaboration.md
+  s_a4e26e740c8ebc::t_b3c2bccef1fb9d 3,56,105-108
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_a4e26e740c8ebc::t_318fccd7a25e3b 3,251-256
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_a11a5cae933622 3,489-493
+.Knowledge/topics/project-config.md
+  s_a4e26e740c8ebc::t_d665420d4bede7 3,43,53,78-83
+packages/figma-plugin/README.md
+  s_a4e26e740c8ebc::t_95f2ecc76eef84 25,35
+packages/figma-plugin/src/core/client.mjs
+  s_a4e26e740c8ebc::t_2c388793d17a1c 147,150-160,162-163,168,177-180,196
+packages/figma-plugin/src/ui/app.mjs
+  s_a4e26e740c8ebc::t_b61af380ef4eac 31-32,67,70-81,84,145,173,202,225-230
+packages/figma-plugin/src/ui/index.html
+  s_a4e26e740c8ebc::t_52d04792bb8b89 45,55
+packages/figma-plugin/test/client.test.mjs
+  s_a4e26e740c8ebc::t_f2cfe9aabdc90e 62-68,80,87,105-111,158-167
+packages/figma-plugin/test/ui.browser.test.mjs
+  s_a4e26e740c8ebc::t_cd6e50c3c7b305 74-80,88,134-138
+preview-browser/capture.mjs
+  s_a4e26e740c8ebc::t_6936094a6eca81 5,149-158,712-720,732
+preview-browser/layout.mjs
+  s_a4e26e740c8ebc::t_fcb19a2eb25f06 272-411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "8b9f64a91e6394cb6aada060e58016f7403efa32",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
