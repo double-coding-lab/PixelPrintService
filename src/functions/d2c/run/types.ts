@@ -67,6 +67,8 @@ export type SliceDesign = {
 
 /** 文件与脚本能力由执行器提供，执行内核不持有数据库连接或 Figma 凭据。 */
 export interface GenerationTools {
+  /** 由主 Agent 导入用户指定的动画；工具回执只包含定位与数量。 */
+  importLottie?(source: { url?: string; path?: string; name?: string }): Promise<string>;
   /** 平台子任务记录委派时目标，后续变化不能静默替换正在处理的设计稿。 */
   figmaTarget?(): Promise<string | undefined>;
   /** 服务端固定输入摘要，用于子任务恢复失效判断，不注册为模型工具。 */

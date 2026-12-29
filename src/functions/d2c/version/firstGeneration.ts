@@ -1,3 +1,5 @@
+import { isLottieModulePath } from '../../../shared/lottieModule';
+
 // Reserved server request ID. Manual version IDs cannot contain a colon.
 export const FIRST_GENERATION_REQUEST_ID = 'auto:first-generation:v1';
 
@@ -5,7 +7,12 @@ const pageSource = /\.(?:[cm]?[jt]sx?|html|vue|svelte)$/i;
 export const FIRST_GENERATION_SOURCE = 'auto:first-generation:source';
 
 export function isPageSource(path: unknown) {
-  return typeof path === 'string' && pageSource.test(path) && !/\.d\.[cm]?ts$/i.test(path);
+  return (
+    typeof path === 'string' &&
+    pageSource.test(path) &&
+    !isLottieModulePath(path) &&
+    !/\.d\.[cm]?ts$/i.test(path)
+  );
 }
 
 /** 已有作品只在有本系统记录的首次生成写入后，才可作为未完成生成继续交付。 */

@@ -1,6 +1,7 @@
 import { AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { createMiddleware } from 'langchain';
 import { z } from 'zod';
+import { lottieImportReceipt } from './lottieReceipt';
 import { confirmedWrite } from './context';
 import { readToolFeedback } from '../toolFeedback';
 
@@ -53,6 +54,13 @@ function consume(current: InspectionState, source: AIMessage, results: ToolMessa
         { entryPath: call.args.entryPath },
       );
     }
+    const replacedAnimation = lottieImportReceipt(call.name, result)?.invalidates;
+    if (replacedAnimation) {
+      for (const scope of Object.values(current.scopes)) {
+        scope.dirty = true;
+        scope.mutations = Math.min(3, scope.mutations + 1);
+      }
+    }
     if (call.name === 'inspect_preview') {
       attempted = true;
       current.dirty = false;
@@ -73,11 +81,12 @@ function consume(current: InspectionState, source: AIMessage, results: ToolMessa
         // 未知结果不能证明已有可比较截图。
       }
     } else if (
-      ['write_file', 'edit_file'].includes(call.name) &&
-      typeof call.args.path === 'string' &&
-      /\.(?:[jt]sx?|s?css|sass)$/.test(call.args.path) &&
-      confirmedWrite(result, call.name, call.args.path) &&
-      !readToolFeedback(result.content)
+      replacedAnimation ||
+      (['write_file', 'edit_file'].includes(call.name) &&
+        typeof call.args.path === 'string' &&
+        /\.(?:[jt]sx?|s?css|sass)$/.test(call.args.path) &&
+        confirmedWrite(result, call.name, call.args.path) &&
+        !readToolFeedback(result.content))
     ) {
       current.dirty = true;
       current.mutations = Math.min(3, current.mutations + 1);

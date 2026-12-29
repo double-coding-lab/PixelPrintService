@@ -44,6 +44,8 @@ export function describeToolActivity(item: Record<string, unknown>): string | un
       return args.resource === true
         ? `列出固定资源：${value('path') || '/resources/'}`
         : '列出当前会话文件';
+    case 'import_lottie':
+      return '导入 Lottie 动画并归档图片';
     case 'prepare_slices':
       return `准备切图：${value('slug')}`;
     case 'build_preview':

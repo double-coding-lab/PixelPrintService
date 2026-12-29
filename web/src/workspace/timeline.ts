@@ -153,6 +153,7 @@ export function getEventFailure(entry: TimelineEntry) {
       ? errorId
       : undefined,
     tool: [
+      'import_lottie',
       'prepare_slices',
       'list_files',
       'read_file',

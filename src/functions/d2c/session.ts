@@ -1,3 +1,4 @@
+import lottieRoutes from './lottie/routes';
 import { startCheckpointCleanup } from './session/checkpointCleanupQueue';
 import { startProcessRetention } from './session/processRetention';
 import { createDeletedSessionDraftCleaner } from './session/deletedConversationCleanup';
@@ -5,7 +6,7 @@ import { registerRepository } from './repository/routes';
 import { recentHistory } from './session/recent';
 import { createRedisCommand } from './edit/store';
 import { defaultFontFaces } from '@/config/fontFaces';
-import { imageVariantsFor } from '@/hooks/tools/imageVariants';
+import { createImageFileClient, imageVariantsFor } from '@/hooks/tools/imageVariants';
 import { createMessageQueueService } from './session/queue';
 import { recordPreviewUpdate } from './preview/events';
 import attachmentRoutes from './attachments';
@@ -266,6 +267,11 @@ export default async function sessionRoutes(
   });
   registerRepository(app, service, readConfig);
   app.register(fileRoutes, { service: files });
+  app.register(lottieRoutes, {
+    files,
+    storage: () => createImageFileClient(app, readConfig, 'pro'),
+    uploadLimit: () => readConfig().d2c.limits.uploadBytes,
+  });
   /** 临时编辑副本继承当前会话鉴权；保存副本与应用回原文件是两个独立接口。 */
   app.register(editRoutes, { service: () => app.getEditService(notifications.publish) });
   let attachments: Promise<AttachmentService> | undefined;

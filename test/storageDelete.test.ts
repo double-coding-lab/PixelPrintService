@@ -64,6 +64,17 @@ test('local: 实际删除临时文件，重复删除及不存在的父目录均�
   await assert.rejects(lstat(path.join(local.directory, 'missing')), { code: 'ENOENT' });
 });
 
+test('local: Lottie 永久 JSON 拒绝物理删除，已归档内容可回读', async () => {
+  const client = createStorageFileClient(runtime);
+  const object = await client.uploadFile({
+    content: Buffer.from('{}'),
+    fileName: 'lottie-permanent/animation.json',
+    contentType: 'application/json',
+  });
+  await assert.rejects(client.deleteFile!(object), reason('INVALID_INPUT'));
+  assert.equal(await readFile(path.join(local.directory, object.fileName), 'utf8'), '{}');
+});
+
 test('local: 拒绝任意URL、目录穿越、其他provider/bucket和非法元数据，不影响原文件', async () => {
   const client = createStorageFileClient(runtime);
   const object = await client.uploadFile({ ...input, fileName: 'safe/keep.zip' });

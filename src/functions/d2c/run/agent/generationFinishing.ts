@@ -7,6 +7,7 @@ import {
   type BaseMessage,
 } from '@langchain/core/messages';
 import { z } from 'zod';
+import { lottieImportReceipt } from './lottieReceipt';
 import { readToolFeedback } from '../toolFeedback';
 
 const correctableTools = new Set([
@@ -20,6 +21,7 @@ const correctableTools = new Set([
   'build_preview',
   'figma',
   'prepare_slices',
+  'import_lottie',
 ]);
 const names = z.array(z.string().min(1)).min(1);
 // H5/RN makeReport 的真实字段；全跳过、部分跳过及有警告均不提供收尾依据。
@@ -140,17 +142,18 @@ export function generationFinishingEvidence(
       source.invalid_tool_calls?.length
     )
       return;
-    const calls = source.tool_calls ?? [];
-    if (!calls.length) return;
+    const batch = source.tool_calls ?? [];
+    const calls: typeof batch = [];
+    if (!batch.length) return;
     const results = new Map<string, ToolMessage>();
     while (ToolMessage.isInstance(messages[index + 1])) {
       const result = messages[++index] as ToolMessage;
       if (ToolMessageChunk.isInstance(result)) return;
       results.set(result.tool_call_id, result);
     }
-    if (results.size !== calls.length) return;
+    if (results.size !== batch.length) return;
     let correctedFailure = false;
-    for (const call of calls) {
+    for (const call of batch) {
       const result = call.id && results.get(call.id);
       if (
         !result ||
@@ -166,6 +169,9 @@ export function generationFinishingEvidence(
         value?.error !== undefined
       )
         return;
+      const receipt = lottieImportReceipt(call.name, result);
+      if (receipt && !receipt.invalidates) continue;
+      calls.push(call);
       const feedback = readToolFeedback(result.content);
       if (feedback) {
         // 只有工具合同明确未执行副作用的参数纠错或真实规则失败可以重建证据。
@@ -186,6 +192,7 @@ export function generationFinishingEvidence(
       )
         return;
     }
+    if (!calls.length) continue;
     if (correctedFailure) {
       directory = undefined;
       capture = undefined;

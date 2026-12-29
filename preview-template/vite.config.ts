@@ -1,3 +1,4 @@
+import { previewLottie } from './container/lottie.mjs';
 import { fileURLToPath } from 'node:url';
 import { statSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
@@ -20,7 +21,12 @@ const rpx = createPreviewRpxCompatibility(previewConfig.target, aliasRoot);
 export default defineConfig({
   root,
   base: './',
-  plugins: [createPreviewRnAssets(previewConfig.target, root, aliasRoot), rpx.plugin, react()],
+  plugins: [
+    previewLottie(previewConfig.target),
+    createPreviewRnAssets(previewConfig.target, root, aliasRoot),
+    rpx.plugin,
+    react(),
+  ],
   css: {
     postcss: {
       plugins: createPreviewPostcssPlugins(

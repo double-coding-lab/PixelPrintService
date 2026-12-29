@@ -3,6 +3,7 @@ import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { createMiddleware } from 'langchain';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { lottieImportReceipt } from './lottieReceipt';
 import { confirmedWrite } from './context';
 import { previewInspectionOptionsSchema } from '../../preview/interaction';
 import { readToolFeedback } from '../toolFeedback';
@@ -92,6 +93,7 @@ function confirmedSourceChange(
   call: { name: string; args: Record<string, unknown> },
   result: ToolMessage,
 ) {
+  if (call.name === 'import_lottie') return !!lottieImportReceipt(call.name, result)?.invalidates;
   return (
     isInteractionSourceWrite(call) &&
     (call.name === 'delete_file'
@@ -137,6 +139,10 @@ function progressKeys(
       // 初次探索也可能读取非 JSON 资料。
     }
     return keys;
+  }
+  if (call.name === 'import_lottie') {
+    const receipt = lottieImportReceipt(call.name, result);
+    return receipt?.invalidates ? [key(receipt.path, receipt.archiveUrl)] : [];
   }
   if (!confirmedSourceChange(call, result)) return [];
   if (call.name === 'delete_file') return [key(path, 'deleted')];

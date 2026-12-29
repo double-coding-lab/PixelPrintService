@@ -31,6 +31,7 @@ const categories = new Set<DiagnosticErrorCategory>([
   'rule',
 ]);
 const tools = new Set([
+  'import_lottie',
   'prepare_slices',
   'list_files',
   'report_progress',

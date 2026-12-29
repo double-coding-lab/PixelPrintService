@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
+import { generationOrigin, isPageSource } from '../src/functions/d2c/version/firstGeneration';
 import { inspectGenerationDelivery } from '../src/functions/d2c/run/delivery';
 
 /** 使用与稳定文件一致的摘要，检查只解析文本，不运行生成代码。 */
@@ -102,6 +103,36 @@ test('只有 H5 禁止页面依赖区块，组合模式仍检查缺少的组件'
   assert.deepEqual(
     inspectGenerationDelivery([...files.slice(1), sheet], false, new Set([sheet.path]), true)
       .problems,
+    [],
+  );
+});
+
+test('导入动画不算首次生成页面，交付时可从页面引用动画模块', () => {
+  const animation = file('lottie/庆祝.js', 'export default {layers: []};');
+  assert.equal(
+    generationOrigin(
+      [{ ...animation, kind: 'source' }],
+      [{ kind: 'file_changed', displayPayload: { path: animation.path } }],
+    ),
+    'empty',
+  );
+  assert.equal(isPageSource('pages/ch.js'), true);
+  assert.equal(isPageSource('lottie/scene.jsx'), true);
+  assert.match(
+    inspectGenerationDelivery([animation], true, new Set()).problems.join(),
+    /尚未保存页面源码/,
+  );
+  const block = file('pages/home/blocks/card/index.jsx', 'export default () => null;');
+  assert.match(
+    inspectGenerationDelivery([animation, block], true, new Set(), true).problems.join(),
+    /只保存了区块/,
+  );
+  const entry = file(
+    'pages/home/index.jsx',
+    "import data from '../../lottie/庆祝'; export default () => data.layers.length;",
+  );
+  assert.deepEqual(
+    inspectGenerationDelivery([entry, animation], true, new Set(), true).problems,
     [],
   );
 });

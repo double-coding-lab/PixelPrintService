@@ -42,6 +42,7 @@ import {
 import { createGenerationInstructions } from './instructions';
 import { createRunLeases, type RunLease } from './leases';
 import { createRunPersistence } from './persistence';
+import { prepareLottieModule } from '../lottie/import';
 import { createGenerationTools } from './tools';
 import { restoreExecutionWorkspace } from './workspace';
 import { regenerateDesignReferenceCommand } from '../../../shared/designReferenceCommand';
@@ -375,6 +376,11 @@ export async function executeGenerationRun(input: {
     feedback = editing ? (snapshot.learningFeedback ?? editText).slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
+        prepareLottie: (source) =>
+          prepareLottieModule(source, input.binary, {
+            signal,
+            maxBytes: config.d2c.limits.uploadBytes,
+          }),
         sliceBindings,
         sliceIssues: () =>
           preview?.hasSliceIssues(sliceBindings) ??

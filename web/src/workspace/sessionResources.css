@@ -1,4 +1,9 @@
 .session-resource-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 8px 12px;
   border-bottom: 1px solid #e6eaf1;
 }

@@ -365,6 +365,20 @@ export async function runAgent(input: AgentRunInput): Promise<{
     throw new Error('DEEP_CHECKPOINTER_REQUIRED');
   /** 替换框架默认文件工具；所有读写仍经过现有路径、修订和持久化能力。 */
   const coreTools = [
+    ...(!input.specialist && input.tools.importLottie
+      ? [
+          tool((source) => track(input.tools.importLottie!(source)), {
+            name: 'import_lottie',
+            description:
+              '导入用户指定的 Lottie 动画。url 与 path 二选一：HTTP(S) 动画地址或当前会话已有的 JSON、JS、ZIP 文件路径。提取内嵌图片、永久归档并返回本地 JS 路径和远程 JSON 地址。不要将 Base64 抄入工具参数。已导入的模块直接复用。仅在用户指定的位置接入项目播放器，通过相对路径从本地 JS 引入动画，沿用业务播放器。H5 可将 animationData 传给 lottie-web；原生播放器无法直接加载远程位图时，从同一模块导入 loadLottieForNative，用 await loadLottieForNative(animation) 的返回值作为 source；纯矢量直接传 animation。',
+            schema: z.object({
+              url: z.string().min(1).max(2048).optional(),
+              path: z.string().min(1).max(512).optional(),
+              name: z.string().min(1).max(80).optional(),
+            }),
+          }),
+        ]
+      : []),
     ...(input.specialist && input.reportProgress
       ? [
           tool(

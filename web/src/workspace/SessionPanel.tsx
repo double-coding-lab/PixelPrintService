@@ -1297,6 +1297,18 @@ export default function SessionPanel({
             }
           >
             <FilesPanel
+              onLottieImported={() => setPreviewRevision((v) => v + 1)}
+              onLottieDraft={
+                !waiting && !sending && !controlling && !queue.pending
+                  ? (instruction) => {
+                      const next = [prompt, instruction].filter(Boolean).join('\n\n');
+                      if (new TextEncoder().encode(next).length > 65536) {
+                        throw new Error('加入使用位置后将超过 64 KiB，请先缩短对话草稿。');
+                      }
+                      setPrompt(next);
+                    }
+                  : undefined
+              }
               onAttachDiagnostics={
                 !waiting && !sending && !controlling && !queue.pending
                   ? (report) => {

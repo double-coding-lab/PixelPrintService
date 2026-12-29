@@ -207,6 +207,26 @@ export function createFileService(
   }
 
   return {
+    /** 导入外部资源前先核对写权、活动轮次和修订；网络请求不持有数据库锁。 */
+    async prepareImport(actor: string, sessionId: string, path: string, expectedRevision: number) {
+      requireRevision(expectedRevision);
+      sourcePath(path);
+      return mysql.transaction(async (transaction) => {
+        const { session } = await ownedSession(mysql, actor, sessionId, transaction);
+        await editable(session, transaction);
+        if (session.fileRevision !== expectedRevision)
+          throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请刷新后重新导入');
+        const prior = await files.findOne({
+          where: { sessionId, pathHash: hash(path) },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!prior) return null;
+        if (prior.path !== path || prior.kind !== 'source' || prior.objectLocator !== null)
+          throw new SessionError(409, 'FILE_NOT_EDITABLE', '同名文件无法替换');
+        return { fileId: prior.fileId!, revision: prior.revision };
+      });
+    },
     /** 文件树返回产物直链，不携带正文或完整对象定位。 */
     async list(
       userId: string,
@@ -365,6 +385,7 @@ export function createFileService(
       fileId: string,
       baseRevision: number,
       content: string,
+      expectedFileRevision?: number,
     ) {
       const data = text(content, limits().textFileBytes);
       await ownedSession(mysql, userId, sessionId);
@@ -373,6 +394,8 @@ export function createFileService(
       return mysql.transaction(async (transaction) => {
         const { session } = await ownedSession(mysql, userId, sessionId, transaction);
         await editable(session, transaction);
+        if (expectedFileRevision !== undefined && expectedFileRevision !== session.fileRevision)
+          throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请刷新后重新导入');
         const file = await fileFor(sessionId, fileId, transaction);
         await editableFile(file, baseRevision);
         await file.update({ ...data, ...storage, revision: baseRevision + 1 }, { transaction });

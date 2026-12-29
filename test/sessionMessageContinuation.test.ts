@@ -437,3 +437,24 @@ test('an installed freeze hook returning no valid anchor rejects input atomicall
   await f.messages.enqueue('employee-a', f.id, input('legacy-without-hook'));
   assert.equal(f.tables.D2cTimeline[0].sdkItem.branchBaseline, undefined);
 });
+
+test('中断的动画导入补记未知结果，恢复模型可识别工具名且不重放写入', async () => {
+  const f = await fixture();
+  interrupted(f);
+  const pending = f.tables.D2cTimeline.find((row) => row.toolCallId === 'unfinished')!;
+  pending.sdkItem.name = 'import_lottie';
+  pending.sdkItem.arguments = JSON.stringify({ path: 'animation.json' });
+  pending.displayPayload.name = 'import_lottie';
+  const files = structuredClone(f.tables.D2cFile);
+  await f.messages.enqueue('employee-a', f.id, input('next'));
+  const recovered = f.tables.D2cTimeline.filter((row) => row.displayPayload?.recovered);
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].sdkItem.name, 'import_lottie');
+  const history = storedHistoryToMessages(replayHistory(f.tables.D2cTimeline as never));
+  const output = history.find(
+    (message) => message.type === 'tool' && message.name === 'import_lottie',
+  );
+  assert.ok(output);
+  assert.equal(JSON.parse(output.text).outcome, 'unknown');
+  assert.deepEqual(f.tables.D2cFile, files);
+});

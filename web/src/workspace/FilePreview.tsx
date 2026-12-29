@@ -1,3 +1,4 @@
+import { lottieArchiveLink } from '../../../src/shared/lottieModule';
 import PandaLoading from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
@@ -42,6 +43,7 @@ export default function FilePreview({
       : current?.url
     : null;
   const display = useDisplayImage(image, apiRoot ? undefined : current?.webpUrl, reload);
+  const archiveLink = file && file.fileId === fileId && lottieArchiveLink(file.path, file.content);
   const binary = !!current && ['asset', 'attachment'].includes(current.kind);
   useEffect(() => {
     const controller = new AbortController();
@@ -134,6 +136,17 @@ export default function FilePreview({
       </div>
       <p className="file-preview-hint">
         {imageFile ? dimensions : ''}
+        {archiveLink && (
+          <a
+            className="file-direct-link"
+            href={archiveLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerPolicy="no-referrer"
+          >
+            打开动画 JSON
+          </a>
+        )}
         {current?.url && (
           <a
             className="file-direct-link"

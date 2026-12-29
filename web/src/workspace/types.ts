@@ -160,6 +160,7 @@ export type RunFailure = {
   message: string;
   suggestion: string;
   tool?:
+    | 'import_lottie'
     | 'prepare_slices'
     | 'list_files'
     | 'read_file'

@@ -1,0 +1,48 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import responseData from '@/common/response';
+import type { FileService } from '../files/service';
+import { lottieBodyLimit, lottieRequest, lottieSourcePath, prepareLottieModule } from './import';
+
+type Options = {
+  files: FileService;
+  storage: () => Parameters<typeof prepareLottieModule>[1];
+  uploadLimit: () => number;
+};
+
+/** 与普通会话文件路由共享登录、同源和隐私保护，网络和持久上传均在短事务之外。 */
+export default async function lottieRoutes(app: FastifyInstance, options: Options) {
+  app.post(
+    '/sessions/:id/lottie-import',
+    { bodyLimit: lottieBodyLimit, config: { privatePayload: true } },
+    async (request) => {
+      const { id } = z.object({ id: z.string().min(1).max(64) }).parse(request.params);
+      const { expectedRevision, ...input } = lottieRequest.parse(request.body);
+      const actor = (await request.getUser()).userId;
+      const path = lottieSourcePath(input);
+      const existing = await options.files.prepareImport(actor, id, path, expectedRevision);
+      const { moduleSource, imageCount, archiveUrl } = await prepareLottieModule(
+        input,
+        options.storage(),
+        { maxBytes: options.uploadLimit() },
+      );
+      const result = existing
+        ? await options.files.update(
+            actor,
+            id,
+            existing.fileId,
+            existing.revision,
+            moduleSource,
+            expectedRevision,
+          )
+        : await options.files.create(actor, id, {
+            path,
+            content: moduleSource,
+            baseFileRevision: expectedRevision,
+          });
+      return responseData.success({
+        data: { path, imageCount, archiveUrl, fileRevision: result.fileRevision },
+      });
+    },
+  );
+}

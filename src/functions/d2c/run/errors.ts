@@ -131,6 +131,7 @@ export function subagentLimitFailureCode(code: unknown) {
 
 export type FailureStage = 'prepare' | 'model' | 'tool' | 'validation' | 'storage' | 'worker';
 export type FailureTool =
+  | 'import_lottie'
   | 'prepare_slices'
   | 'list_files'
   | 'report_progress'
@@ -173,6 +174,7 @@ const contextSchema = z.object({
   stage: z.enum(['prepare', 'model', 'tool', 'validation', 'storage', 'worker']),
   tool: z
     .enum([
+      'import_lottie',
       'prepare_slices',
       'list_files',
       'report_progress',

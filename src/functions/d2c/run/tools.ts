@@ -1,3 +1,4 @@
+import { SessionError } from '../session/access';
 import { sliceAlpha, type SliceAlpha } from './sliceAlpha';
 import type { SliceBinding } from '../preview/sliceAudit';
 import { supplementalArtwork } from './autoSlices';
@@ -44,6 +45,8 @@ import { supplementalFingerprint } from './sliceReuse';
 import { prepareSlices } from './slices';
 import { createSliceNetwork } from './sliceNetwork';
 import { execFile } from 'node:child_process';
+import { importWorkspaceAnimation } from '../lottie/agent';
+import type { prepareLottieModule } from '../lottie/import';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -124,6 +127,9 @@ const networkPrelude = createScriptNetworkPrelude();
  * @returns SDK 工具和最终校验器；后续 mutation 会使已有 merge 报告失效。
  */
 export async function createGenerationTools(input: {
+  prepareLottie?: (
+    source: Parameters<typeof prepareLottieModule>[0],
+  ) => ReturnType<typeof prepareLottieModule>;
   sliceBindings?: Map<string, SliceBinding[]>;
   sliceIssues?: () => boolean;
   ruleRecord?: Pick<
@@ -3014,6 +3020,21 @@ export async function createGenerationTools(input: {
       ]);
     return sliceHash(JSON.stringify(entries));
   }
+  /** 保存工具生成的纯动画数据；不将独立导入计为页面代码或区块规则改动。 */
+  async function saveLottieModule(relative: string, content: string) {
+    if (Buffer.byteLength(content) > input.textFileBytes)
+      throw new SessionError(413, 'LOTTIE_SIZE_LIMIT', '转换后的动画模块超过会话源码大小限制');
+    const digest = createHash('sha256').update(content).digest('hex');
+    const previous = synced.get(relative);
+    if (previous === digest) return { changed: false, replaced: false };
+    const filename = await resolveWorkspacePath(restored.workspace, relative);
+    await input.save(relative, content, false);
+    await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
+    await fs.writeFile(filename, content, { mode: 0o600 });
+    synced.set(relative, digest);
+    if (previous !== undefined) mutation++;
+    return { changed: true, replaced: previous !== undefined };
+  }
   const initialFiles = await list();
   const flatAssembly = { initialPaths: new Set(initialFiles), syncedPaths: new Set<string>() };
   return {
@@ -3060,6 +3081,23 @@ export async function createGenerationTools(input: {
       subagentContext,
       initialFiles,
       outputPlan: generationPlan(executionConfig, initialFiles),
+      ...(input.prepareLottie
+        ? {
+            importLottie: guarded(
+              'import_lottie',
+              (source: Parameters<NonNullable<GenerationTools['importLottie']>>[0]) =>
+                runScriptAction(() =>
+                  importWorkspaceAnimation(source, {
+                    workspace: restored.workspace,
+                    prepare: input.prepareLottie!,
+                    write: saveLottieModule,
+                    assertLease: input.assertLease,
+                    limit: input.uploadBytes,
+                  }),
+                ),
+            ),
+          }
+        : {}),
       edit: guarded('edit_file', scriptTools.edit),
       editMany: guarded('edit_file', scriptTools.editMany),
       list: guarded('list_files', tools.list),

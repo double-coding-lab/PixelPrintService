@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "Lottie",
+    "import_lottie",
+    "动画导入",
     "设计稿用量",
     "仓库按设计稿还原",
     "仓库运行中编辑",

@@ -1,3 +1,4 @@
+import { isLottieArchiveKey } from '../../shared/lottieArchive';
 import { projectConfig } from '@/config/project';
 import {
   DeleteObjectCommand,
@@ -104,6 +105,7 @@ export function parseDeletableFile(value: unknown): StorageFileObject & { bucket
     const url = new URL(object.url);
     if (
       !validKey(object.fileName) ||
+      isLottieArchiveKey(object.fileName) ||
       !fileSuffix.test(object.fileName) ||
       !fileSuffix.test(decodeURIComponent(url.pathname)) ||
       typeof object.mimeType !== 'string' ||

@@ -670,3 +670,27 @@ test('layout mismatches and truncated layout coverage cannot provide a finishing
     );
   }
 });
+
+test('已验收的页面仅在动画内容实际替换时需要重新审查；单独导入不能代替截图后阅读', () => {
+  const base = {
+    ok: true,
+    path: 'lottie/demo.js',
+    archiveUrl: 'https://cdn.example.org/demo.json',
+  };
+  for (const receipt of [
+    { ...base, changed: true, replaced: false },
+    { ...base, changed: false, replaced: false },
+    { ok: false, message: '输入无效' },
+  ]) {
+    const imported = pair('import_lottie', { path: 'demo.json' }, receipt);
+    assert.deepEqual(evidence([...proof(), ...imported]), evidence(proof()));
+    assert.equal(evidence([user(), ...merge(), ...capture(), ...imported]), undefined);
+  }
+  assert.equal(
+    evidence([
+      ...proof(),
+      ...pair('import_lottie', { path: 'demo.json' }, { ...base, changed: true, replaced: true }),
+    ]),
+    undefined,
+  );
+});

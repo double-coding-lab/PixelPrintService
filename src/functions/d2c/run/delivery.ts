@@ -2,6 +2,7 @@ import { parse } from 'postcss-scss';
 import ts from 'typescript';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isLottieModulePath } from '../../../shared/lottieModule';
 import type { DeliverySnapshot } from './agent/delivery';
 
 const code = /\.(?:[cm]?[jt]sx?)$/i;
@@ -133,7 +134,10 @@ export function inspectGenerationDelivery(
   flat = false,
 ): DeliverySnapshot {
   const byPath = new Map(files.map((file) => [file.path, file]));
-  const sources = files.filter((file) => code.test(file.path) && !/\.d\.[cm]?ts$/.test(file.path));
+  const sources = files.filter(
+    (file) =>
+      code.test(file.path) && !isLottieModulePath(file.path) && !/\.d\.[cm]?ts$/.test(file.path),
+  );
   const problems: string[] = [];
   if (required && !sources.length)
     problems.push('尚未保存页面源码；请用 write_file 保存实际页面代码。');

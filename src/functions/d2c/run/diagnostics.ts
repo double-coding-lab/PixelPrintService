@@ -17,6 +17,7 @@ import type { ModelPreparation } from './agent/modelPreparation';
 import type { ExecutionDiagnostics, ExecutionScope } from '../../../../shared/executionDiagnostics';
 
 const tools = new Set([
+  'import_lottie',
   'prepare_slices',
   'list_files',
   'read_file',

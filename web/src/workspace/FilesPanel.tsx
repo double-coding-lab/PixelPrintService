@@ -14,6 +14,7 @@ import type { FileList } from './types';
 import Icon from '../components/Icon';
 import { buildSourceFileTree, directoryKeys, isPreviewImage } from './fileTree';
 import EditWorkspace from './EditWorkspace';
+import LottieImport from './LottieImport';
 import DesignReferencePanel from './DesignReferencePanel';
 import type { InspectorSourceRequest } from './PreviewInspector';
 import { regenerateDesignReferenceCommand } from '../../../src/shared/designReferenceCommand';
@@ -26,6 +27,8 @@ export default function FilesPanel({
   onAttachDiagnostics,
   sessionId,
   refresh,
+  onLottieDraft,
+  onLottieImported,
   versionRefresh = 0,
   previewRevision = 0,
   busy = false,
@@ -37,6 +40,8 @@ export default function FilesPanel({
   repositoryChat?: React.ComponentProps<typeof SessionPreviewPanel>['repositoryChat'];
   sessionId: string;
   refresh: number;
+  onLottieDraft?: (instruction: string) => void;
+  onLottieImported?: () => void;
   versionRefresh?: number;
   previewRevision?: number;
   busy?: boolean;
@@ -55,6 +60,7 @@ export default function FilesPanel({
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<string[]>([]);
+  const importedPath = useRef<string | undefined>(undefined);
   const initialized = useRef(false);
   const regenerateRequest = useRef<string | null>(null);
   const displayFiles = useMemo(() => [...(list?.files ?? []), ...(list?.webpFiles ?? [])], [list]);
@@ -77,7 +83,9 @@ export default function FilesPanel({
         if (!controller.signal.aborted) {
           setList(withDisplayImages(value));
           setListSessionId(sessionId);
-          if (!initialized.current) {
+          const imported =
+            importedPath.current && value.files.find((file) => file.path === importedPath.current);
+          if (!initialized.current || imported) {
             initialized.current = true;
             setExpanded(
               buildSourceFileTree(value.files, value.webpFiles ?? [])
@@ -85,11 +93,15 @@ export default function FilesPanel({
                 .map((node) => node.key),
             );
           }
-          setSelected((prior) =>
-            [...value.files, ...(value.webpFiles ?? [])].some((file) => file.fileId === prior)
-              ? prior
-              : '',
-          );
+          if (imported) {
+            importedPath.current = undefined;
+            setSelected(imported.fileId);
+          } else
+            setSelected((prior) =>
+              [...value.files, ...(value.webpFiles ?? [])].some((file) => file.fileId === prior)
+                ? prior
+                : '',
+            );
           setError('');
           setLoading(false);
         }
@@ -220,6 +232,22 @@ export default function FilesPanel({
               { label: '文件目录', value: 'files' },
               { label: `图片 ${images.length}`, value: 'images' },
             ]}
+          />
+          <LottieImport
+            key={sessionId}
+            sessionId={sessionId}
+            revision={!loading && listSessionId === sessionId ? list?.fileRevision : undefined}
+            busy={busy}
+            paths={list?.files.map((file) => file.path) ?? []}
+            onDraft={onLottieDraft}
+            onReload={() => setReload((n) => n + 1)}
+            onImported={({ path }) => {
+              importedPath.current = path;
+              setSearch('');
+              setResourceView('files');
+              setReload((n) => n + 1);
+              onLottieImported?.();
+            }}
           />
         </div>
       )}

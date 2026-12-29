@@ -14,6 +14,7 @@ const tools: Record<string, string> = {
   write_file: '保存代码',
   edit_file: '局部修改代码',
   check_rules: '校验代码',
+  import_lottie: '导入 Lottie 动画',
   build_preview: '构建预览',
   inspect_preview: '检查页面效果',
   delegate_agent: '执行子任务',
@@ -33,6 +34,7 @@ const toolPhases: Record<string, string> = {
   edit_file: '调整代码',
   delete_file: '生成代码',
   check_rules: '校验代码',
+  import_lottie: '导入 Lottie 动画',
   build_preview: '构建预览',
   inspect_preview: '检查页面效果',
 };

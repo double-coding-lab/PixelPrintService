@@ -18,6 +18,7 @@ type HistoryRow = {
   displayPayload?: Record<string, unknown> | null;
 };
 const toolNames = new Set([
+  'import_lottie',
   'prepare_slices',
   'list_files',
   'read_file',
