@@ -1,0 +1,41 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_516d1bab527537 2
+.Knowledge/stock-docs/D2C会话广场与个人作品_终稿.md
+  s_cf05011a651109::t_5a1245945358da 74-77
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_057e685ab129f3 3,176
+.Knowledge/topics/d2c-session-plaza.md
+  s_cf05011a651109::t_7388b008f8f4dd 3,146-148
+docs/D2C生成与验收流程.md
+  s_cf05011a651109::t_4ef1c81300a199 429-431
+docs/使用指南.md
+  s_cf05011a651109::t_1f2956d01029a1 173,175
+docs/架构与流程图.md
+  s_cf05011a651109::t_e8cb14bc177e16 224,234,236
+docs/系统能力清单.md
+  s_cf05011a651109::t_32116bfce21145 46
+src/functions/d2c/version/service.ts
+  s_cf05011a651109::t_401517419cfbb5 13,454-455,553,721,731,733-756,771-784,786-789,793
+test/firstGenerationVersion.test.ts
+  s_cf05011a651109::t_3183a4e763a01a 6-7,117,164-185,187-195,231-295
+test/versionSnapshots.test.ts
+  s_cf05011a651109::t_7dafb2e540eb91 187,214-239,406,435
+web/src/workspace/VersionsPanel.tsx
+  s_cf05011a651109::t_1e71780306c6a2 484
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "f558d06842181edd159a9dab78a81e9e4da445cb",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
