@@ -6,7 +6,7 @@ import SessionPeople from './SessionPeople';
 import DesignToolIcon from '../components/DesignToolIcon';
 import ActionMenu from '../components/ActionMenu';
 import FailureNotice from './FailureNotice';
-import { mayDeleteSession, mayRenameSession } from './managementPermissions';
+import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
 import { SessionBranchContext } from './SessionBranchContext';
 import SessionSharing from './SessionSharing';
@@ -134,7 +134,6 @@ export default function SessionPanel({
   onBack,
   onOpenSession,
   onNameChange,
-  onDelete,
 }: {
   sessionId: string;
   workspaceId: string;
@@ -143,7 +142,6 @@ export default function SessionPanel({
   blocked?: boolean;
   onBack?: () => void;
   onOpenSession?: (workspaceId: string, sessionId: string) => void;
-  onDelete?: (session: Session) => void;
   onNameChange?: (title: SessionTitle) => void;
 }) {
   const migrationNavigation = useContext(SessionMigrationNavigation);
@@ -671,46 +669,13 @@ export default function SessionPanel({
       </section>
     );
   }
-  /** 标题和菜单共用同一个编辑框。 */
+  /** 打开会话标题编辑框。 */
   function startRename() {
     setNameDraft(session?.name ?? '');
     setNameError('');
     setEditingName(true);
   }
 
-  /** 复用工作区的删除确认、权限和迁移导航。 */
-  function sessionActions(current: Session, rename: () => void) {
-    const disabled = blocked || editingName || savingName;
-    return (
-      <>
-        <SessionMigration
-          key={sessionId}
-          session={current}
-          disabled={disabled}
-          onBusy={(value) => {
-            migrationPending.current = value;
-            onBusy(value);
-          }}
-        />
-        {mayRenameSession(current) && (
-          <Button data-close-menu size="small" disabled={disabled} onClick={rename}>
-            重命名会话
-          </Button>
-        )}
-        {onDelete && mayDeleteSession(current) && (
-          <Button
-            data-close-menu
-            size="small"
-            danger
-            disabled={disabled}
-            onClick={() => onDelete(current)}
-          >
-            删除会话
-          </Button>
-        )}
-      </>
-    );
-  }
   return (
     <section className="session-main">
       <DiagnosticsPanel
@@ -813,7 +778,17 @@ export default function SessionPanel({
             </a>
           )}
           <ActionMenu compact label="会话操作">
-            {session && sessionActions(session, startRename)}
+            {session && (
+              <SessionMigration
+                key={sessionId}
+                session={session}
+                disabled={blocked || editingName || savingName}
+                onBusy={(value) => {
+                  migrationPending.current = value;
+                  onBusy(value);
+                }}
+              />
+            )}
             {session && onOpenSession && (
               <span title={hasDraft ? '请先发送或清除未提交的内容，再创建分支' : undefined}>
                 <ForkSession
@@ -838,15 +813,6 @@ export default function SessionPanel({
               title="查看执行状态、耗时与模型用量"
             >
               执行诊断
-            </Button>
-            <Button
-              type="text"
-              size="small"
-              className="session-reconnect"
-              icon={<Icon name="refresh" />}
-              onClick={() => setRetry((value) => value + 1)}
-            >
-              重新连接
             </Button>
           </ActionMenu>
         </div>

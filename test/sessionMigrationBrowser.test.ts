@@ -254,11 +254,12 @@ test(
     const dialog = page.getByRole('dialog', { name: '迁移会话到工作区' });
     const migrate = page.getByRole('button', { name: '迁移到工作区', exact: true });
     await open();
-    await page
-      .locator('.action-menu-actions')
-      .getByRole('button', { name: '删除会话', exact: true })
-      .waitFor();
-    await page.getByRole('button', { name: '重命名会话', exact: true }).click();
+    const menu = page.locator('.action-menu-actions');
+    for (const name of ['重命名会话', '删除会话', '重新连接']) {
+      assert.equal(await menu.getByRole('button', { name, exact: true }).count(), 0);
+    }
+    await actions.click();
+    await page.getByRole('button', { name: '修改会话名称', exact: true }).click();
     await page.getByRole('textbox', { name: '会话名称', exact: true }).waitFor();
     assert.equal(await actions.getAttribute('aria-expanded'), 'false');
     for (const active of ['queued', 'running', 'stopping', 'waiting_input', 'interrupted']) {
