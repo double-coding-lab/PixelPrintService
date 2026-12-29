@@ -1,0 +1,28 @@
+web/src/workspace/TeamJoinInbox.tsx
+  s_cf05011a651109::t_676f54a996ccd9 2-4,66,68,74-76,78-81,87-100,110,113,121-132
+  s_cf05011a651109::t_df6bbd45c0f870 67,69-73,83-86
+.Knowledge/topics/d2c-team-collaboration.md
+  s_cf05011a651109::t_d047bf5c698ee3 3
+web/src/components/Icon.tsx
+  s_cf05011a651109::t_676f54a996ccd9 35
+web/src/workspace/workbench.css
+  s_cf05011a651109::t_676f54a996ccd9 523-525
+test/teamSettingsBrowser.test.ts
+  s_cf05011a651109::t_676f54a996ccd9 210-224,231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "c2383cf6dee34c1ae3ee41060d280d3591477cc4",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
