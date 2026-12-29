@@ -112,7 +112,7 @@ test('显式刷新携带 retry 标识，实时通知和普通 ensure 不重试�
   watch.dispose();
 });
 
-test('800ms 合并文件更新；构建中五秒纯查询，终态停止，失败保留 lastReady', async () => {
+test('800ms 合并文件更新；构建初期一秒纯查询，终态停止，失败保留 lastReady', async () => {
   const timer = clock();
   const calls: { path: string; init?: RequestInit }[] = [];
   const seen: SessionPreviewState[] = [];
@@ -139,7 +139,7 @@ test('800ms 合并文件更新；构建中五秒纯查询，终态停止，失�
   assert.equal(calls[0].init?.method, undefined);
   assert.equal(calls[1].init?.method, 'POST');
   assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { entryPath: 'src/页面.tsx' });
-  timer.tick(4999);
+  timer.tick(999);
   assert.equal(calls.length, 2);
   timer.tick(1);
   await flush();
@@ -371,6 +371,71 @@ test('等待文件持续只读跟踪，文件保存触发新构建，任务结�
     await flush();
     assert.equal(seen.at(-1)!.current!.status, outcome === 'saved' ? 'ready' : 'failed');
     assert.equal(timer.count(), 0);
+    watch.dispose();
+  }
+});
+
+test('启动和轮询遇到同一中断只恢复一次，手动刷新仍可用', async () => {
+  const timer = clock();
+  const posts: unknown[] = [];
+  const seen: string[] = [];
+  const failed = state('failed');
+  failed.current!.error = { code: 'BUILD_INTERRUPTED', message: '中断' };
+  failed.current!.recoveryAvailable = true;
+  const watch = watchSessionPreview({
+    sessionId: 's',
+    entryPath: '',
+    ...timer,
+    onState: (value) => seen.push(value.current!.status),
+    onError: (message) => assert.equal(message, ''),
+    request: (async (_path, init) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        return state('queued');
+      }
+      return failed;
+    }) as typeof data,
+  });
+  watch.ensure();
+  timer.tick(800);
+  await flush();
+  assert.deepEqual(seen, ['queued']);
+  timer.tick(1000);
+  await flush();
+  watch.refresh();
+  await flush();
+  assert.deepEqual(posts, [{ entryPath: 'src/页面.tsx', retry: { interrupted: 'p-2' } }]);
+  assert.equal(timer.count(), 0);
+  watch.retry();
+  await flush();
+  assert.deepEqual(posts.at(-1), { entryPath: 'src/页面.tsx', retry: true });
+  watch.dispose();
+});
+
+test('只读通知遇到源码错误、已恢复的中断或不同入口时不会发起恢复', async () => {
+  for (const [code, available, entryPath] of [
+    ['SYNTAX_ERROR', true, 'src/页面.tsx'],
+    ['BUILD_TIMEOUT', true, 'src/页面.tsx'],
+    ['BUILD_INTERRUPTED', false, 'src/页面.tsx'],
+    ['BUILD_INTERRUPTED', true, 'other.tsx'],
+  ] as const) {
+    const failed = state('failed');
+    failed.current!.error = { code, message: '失败' };
+    failed.current!.recoveryAvailable = available;
+    const methods: string[] = [];
+    const watch = watchSessionPreview({
+      sessionId: 's',
+      entryPath,
+      onState: () => {},
+      onError: () => {},
+      request: (async (_path, init) => {
+        methods.push(init?.method ?? 'GET');
+        return failed;
+      }) as typeof data,
+    });
+    watch.refresh();
+    await flush();
+    assert.deepEqual(methods, ['GET']);
     watch.dispose();
   }
 });

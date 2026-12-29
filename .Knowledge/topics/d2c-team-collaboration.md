@@ -1,6 +1,6 @@
 ---
 id: d2c-team-collaboration
-revision: 15
+revision: 16
 summary: "团队成员、工作区会话管理权限、创建人与凭据隔离"
 primary: feature
 confidence: inferred
@@ -53,7 +53,7 @@ confidence: inferred
 - 新建工作区界面默认选择公共空间；POST /workspaces省略teamId时使用公共空间，显式null为个人，选择普通团队沿原权限核对。个人筛选创建时默认个人；已有工作区归属保持原值，只有原创建者可主动调整公开范围。
 - 公共空间的工作区、会话、文件、预览与对话复用既有共同编辑和单轮占用门禁；成员权限不授予他人的凭据、草稿附件或运行中即时引导权限。Figma执行按实际发起人选择本人有效Token。
 - TeamSettings展示“所有用户（含访客）”和独立凭据提示，创建表单明确说明公开协作范围。实现为src/shared/publicTeam.ts、team/access.ts与service.ts、workspace路由和WorkspaceSwitcher；回归见publicTeam、publicTeamRoutes及publicTeamUi。
-- 团队工作区每个新轮次使用实际发起人最新active个人模型连接，不修改session创建者绑定，不回退平台或其他用户Key。回答、即时引导及手动/自动恢复沿原run发起人与模型快照；Worker同时校验凭据ID、归属、状态与类型。个人工作区保持原固定绑定语义。详见[个人模型凭据](project-config.md#个人模型凭据)。
+- 团队工作区每个新轮次使用实际发起人最新active个人模型连接，不修改session创建者绑定，不回退平台或其他用户Key。回答、即时引导及手动/自动恢复沿原run发起人与模型快照；Worker同时校验凭据ID、归属、状态与类型。个人工作区新轮次可单独选择授权模型。详见[个人模型凭据](project-config.md#个人模型凭据)。
 
 ## Workbench 空间分区
 
@@ -102,3 +102,7 @@ confidence: inferred
 登录后打开无权限的会话，可点击「申请加入团队」。服务端按会话和工作区的实际归属查找团队。私人、公共或失效链接统一回执，避免泄露资源信息。同一账号对同一团队只保留一封待审批站内信，重复点击不会重复提醒。只有团队创建人可在工作台「站内信」中同意或拒绝。批准后申请人成为团队成员，再次打开原链接即可按团队权限访问。
 
 飞书只向团队创建人发送一条私信，链接打开站内信。飞书发送失败时仍可在站内审批。自托管可在服务端 project.config.json 的 runtime.d2c.feishuNotification 设置 enabled、appId、appSecret 和 recipientUserIds。recipientUserIds 将小写平台账号 ID 映射到该创建人的飞书 user_id。未绑定的创建人仅收到站内申请。数据库升级脚本为 docs/sql/team-join-requests.sql。
+
+## 团队会话的模型限制
+
+- 团队成员发起新轮次时仅能选本人有效的个人连接。即使同名平台模型在个人工作区可见，也不能用于团队轮次。切换用户或工作区后重新确定选项，队列执行前再次校验凭据归属。

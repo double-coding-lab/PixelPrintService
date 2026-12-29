@@ -1,3 +1,5 @@
+import { summarizeModelStats } from './agent/usage';
+import { diagnosticModelSchema } from '../../../shared/modelTimeout';
 import { measureRunDuration } from '../../../shared/runDuration';
 import { findOrderedRows } from '../utils/orderedRead';
 import { buildAgentDiagnostics } from './subagentDiagnostics';
@@ -108,6 +110,13 @@ function executionSteps(rows: D2cTimeline[], status: string): Step[] {
         models.set(event.operationId, step);
         steps.push(step);
       }
+      const failure = event.diagnosticFailure;
+      if (
+        event.status === 'failed' &&
+        !event.interrupted &&
+        (failure?.code === 'MODEL_FIRST_CHUNK_TIMEOUT' || failure?.code === 'MODEL_REQUEST_TIMEOUT')
+      )
+        step.name = failure.message;
       if (event.requestedReasoningEffort !== undefined)
         step.requestedReasoningEffort = event.requestedReasoningEffort;
       if (event.preparation !== undefined) step.preparation = event.preparation;
@@ -248,6 +257,7 @@ function scopeSummary(
   };
   return {
     runCount: runs.length,
+    ...(complete ? { modelStats: summarizeModelStats(runs) } : {}),
     elapsedMs: complete ? timing.elapsedMs : null,
     runningCount: complete ? timing.runningCount : 0,
     complete,
@@ -502,7 +512,7 @@ export async function readRunDiagnostics(
                   ? 'unknown'
                   : null,
   };
-  const model = run?.modelSnapshot?.MODEL_NAME;
+  const model = diagnosticModelSchema.safeParse(run?.modelSnapshot?.MODEL_NAME).data ?? null;
   return {
     sessionId,
     runId: run?.runId ?? null,
@@ -512,7 +522,7 @@ export async function readRunDiagnostics(
     execution,
     sessionElapsedMs: runsComplete && timesComplete ? sessionTime.elapsedMs : null,
     sessionRunningCount: runsComplete && timesComplete ? sessionTime.runningCount : 0,
-    modelName: typeof model === 'string' && /^[A-Za-z0-9_.:/-]{1,128}$/.test(model) ? model : null,
+    modelName: model,
     createdAt,
     finishedAt,
     elapsedMs: timesComplete ? (selectedTime?.elapsedMs ?? null) : null,
@@ -535,8 +545,7 @@ export async function readRunDiagnostics(
       status: run?.status ?? 'unknown',
       finishedAt,
       observedAt,
-      modelName:
-        typeof model === 'string' && /^[A-Za-z0-9_.:/-]{1,128}$/.test(model) ? model : null,
+      modelName: model,
       complete: modelRows.length <= 4000 && agentRows.length <= 8000,
     }),
     hasMore,

@@ -1,7 +1,30 @@
 import React from 'react';
+import { Button } from 'antd';
+import { useHeaderPanel } from '../components/HeaderPanels';
 import { scriptFailureFacts } from '../../../src/shared/failureDetails';
 import { PandaErrorIcon } from '../components/PandaErrorState';
 import { getEventFailure } from './timeline';
+
+/** 复用当前工作台的凭据面板，不导航或重建会话。旧响应只匹配明确的 Figma 提示。 */
+export function CredentialSettingsShortcut({
+  reason,
+  message = '',
+}: {
+  reason?: string;
+  message?: string;
+}) {
+  const { setOpen } = useHeaderPanel('figma');
+  const tokenHint =
+    (reason === 'INVALID_MESSAGE' || reason === 'INVALID_FIGMA_URL' || !reason) &&
+    /Figma.*凭据入口保存 Token/i.test(message);
+  const legacy = !reason && /Figma\s*(?:凭据|Token)/i.test(message);
+  if (reason !== 'CREDENTIAL_UNAVAILABLE' && !tokenHint && !legacy) return null;
+  return (
+    <Button type="link" size="small" htmlType="button" onClick={() => setOpen(true)}>
+      打开 Figma 凭据设置
+    </Button>
+  );
+}
 
 /** 紧凑展示安全原因和建议，技术元数据按需展开，不隐藏失败状态。 */
 export default function FailureNotice({
@@ -24,7 +47,10 @@ export default function FailureNotice({
         <PandaErrorIcon status={failure.statusCode} />
         <strong>{title}</strong>
       </div>
-      <p className="failure-notice-suggestion">{failure.suggestion}</p>
+      <p className="failure-notice-suggestion">
+        {failure.suggestion}
+        <CredentialSettingsShortcut reason={failure.code} />
+      </p>
       <details
         className="failure-notice-details"
         onToggle={(event) => {

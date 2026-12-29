@@ -834,3 +834,24 @@ body .create-button:active:not(:disabled) {
     display: none;
   }
 }
+
+.model-choice {
+  max-width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding-inline: 8px;
+  border: 1px solid #dfe5ef;
+  border-radius: 7px;
+  background: #fff;
+  color: #40516b;
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.model-choice:focus-visible {
+  outline: 2px solid #7299ff;
+  outline-offset: -2px;
+}
+.composer-toolbar .model-choice {
+  max-width: min(200px, 46%);
+}

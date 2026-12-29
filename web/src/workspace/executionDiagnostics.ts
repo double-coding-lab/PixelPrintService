@@ -1,8 +1,14 @@
+import { modelCountersSchema, modelRates } from '../../../src/shared/modelStats';
 import { z } from 'zod';
 import type { ExecutionDiagnostics } from '../../../shared/executionDiagnostics';
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable();
 const scope = z.object({
+  modelStats: z
+    .array(modelCountersSchema.transform(modelRates))
+    .max(2000)
+    .optional()
+    .catch(undefined),
   runCount: z.number().int().min(0).max(2000),
   elapsedMs: z.number().finite().nonnegative().nullable(),
   runningCount: z.number().int().min(0).max(2000),

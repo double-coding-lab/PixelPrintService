@@ -1,6 +1,6 @@
 ---
 id: project-config
-revision: 15
+revision: 16
 summary: "本地配置字段、模型预算、存储与生效时机"
 primary: config
 confidence: inferred
@@ -40,7 +40,7 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 
 ## 单次模型请求超时
 
-- modelConfigs 每个模型可设置 requestTimeoutMs，单位毫秒，默认 180000，范围 1000–600000。新轮次保存模型快照；已有显式快照不被配置覆盖，旧快照缺少字段时回退默认值。主/子模型及摘要共用此字段，整轮 runTimeoutMs 和 maxTurns 继续独立生效。
+- 可选的 `runtime.d2c.modelTimeouts` 统一覆盖各模型的超时设置。省略该对象时使用 `runtime.modelConfigs` 中各项的配置。首包 `firstChunkTimeoutMs` 默认 45000 毫秒，总时长 `requestTimeoutMs` 默认 180000 毫秒，均接受 1000–600000 的整数。已有轮次按快照执行，整轮执行预算独立生效。
 
 ## 新建部署的正文外置默认值
 
@@ -50,7 +50,7 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 ## 个人模型凭据
 
 - 顶栏“模型凭据”由本人填写Base URL、模型名称和API Token，整体按既有密钥加密为新修订；地址与模型名仅向本人回填，Token不回显或存入浏览器。地址支持HTTP(S)，禁止内嵌账号、查询参数、片段和控制字符；支持工具调用的服务由用户自行提供。
-- 个人工作区的新会话自动绑定创建者当前active模型凭据；空会话可在首条消息前配置个人连接，首条入队时补绑定。后续保存新修订用于新会话，已绑定会话及恢复轮次固定原凭据；主模型、子模型与摘要沿该地址、名称和Token执行，共用管理员的预算及超时配置。
+- 个人工作区支持按轮选择模型。未传选项的旧客户端保留原绑定逻辑，已启动轮次继续沿用执行快照。
 - 团队工作区的新轮次按实际发起人选择最新active个人连接，不改创建者的session绑定；缺少本人连接则拒绝。回答、引导和恢复按原run固定身份及凭据，Worker加载再次核对归属，详见[公开团队与协作](d2c-team-collaboration.md#默认公开团队)。
 - 个人连接可独立于管理员默认模型，执行先核对当前发起人、凭据ID、状态及快照连接；错误或失效明确拒绝，不能回退平台Key。旧的仅Token修订继续绑定原管理员连接，旧空绑定历史仍沿平台模型；当前默认连接改变时旧Token修订须重配。
 - POST /credentials/model兼容旧token单字段调用，个人完整配置须同时提交baseUrl、modelName及token；新能力复用既有密文列和modelCredentialId，无新增迁移。旧版个人模型字段由 db:init 自动升级。回归见modelCredentials：真实HTTP密钥归属、跨用户、修订及连接校验。
@@ -75,3 +75,9 @@ project.config.json、配置填写、运行配置、modelConfigs、contextBudget
 - 注入后完整字节同时进入稳定存储和执行副本；edit_file回执使用最终摘要。JS内联、变量计算、跨文件继承与RN原生注册不作为该静态机制已覆盖的证明。
 - 预览仅在font-src开放配置字体来源，截图只预取产物引用的目录URL，按限额和字体文件头检查后交隔离子进程；浏览器按精确URL提供预取内容，没有任意网络回退。字体失败保留缺失与错误，旧文件及版本保持原样。
 - 配置示例、作用范围见[字体配置](../../docs/reference/字体配置.md)；回归fontFaces、fontFacesGateway覆盖真实生成写入/编辑摘要、字重筛选、CSP及预取边界。
+
+## 工作台模型选择与偏好
+
+- `GET /api/d2c/credentials/model/options` 返回当前用户标识与可用选项。选项仅含 `id`、`source` 和 `modelName`，按个人或平台区分同名模型。服务端在入队时校验可用范围和凭据归属，不接受客户端指定连接地址或密钥。
+- 本地账号在个人工作区可选择平台模型或本人已配置的个人模型。GitHub、访客账号及团队工作区只能选择本人模型。选择失效时提示重选。
+- 新建会话和发送消息可传 `modelId`。偏好按浏览器内的用户、工作区和会话隔离，仅保存选项标识，支持多标签页同步。恢复选择时只参考本人轮次。已排队的消息、引导和恢复继续使用原选择，凭据撤销后拒绝执行。

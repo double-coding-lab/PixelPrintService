@@ -36,6 +36,10 @@ import { createSessionService, type SessionService } from './session/service';
 import { checkWriteRequest } from './utils/request';
 
 const params = z.object({ id: z.string().min(1).max(64) });
+const modelId = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
 const cursor = z
   .string()
   .regex(/^(?:0|[1-9]\d*)$/)
@@ -64,7 +68,6 @@ export default async function sessionRoutes(
     worker?: false;
   } = {},
 ) {
-  const service = options.sessionService ?? createSessionService(app.mysql);
   const notifications =
     options.notifications ??
     createTimelineNotifications({
@@ -96,6 +99,7 @@ export default async function sessionRoutes(
     () => app.runtimeConfig.get(),
     () => app.logging.warn({ title: 'D2C 执行配置', message: '配置更新无效，保留最后有效参数' }),
   );
+  const service = options.sessionService ?? createSessionService(app.mysql, readConfig);
   let messages = options.messageService;
   let queue: ReturnType<typeof createMessageQueueService> | undefined;
   /** Queue routes share the normal runtime reader and committed timeline notifications. */
@@ -402,6 +406,7 @@ export default async function sessionRoutes(
       .object({
         clientRequestId: z.string().min(1).max(64),
         content: z.string().max(messageMaxBytes),
+        modelId,
         attachmentIds: z.array(z.string().min(1).max(64)).max(4).optional(),
         mode: z.enum(['queue', 'guidance']),
       })
@@ -436,7 +441,7 @@ export default async function sessionRoutes(
   });
   /**
    * POST /sessions/:id/messages：为当前用户会话保存消息并入队，或返回已保存的请求结果。
-   * 接受 clientRequestId、文字 content 与可选截图 attachmentIds；至少提供文字或一张截图。
+   * 接受 clientRequestId、文字 content 与可选 modelId、截图 attachmentIds；至少提供文字或一张截图。
    * 幂等与执行状态由 enqueue 判断，响应为 202，不代表本轮执行完成。
    */
   app.post('/sessions/:id/messages', async (request, reply) => {
@@ -445,6 +450,7 @@ export default async function sessionRoutes(
       .object({
         clientRequestId: z.string().min(1).max(64),
         content: z.string().max(messageMaxBytes),
+        modelId,
         attachmentIds: z.array(z.string().min(1).max(64)).max(4).optional(),
       })
       .strict()
@@ -552,7 +558,7 @@ export default async function sessionRoutes(
   /**
    * POST /workspaces/:id/sessions：在当前用户工作区内创建会话，成功返回 201。
    * 仅接受可选 name（最多200字符，留空自动生成）、target（h5/rn），以及可选 figmaUrl、
-   * credentialId、initialMessage；设计稿与可选需求合并为一条消息，无设计稿时可直接提供需求。
+   * credentialId、modelId、initialMessage；设计稿与可选需求合并为一条消息，无设计稿时可直接提供需求。
    * 首条消息与会话在同一事务内创建并仅入队一次；均未提供时保持空闲，入队后由 Worker 后台执行。
    */
   app.post('/workspaces/:id/sessions', async (request, reply) => {
@@ -563,6 +569,7 @@ export default async function sessionRoutes(
         target: z.enum(['h5', 'rn']),
         figmaUrl: z.string().optional(),
         credentialId: z.string().min(1).max(64).optional(),
+        modelId,
         startGeneration: z.boolean().optional(),
         initialMessage: z.string().trim().min(1).max(messageMaxBytes).optional(),
       })
@@ -584,6 +591,7 @@ export default async function sessionRoutes(
                   session.sessionId!,
                   {
                     clientRequestId: session.sessionId!,
+                    modelId: input.modelId,
                     content: session.figmaUrl
                       ? `请根据设计稿开始 D2C，按当前会话目标生成并保存页面代码：${session.figmaUrl}${input.initialMessage ? `\n用户需求：${input.initialMessage}` : ''}`
                       : input.initialMessage!,

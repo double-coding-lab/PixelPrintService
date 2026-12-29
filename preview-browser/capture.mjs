@@ -2,7 +2,7 @@ import { compareRegion } from './comparison.mjs';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { collectLayout, collectVisual, validLayoutChecks } from './layout.mjs';
+import { collectLayout, collectSlices, collectVisual, validLayoutChecks } from './layout.mjs';
 
 /** Always resolve the pinned browser beside this script, independent of HOME or parent env. */
 process.env.PLAYWRIGHT_BROWSERS_PATH = fileURLToPath(new URL('./.browsers', import.meta.url));
@@ -146,6 +146,16 @@ try {
   if (!browserExecutable || !existsSync(browserExecutable))
     throw new Error('PREVIEW_CAPTURE_BROWSER_NOT_INSTALLED');
   const input = await readInput();
+  const sliceIds = input.inspection?.sliceIds;
+  if (
+    sliceIds !== undefined &&
+    (!Array.isArray(sliceIds) ||
+      sliceIds.length > 96 ||
+      sliceIds.some((id) => typeof id !== 'string' || !/^[\w:;/-]{1,200}$/.test(id)) ||
+      new Set(sliceIds).size !== sliceIds.length)
+  )
+    throw new Error('PREVIEW_CAPTURE_INVALID_INPUT');
+  if (input.inspection) delete input.inspection.sliceIds;
   const comparison = input.inspection?.comparison;
   if (comparison) delete input.inspection.comparison;
   const visualNodeId = comparison?.nodeId ?? input.inspection?.visualNodeId;
@@ -699,6 +709,15 @@ try {
   }
   const diagnostics = [...errors].slice(0, 100).map((code) => ({ code }));
   const missingAssets = [...missing];
+  let sliceProbe;
+  if (sliceIds?.length && input.width === 375 && !input.inspection?.actions?.length) {
+    const indexes = new Map(Array.from(cdn.values(), (value, index) => [value, index]));
+    sliceProbe = await collectSlices(
+      frame,
+      sliceIds,
+      (url) => indexes.get(cdn.get(url)) ?? -1,
+    ).catch(() => []);
+  }
   const visual =
     input.width === 375 &&
     !focused &&
@@ -710,6 +729,7 @@ try {
   process.stdout.write(
     JSON.stringify({
       visual,
+      sliceProbe,
       image: image.toString('base64'),
       width: pair?.width ?? input.width,
       height: pair?.height ?? height,

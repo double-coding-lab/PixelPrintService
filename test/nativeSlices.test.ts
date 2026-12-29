@@ -213,7 +213,7 @@ test('隐藏背景及其子层不请求导出，其他切图正常完成并复�
   assert.deepEqual(exports, ['2:1', '2:2']);
 });
 
-test('设计版本或配置变化重新导出，损坏的单张图片只补当前项', async (t) => {
+test('新版本先比对节点，配置变化重新导出，损坏的单张图片只补当前项', async (t) => {
   const f = await fixture(t);
   f.healthy();
   await prepareSlices(f.input);
@@ -224,7 +224,7 @@ test('设计版本或配置变化重新导出，损坏的单张图片只补当�
   f.calls.length = 0;
   f.revision();
   await prepareSlices(f.input);
-  assert.deepEqual(f.calls, ['2:1', '2:2']);
+  assert.deepEqual(f.calls, []);
   f.calls.length = 0;
   await prepareSlices({ ...f.input, scope: 'changed' });
   assert.deepEqual(f.calls, ['2:1', '2:2']);
@@ -319,7 +319,7 @@ test('显式基线先于last-page，基线节点命名与base/names变化隔离�
   assert.equal(completed.manifest.themes[0].entries[0].filename, 'hero.png');
   f.calls.length = 0;
   await prepareSlices({ ...options, names: { '7:3': 'poster' } });
-  assert.deepEqual(f.calls, ['2:1', '2:2'], 'names改变不能复用原断点');
+  assert.deepEqual(f.calls, ['2:1'], 'names改变仅使对应文件失效');
   f.calls.length = 0;
   await prepareSlices({
     ...options,

@@ -11,6 +11,7 @@ export type SessionPreviewSummary = {
   validatedFileRevision?: number;
   waitingForFile?: string;
   localRebuildRequired?: boolean;
+  recoveryAvailable?: boolean;
   error?: { message: string; code?: string; file?: string; module?: string } | null;
 };
 export type SessionPreviewState = {
@@ -87,6 +88,7 @@ export function watchSessionPreview({
   let buildingSince = 0;
   let rebuilding: string | undefined;
   let stopped = false;
+  let recovered: string | undefined;
 
   /** 清理待执行查询并取消网络请求，服务端幂等构建不受客户端取消影响。 */
   function cancel() {
@@ -129,8 +131,36 @@ export function watchSessionPreview({
         path + (entry ? '?entryPath=' + encodeURIComponent(entry) : ''),
       );
       if (disposed || active.signal.aborted || discovered.fileRevision < revision) return;
-      publish(discovered);
       const current = discovered.current;
+      // 自动恢复只针对本入口的当前快照，不提前展示可恢复的中断错误。
+      if (
+        !retry &&
+        current?.status === 'failed' &&
+        current.error?.code === 'BUILD_INTERRUPTED' &&
+        current.recoveryAvailable &&
+        current.previewId !== recovered &&
+        (current.validatedFileRevision ?? current.fileRevision) === discovered.fileRevision &&
+        (!entry || current.entryPath === entry) &&
+        discovered.entries.includes(current.entryPath)
+      ) {
+        lookupEntry = current.entryPath;
+        const next = await query(path, {
+          method: 'POST',
+          body: JSON.stringify({
+            entryPath: lookupEntry,
+            retry: { interrupted: current.previewId },
+          }),
+        });
+        if (disposed || active.signal.aborted || next.fileRevision < discovered.fileRevision)
+          return;
+        recovered = current.previewId;
+        buildingSince = 0;
+        if (next.current?.localRebuildRequired) rebuilding = next.current.previewId;
+        publish(next);
+        failures = 0;
+        return;
+      }
+      publish(discovered);
       // GET 只报告本机缓存缺失。每次缺失只补发一次幂等创建，后续通知仍只查询。
       const missing = current?.localRebuildRequired && current.previewId !== rebuilding;
       if (ensure || missing) {
@@ -186,7 +216,13 @@ export function watchSessionPreview({
             refreshPending = false;
             void read(false);
           } else if (previewBuilding(latestState)) {
-            timer = schedule(() => void read(false), 5000);
+            const delay =
+              latestState?.current?.status === 'waiting_files'
+                ? 5000
+                : Date.now() - buildingSince < 15000
+                  ? 1000
+                  : 2000;
+            timer = schedule(() => void read(false), delay);
           }
         }
       }
@@ -208,9 +244,10 @@ export function watchSessionPreview({
       restart();
       timer = schedule(() => void read(true), 800);
     },
-    /** 只有用户显式刷新才重试失败记录；自动恢复不重排失败任务。 */
+    /** 显式刷新允许重试全部失败类型。 */
     retry() {
       if (disposed) return;
+      recovered = undefined;
       restart();
       void read(true, true);
     },

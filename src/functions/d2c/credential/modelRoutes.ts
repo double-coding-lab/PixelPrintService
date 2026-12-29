@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { modelOptions } from './modelOptions';
 import responseData from '@/common/response';
 import { modelConfigsSchema, secretKeysSchema } from '@/config/d2c';
 import {
@@ -10,14 +11,15 @@ import {
 
 /** 登录、同源写入和 no-store 继承父凭据路由；响应只含安全元数据。 */
 export default async function modelCredentialRoutes(app: FastifyInstance) {
+  const readModels = () =>
+    modelConfigsSchema.parse(app.runtimeConfig.get<{ modelConfigs?: unknown }>()?.modelConfigs);
   const service = createModelCredentialService(
     app.mysql,
     () => {
       const raw = app.runtimeConfig.get<{ d2c?: { secrets?: unknown } }>();
       return secretKeysSchema.parse(raw?.d2c?.secrets);
     },
-    () =>
-      modelConfigsSchema.parse(app.runtimeConfig.get<{ modelConfigs?: unknown }>()?.modelConfigs),
+    readModels,
   );
   app.setErrorHandler((error, _request, reply) =>
     reply.code(error instanceof z.ZodError ? 422 : 503).send(
@@ -29,6 +31,12 @@ export default async function modelCredentialRoutes(app: FastifyInstance) {
       }),
     ),
   );
+  app.get('/credentials/model/options', async (request) => {
+    const { userId } = await request.getUser();
+    return responseData.success({
+      data: { ...modelOptions(userId, await service.getStatus(userId), readModels()), userId },
+    });
+  });
   app.get('/credentials/model/status', async (request) =>
     responseData.success({
       data: await service.getStatus((await request.getUser()).userId),

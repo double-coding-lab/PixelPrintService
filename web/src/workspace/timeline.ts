@@ -1,3 +1,4 @@
+import { modelTimeoutText } from '../../../src/shared/modelTimeout';
 import { readFailureDetails } from '../../../src/shared/failureDetails';
 import { credentialFailureText, databaseFailureSchema } from '../../../src/shared/failureDetails';
 import type { FailureCode, PendingQuestion, Session, TimelineEntry } from './types';
@@ -26,6 +27,8 @@ const failureReasons = {
   HISTORY_INVALID: ['对话工具历史不完整，无法继续执行', '请核对上轮中断记录，暂勿反复发送继续。'],
   RESOURCE_RESTORE_FAILED: ['固定资源或会话文件恢复失败', '请检查对象存储、资源摘要及执行目录。'],
   MODEL_UNAVAILABLE: ['本轮固定模型当前不可用', '请核对 项目配置 中的模型名称及接口地址。'],
+  MODEL_FIRST_CHUNK_TIMEOUT: ['等待模型首包超时', '可稍后重试，或选择其他可用模型。'],
+  MODEL_REQUEST_TIMEOUT: ['模型请求总时长超限', '请缩小单次任务范围，或选择其他可用模型重试。'],
   MODEL_REQUEST_FAILED: ['模型请求失败', '请检查模型网关和服务端模型配置。'],
   MODEL_RESPONSE_INVALID: [
     '模型返回的工具调用格式无效',
@@ -138,9 +141,13 @@ export function getEventFailure(entry: TimelineEntry) {
   return {
     ...databaseFailureSchema.parse(failure),
     ...readFailureDetails(failure),
+    code: failure.code,
     requiresUser: failure.requiresUser === true,
     stage: knownKey(failureStages, failure.stage) ? failureStages[failure.stage] : '未知阶段',
-    message: credential?.message ?? message,
+    message:
+      failure.code === 'MODEL_FIRST_CHUNK_TIMEOUT' || failure.code === 'MODEL_REQUEST_TIMEOUT'
+        ? modelTimeoutText(failure.code, failure.modelWait)
+        : (credential?.message ?? message),
     suggestion: credential?.suggestion ?? suggestion,
     errorId: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(errorId)
       ? errorId
@@ -499,6 +506,14 @@ export function describeEvent(entry: TimelineEntry) {
         exporting: '导出并下载切图',
         saving: '保存切图产物',
       };
+      if (
+        data.phase === 'saving' &&
+        [data.added, data.changed, data.removed, data.reused].every(
+          (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
+        )
+      ) {
+        return `prepare_slices · 保存切图产物 · 新增 ${data.added}，更新 ${data.changed}，复用 ${data.reused}，移出清单 ${data.removed}，失败 ${data.failed ?? 0}`;
+      }
       return `prepare_slices · ${phases[String(data.phase)] ?? '切图中'} · 完成 ${data.completed ?? 0}/${data.total ?? 0}，失败 ${data.failed ?? 0}${Number(data.reused) > 0 ? `，复用 ${data.reused}` : ''}`;
     }
     if (data.stage === 'subagent') return describeSubagent(data);

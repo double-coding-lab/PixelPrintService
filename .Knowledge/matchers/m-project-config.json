@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "模型选择",
+    "模型偏好",
+    "公共超时配置",
     "project.config.json",
     "配置填写",
     "运行配置",

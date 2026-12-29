@@ -1,3 +1,4 @@
+import { diagnosticModelSchema, modelSourceSchema } from '../../../../shared/modelTimeout';
 import { attachRequestEncoding, type RequestEncodingDiagnostic } from './requestEncoding';
 import type { ModelRetryPlan } from './modelRetry';
 import { randomUUID } from 'node:crypto';
@@ -13,11 +14,53 @@ import { z } from 'zod';
 import { modelPreparationSchema } from './modelPreparation';
 
 /** 仅接受供应商明确返回的完整计数，缺失或非法值不估算为零。 */
-const tokenUsageSchema = z.object({
+const tokenCountsSchema = z.object({
   input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   total_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
+
+const tokenUsageSchema = tokenCountsSchema.extend({
+  cached_tokens: z.number().int().nonnegative().safe().optional().catch(undefined),
+});
+
+/** 只接受真实且一致的输入缓存计数。 */
+export function validCacheHit(input: number, hit: unknown, miss?: unknown): hit is number {
+  return (
+    Number.isSafeInteger(input) &&
+    typeof hit === 'number' &&
+    Number.isSafeInteger(hit) &&
+    hit >= 0 &&
+    hit <= input &&
+    (miss == null || miss === input - hit)
+  );
+}
+
+/** 流式聚合可能重复累计原始 usage，优先取与输入同源的 SDK 计数。 */
+function modelTokens(result: unknown) {
+  const message = result as {
+    usage_metadata?: { input_token_details?: { cache_read?: unknown } };
+    response_metadata?: {
+      usage?: {
+        prompt_tokens?: unknown;
+        prompt_cache_hit_tokens?: unknown;
+        prompt_cache_miss_tokens?: unknown;
+        prompt_tokens_details?: { cached_tokens?: unknown };
+      };
+    };
+  } | null;
+  const parsed = tokenCountsSchema.safeParse(message?.usage_metadata);
+  if (!parsed.success) return;
+  const tokens = parsed.data;
+  const sdkHit = message?.usage_metadata?.input_token_details?.cache_read;
+  if (validCacheHit(tokens.input_tokens, sdkHit)) return { ...tokens, cached_tokens: sdkHit };
+  const raw = message?.response_metadata?.usage;
+  if (raw?.prompt_tokens != null && raw.prompt_tokens !== tokens.input_tokens) return tokens;
+  const hit = raw?.prompt_cache_hit_tokens ?? raw?.prompt_tokens_details?.cached_tokens;
+  return validCacheHit(tokens.input_tokens, hit, raw?.prompt_cache_miss_tokens)
+    ? { ...tokens, cached_tokens: hit }
+    : tokens;
+}
 
 /** 请求编号只允许短标识，拒绝 URL、控制字符和常见凭据前缀。 */
 export const gatewayRequestIdSchema = z
@@ -31,6 +74,8 @@ const durationSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGE
 /** 只记录模型调用元数据，摘要、工具参数和供应商正文均不进入诊断事件。 */
 export const modelActivitySchema = z.object({
   operationId: z.string().uuid(),
+  model: diagnosticModelSchema.optional().catch(undefined),
+  source: modelSourceSchema.optional().catch(undefined),
   agentId: z.string().uuid().nullable().optional(),
   retryIndex: z.number().int().min(0).max(2).optional(),
   scope: z.enum(['generation', 'summary', 'design', 'review', 'rule_scan', 'ui']),
@@ -72,7 +117,9 @@ export type ModelRequestMetadata = Pick<
 
 /** 异步请求各自隔离，仅保留单调时钟与安全编号，不保存任何分片正文。 */
 const requestTiming = new AsyncLocalStorage<{
-  started: number;
+  retryIndex?: number;
+  model?: string;
+  source?: ModelActivity['source'];
   firstChunkAt?: number;
   gatewayRequestId?: string;
   closed?: boolean;
@@ -80,6 +127,15 @@ const requestTiming = new AsyncLocalStorage<{
   providerFailure?: GatewayDiagnostics;
   modelResponseStatus?: number;
 }>();
+
+/** 在实际 SDK 调用处绑定来源与模型，重试次数仅取当前请求的上下文。 */
+export function observeModelIdentity(model: string, source: NonNullable<ModelActivity['source']>) {
+  const timing = requestTiming.getStore();
+  if (!timing || timing.closed) return;
+  timing.model = diagnosticModelSchema.safeParse(model).data;
+  timing.source = source;
+  return (timing.retryIndex ?? 0) + 1;
+}
 
 /** 记录本次实际发送字节的摘要；并发请求各自隔离，不持有正文。 */
 export function observeModelRequestEncoding(diagnostic: RequestEncodingDiagnostic): void {
@@ -118,16 +174,17 @@ export function observeModelChunk(message: {
   content?: unknown;
   additional_kwargs?: Record<string, unknown>;
   tool_call_chunks?: { name?: string; args?: string }[];
-}): void {
+}): boolean {
   const timing = requestTiming.getStore();
-  if (!timing || timing.closed || timing.firstChunkAt !== undefined) return;
   const nonempty = (value: unknown) => typeof value === 'string' && value.length > 0;
-  if (
+  const output =
     nonempty(message.content) ||
     nonempty(message.additional_kwargs?.reasoning_content) ||
-    message.tool_call_chunks?.some((chunk) => nonempty(chunk.name) || nonempty(chunk.args))
-  )
+    message.tool_call_chunks?.some((chunk) => nonempty(chunk.name) || nonempty(chunk.args)) ===
+      true;
+  if (output && timing && !timing.closed && timing.firstChunkAt === undefined)
     timing.firstChunkAt = performance.now();
+  return output;
 }
 
 /**
@@ -156,12 +213,15 @@ export async function observeModelRequest<T>(
   await publish({ operationId, scope, status: 'started', ...requestMetadata });
   const startedSaveMs = Math.max(0, Math.round(performance.now() - saveStarted));
   const started = performance.now();
-  const timing: NonNullable<ReturnType<typeof requestTiming.getStore>> = { started };
+  const timing: NonNullable<ReturnType<typeof requestTiming.getStore>> = {
+    retryIndex: requestMetadata.retryIndex,
+  };
   /** 在持久化和重试分类前固定终点，诊断存储耗时不计入模型耗时。 */
   const finishTiming = () => {
     timing.closed = true;
     const ended = performance.now();
     return {
+      ...(timing.model && timing.source ? { model: timing.model, source: timing.source } : {}),
       durationMs: Math.round(ended - started),
       ...(timing.requestEncoding ? { requestEncoding: timing.requestEncoding } : {}),
       ...(timing.gatewayRequestId ? { gatewayRequestId: timing.gatewayRequestId } : {}),
@@ -223,11 +283,7 @@ export async function observeModelRequest<T>(
     throw error;
   }
   const measured = finishTiming();
-  const usage = tokenUsageSchema.safeParse(
-    result && typeof result === 'object' && 'usage_metadata' in result
-      ? result.usage_metadata
-      : undefined,
-  );
+  const usage = modelTokens(result);
   /** 只保存长度和结束分类，识别空响应或截断，不保存正文或内部推理。 */
   const message = result as {
     text?: unknown;
@@ -242,7 +298,7 @@ export async function observeModelRequest<T>(
     ...requestMetadata,
     startedSaveMs,
     ...measured,
-    ...(usage.success ? { tokenUsage: usage.data } : {}),
+    ...(usage ? { tokenUsage: usage } : {}),
     ...(['stop', 'length', 'tool_calls', 'content_filter'].includes(String(finishReason))
       ? { finishReason: String(finishReason) }
       : {}),

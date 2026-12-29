@@ -11,6 +11,7 @@ import { createEditService } from '../src/functions/d2c/edit/service';
 import type { EditRecord, EditStore, EditTicket } from '../src/functions/d2c/edit/store';
 import { createPreviewCache } from '../src/functions/d2c/preview/cache';
 import type { runPreviewBuild } from '../src/functions/d2c/preview/runner';
+import { createSharedCompiler } from '../src/functions/d2c/preview/sharedCompiler';
 import { createPreviewService } from '../src/functions/d2c/preview/service';
 import {
   hydratePreviewSnapshot,
@@ -57,7 +58,7 @@ function editStore() {
 }
 
 /** 业务事务替身+真实加密协议+临时磁盘缓存；构建器捕获实际字节，不访问外部服务。 */
-async function fixture(t: test.TestContext, external = true) {
+async function fixture(t: test.TestContext, external = true, shared = false) {
   const f = await messageFixture();
   const transactionContext = new AsyncLocalStorage<{ active: boolean }>();
   const transaction = f.mysql.transaction.bind(f.mysql);
@@ -87,11 +88,14 @@ async function fixture(t: test.TestContext, external = true) {
     builds.push(input);
     return [{ path: 'index.html', mimeType: 'text/html', content: input.files[0].content }];
   };
+  const privateBuilds: string[] = [];
+  const runSession = shared ? createSharedCompiler((_key, input) => run(input)) : undefined;
   const outputs = new Map<string, Buffer>();
   const preview = createPreviewService(f.mysql, {
     readLimits: () => f.runtime.d2c.limits,
     cache,
     run,
+    runSession,
     binary: () => ({
       async downloadFile(locator) {
         assert.ok(locator && typeof locator === 'object' && 'fileName' in locator);
@@ -115,8 +119,19 @@ async function fixture(t: test.TestContext, external = true) {
   const redis = editStore();
   const edit = createEditService(f.mysql, {
     store: redis.store,
-    cache,
-    run,
+    cache: shared ? createPreviewCache(path.join(root, 'edits')) : cache,
+    run: shared ? undefined : run,
+    runSession,
+    warmRunner: shared
+      ? {
+          async run(editId, input) {
+            privateBuilds.push(editId);
+            return run(input);
+          },
+          async close() {},
+          async release() {},
+        }
+      : undefined,
     readLimits: () => f.runtime.d2c.limits,
     binary: () => ({
       async downloadFile() {
@@ -143,7 +158,18 @@ async function fixture(t: test.TestContext, external = true) {
     await preview.close();
     await rm(root, { recursive: true, force: true });
   });
-  return { ...f, ...redis, content, root, cache, builds, preview, edit, transactionContext };
+  return {
+    ...f,
+    ...redis,
+    content,
+    root,
+    cache,
+    builds,
+    privateBuilds,
+    preview,
+    edit,
+    transactionContext,
+  };
 }
 
 /** 直接冻结入口保留真实权限与锁序，观察复制引用时是否触发存储操作。 */
@@ -644,4 +670,53 @@ test('授权水合保留空正文并剥离过期引用，取消信号不会读�
   assert.equal(hydrated[0].content, '');
   assert.equal(Object.hasOwn(hydrated[0], 'contentRef'), false);
   assert.deepEqual(f.content!.operations, before);
+});
+
+test('运行预览和工作区在线编译任一先打开均复用首屏，独立签票，草稿保存不污染会话', async (t) => {
+  for (const editFirst of [false, true]) {
+    const f = await fixture(t, true, true);
+    async function open() {
+      const draft = await f.edit.create(userId, f.id);
+      await waitFor(() => f.records.get(f.id)?.preview.status !== 'building');
+      const current = await f.edit.get(userId, f.id, draft.editId);
+      assert.equal(current.preview.status, 'ready');
+      return current;
+    }
+    const first = editFirst ? await open() : undefined;
+    const previewId = (await f.preview.createSession(userId, f.id)).current!.previewId;
+    await f.preview.work(new AbortController().signal);
+    const ticket = await f.preview.ticket(userId, previewId);
+    const draft = first ?? (await open());
+    assert.equal(f.builds.length, 1);
+    assert.deepEqual(f.privateBuilds, []);
+    assert.notEqual(ticket.url, draft.preview.url);
+    const token = ticket.url.split('/')[3];
+    await assert.rejects(f.edit.asset('h5', 'edit-' + draft.editId, token, 'index.html'), {
+      statusCode: 404,
+    });
+    const changed = 'export default () => <h2>private draft</h2>';
+    const saved = await f.edit.save(
+      userId,
+      f.id,
+      draft.editId,
+      {
+        baseRevision: draft.revision,
+        files: [{ path: entryPath, content: changed }],
+      },
+      true,
+    );
+    assert.equal(saved.preview.status, 'ready');
+    assert.deepEqual(f.privateBuilds, [draft.editId]);
+    assert.equal(f.builds[1].files[0].content.toString(), changed);
+    const read = () => f.preview.asset('h5', previewId, token, 'index.html');
+    assert.equal((await read()).content.toString(), original);
+    const reopened = await open();
+    assert.notEqual(reopened.editId, draft.editId);
+    assert.equal(reopened.files[0].content, original);
+    assert.equal(f.builds.length, 2);
+    await f.edit.remove(userId, f.id, reopened.editId);
+    assert.equal((await read()).content.toString(), original);
+    await assert.rejects(f.preview.createSession('employee-b', f.id), { statusCode: 404 });
+    await assert.rejects(f.edit.create('employee-b', f.id), { statusCode: 404 });
+  }
 });

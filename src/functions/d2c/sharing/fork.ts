@@ -25,6 +25,7 @@ import {
   SessionError,
 } from '../session/access';
 import { displayPayload, figmaAddress } from '../session/service';
+import { forkMessageInfo } from '../session/forkHistory';
 import { attachmentSummary } from '../session/attachments';
 import { sameUser } from '../team/access';
 import { assertArtifactPath } from '../utils/paths';
@@ -398,6 +399,7 @@ export async function forkSession(
     text: string;
     attachments?: Array<Record<string, any>>;
     messageId: string | null;
+    info: ReturnType<typeof forkMessageInfo>;
   }> = [];
   let after = 0,
     historyBytes = 0;
@@ -409,7 +411,7 @@ export async function forkSession(
         completed: true,
         seq: { [Op.gt]: after, [Op.lte]: throughSeq },
       },
-      attributes: ['seq', 'kind', 'messageId', 'displayPayload'],
+      attributes: ['seq', 'kind', 'runId', 'messageId', 'displayPayload'],
       order: [['seq', 'ASC']],
       limit: 250,
     });
@@ -423,7 +425,7 @@ export async function forkSession(
       historyBytes += Buffer.byteLength(JSON.stringify(value));
       if (messages.length >= 10000 || historyBytes > 16 * 1024 * 1024)
         throw new SessionError(413, 'FORK_TOO_LARGE', '来源对话超过分支复制限额');
-      messages.push({ ...value, messageId: row.messageId });
+      messages.push({ ...value, messageId: row.messageId, info: forkMessageInfo(sessionId, row) });
     }
     const next = rows.at(-1)!.seq!;
     if (next <= after) throw new SessionError(503, 'TIMELINE_CORRUPT', '来源对话序号无效');
@@ -445,6 +447,7 @@ export async function forkSession(
     text: string,
     refs: Array<Record<string, any>> = [],
     extra = {},
+    info?: ReturnType<typeof forkMessageInfo>,
   ) => {
     const messageId = randomUUID();
     const content =
@@ -466,6 +469,7 @@ export async function forkSession(
       displayPayload: displayPayload('message', {
         role,
         text,
+        ...info,
         ...(refs.length ? { attachments: refs } : {}),
       }),
       sdkItem: { type: 'message', role, id: messageId, status: 'completed', content, ...extra },
@@ -541,7 +545,7 @@ export async function forkSession(
       );
     for (let i = 0; i < refs.length; i++)
       text = text.replaceAll(message.attachments![i].url, refs[i].url);
-    const messageId = addMessage(message.role, text, refs);
+    const messageId = addMessage(message.role, text, refs, {}, message.info);
     copiedAttachments.push(...attachmentRows.map((row) => ({ ...row, messageId })));
   }
   const draftAttachments: ReturnType<typeof attachmentSummary>[] = [];

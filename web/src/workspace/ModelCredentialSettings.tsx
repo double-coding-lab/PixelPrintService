@@ -61,6 +61,7 @@ export default function ModelCredentialSettings() {
       setBaseUrl(value.baseUrl ?? '');
       setModelName(value.configured ? value.modelName : '');
       setToken('');
+      window.dispatchEvent(new Event('pixelprint:model-options-changed'));
       void message.success('个人模型配置已保存，Token 已加密保存');
     } catch (reason) {
       setError(errorMessage(reason));

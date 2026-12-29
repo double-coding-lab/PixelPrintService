@@ -1,3 +1,4 @@
+import { useModelChoice, ModelChoice } from './ModelChoice';
 import { RequestTeamAccess } from './TeamJoinInbox';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading from '../components/PandaLoading';
@@ -6,7 +7,7 @@ import { useSessionTitle, type SessionTitle } from './useSessionTitle';
 import SessionPeople from './SessionPeople';
 import DesignToolIcon from '../components/DesignToolIcon';
 import ActionMenu from '../components/ActionMenu';
-import FailureNotice from './FailureNotice';
+import FailureNotice, { CredentialSettingsShortcut } from './FailureNotice';
 import { mayRenameSession } from './managementPermissions';
 import ForkSession from './ForkSession';
 import { SessionBranchContext } from './SessionBranchContext';
@@ -96,6 +97,7 @@ export function TimelineEvent({
         <span className="interruption-summary">
           <Icon name="pause" />
           {failure ? '执行已暂停，文件和对话已保留' : describeEvent(entry)}
+          {failure && <CredentialSettingsShortcut reason={failure.code} />}
         </span>
         {typeof entry.runId === 'string' && /^[\w-]{1,128}$/.test(entry.runId) && (
           <div className="failure-details">
@@ -127,6 +129,7 @@ export function TimelineEvent({
 
 /** 先取得会话归属，再补齐历史并订阅；切换只关闭订阅，不操作后台执行。 */
 export default function SessionPanel({
+  team = false,
   sessionId,
   workspaceId,
   onDirty,
@@ -136,6 +139,7 @@ export default function SessionPanel({
   onOpenSession,
   onNameChange,
 }: {
+  team?: boolean;
   sessionId: string;
   workspaceId: string;
   onDirty: (dirty: boolean) => void;
@@ -208,6 +212,7 @@ export default function SessionPanel({
   const imagePicker = useRef<HTMLInputElement | null>(null);
   const sendingLock = useRef(false);
   const imagesBlocked = images.some((image) => image.status !== 'ready');
+  const models = useModelChoice(workspaceId, sessionId, team, true, session?.lastModelId);
   const draft = useSessionDraft(workspaceId, sessionId);
   const { text: prompt, setText: setPrompt } = draft;
   const hasMessage = !!prompt.trim() || images.length > 0;
@@ -219,7 +224,7 @@ export default function SessionPanel({
   const [outgoing, setOutgoing] = useState<{ text: string; edited: boolean } | null>(null);
   const [controlling, setControlling] = useState(false);
   const resumeRequest = useRef<{ runId: string; clientRequestId: string } | null>(null);
-  const [sendError, setSendError] = useState('');
+  const [sendError, setSendError] = useState<LoadFailure>();
   const [focused, setFocused] = useState(false);
   const [conversationWidth, setConversationWidth] = useState(55);
   const pending = useRef<{
@@ -231,6 +236,7 @@ export default function SessionPanel({
     clientRequestId: string;
     mode: 'queue' | 'guidance';
     queued: boolean;
+    modelId?: string;
   } | null>(null);
   const mounted = useRef(true);
   const timeline = useRef<HTMLOListElement>(null);
@@ -279,7 +285,7 @@ export default function SessionPanel({
     if (action === 'resume' && resumeRequest.current?.runId !== runId)
       resumeRequest.current = { runId, clientRequestId: crypto.randomUUID() };
     setControlling(true);
-    setSendError('');
+    setSendError(undefined);
     onBusy(true);
     try {
       await data(`${path}/${action}`, {
@@ -290,7 +296,7 @@ export default function SessionPanel({
       acceptSnapshot(latest);
       if (action === 'resume') resumeRequest.current = null;
     } catch (reason) {
-      if (mounted.current) setSendError(errorMessage(reason));
+      if (mounted.current) setSendError(loadFailure(reason));
     } finally {
       onBusy(false);
       if (mounted.current) setControlling(false);
@@ -365,29 +371,38 @@ export default function SessionPanel({
         ? pendingDelivery.current
         : {
             clientRequestId: input.clientRequestId,
+            modelId: mode || !guideCurrent ? models.modelId : undefined,
             mode: mode ?? (guideCurrent ? 'guidance' : 'queue'),
             queued:
               (!!session.activeRunId && !canResume) || queue.items.length > 0 || mode === 'queue',
           };
     if (mode && delivery.mode !== mode) {
-      setSendError('上一条发送尚未确认，请先按原方式重试');
+      setSendError({ message: '上一条发送尚未确认，请先按原方式重试' });
       return;
     }
+    if (
+      delivery.mode !== 'guidance' &&
+      (!delivery.modelId || models.error || delivery.modelId !== models.modelId)
+    ) {
+      setSendError({ message: models.error || '上一条发送尚未确认，请使用原模型重试' });
+      return;
+    }
+    const payload = { ...input, ...(delivery.modelId ? { modelId: delivery.modelId } : {}) };
     const clearSentDraft = draft.capture();
     pending.current = input;
     pendingDelivery.current = delivery;
     sendingLock.current = true;
     setSending(true);
     if (session.repository) setOutgoing({ text: input.content, edited: false });
-    setSendError('');
+    setSendError(undefined);
     onBusy(true);
     try {
       if (delivery.queued) {
-        await queue.submit(input, delivery.mode);
+        await queue.submit(payload, delivery.mode);
       } else {
         await data<{ runId: string; status: string }>(`${path}/messages`, {
           method: 'POST',
-          body: JSON.stringify(input),
+          body: JSON.stringify(payload),
         });
       }
       clearSentDraft();
@@ -404,8 +419,18 @@ export default function SessionPanel({
           setRetry((value) => value + 1);
       }
     } catch (reason) {
-      if (mounted.current && currentSessionId.current === sessionId)
-        setSendError(errorMessage(reason));
+      if (mounted.current && currentSessionId.current === sessionId) {
+        const problem = loadFailure(reason);
+        if (
+          problem.reason === 'MODEL_OPTION_UNAVAILABLE' ||
+          problem.reason === 'MODEL_CREDENTIAL_UNAVAILABLE'
+        ) {
+          pending.current = null;
+          pendingDelivery.current = null;
+          models.refresh();
+        }
+        setSendError(problem);
+      }
     } finally {
       if (currentSessionId.current === sessionId) {
         sendingLock.current = false;
@@ -1063,7 +1088,13 @@ export default function SessionPanel({
                 </div>
               )}
               {sendError && (
-                <Alert type="error" showIcon title={sendError} className="feedback-alert" />
+                <Alert
+                  type="error"
+                  showIcon
+                  title={sendError.message}
+                  className="feedback-alert"
+                  action={<CredentialSettingsShortcut {...sendError} />}
+                />
               )}
               <div className="composer-toolbar">
                 <Button
@@ -1076,6 +1107,7 @@ export default function SessionPanel({
                 >
                   添加截图
                 </Button>
+                <ModelChoice choice={models} disabled={sending || queue.pending} />
                 <span
                   className={
                     canResume || session?.activeRunId ? 'muted' : 'muted composer-shortcut'

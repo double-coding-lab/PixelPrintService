@@ -59,7 +59,13 @@ test('generation checks personal credentials, reuses target workspace and create
   const c = client(async (url, init) => {
     calls.push({ path: new URL(url).pathname, body: init.body && JSON.parse(init.body) });
     assert.equal(init.headers.Authorization, 'Bearer fixture-token');
-    if (url.includes('/model/')) return response({ configured: true });
+    if (url.endsWith('/model/options'))
+      return response({
+        options: [
+          { id: 'mine', source: 'personal', modelName: 'demo' },
+          { id: 'shared', source: 'platform', modelName: 'demo' },
+        ],
+      });
     if (url.includes('/figma/')) return response({ configured: true, credentialId: 'mine' });
     if (url.endsWith('/cli')) return response({ workspaceId: 'w', cliTarget: 'h5' });
     if (url.endsWith('/w')) return response({ status: 'ready' });
@@ -71,12 +77,14 @@ test('generation checks personal credentials, reuses target workspace and create
         source: { url: 'https://figma.com/design/ABC/?node-id=1-2', name: 'Home' },
         target: 'h5',
         requirement: 'Click',
+        modelId: 'shared',
       })
     ).url,
     origin + '/workbench/w/sessions/s',
   );
   const writes = calls.filter((x) => x.path.endsWith('/sessions'));
   assert.equal(writes.length, 1);
+  assert.equal(writes[0].body.modelId, 'shared');
   assert.equal(writes[0].body.credentialId, 'mine');
   assert.equal(writes[0].body.initialMessage, 'Click');
   await assert.rejects(() => c.generate({ source: {}, target: 'xtaro' }));
@@ -94,7 +102,13 @@ test('missing personal credentials stops before creating workspace or session', 
 test('ambiguous failed session creation is never automatically repeated', async () => {
   let writes = 0;
   const c = client(async (url) => {
-    if (url.includes('/model/')) return response({ configured: true });
+    if (url.endsWith('/model/options'))
+      return response({
+        options: [
+          { id: 'mine', source: 'personal', modelName: 'demo' },
+          { id: 'shared', source: 'platform', modelName: 'demo' },
+        ],
+      });
     if (url.includes('/figma/')) return response({ configured: true, credentialId: 'mine' });
     if (url.endsWith('/cli')) return response({ workspaceId: 'w', cliTarget: 'rn' });
     if (url.endsWith('/w')) return response({ status: 'ready' });
@@ -140,4 +154,14 @@ test('malicious authorization origin and unbounded responses are rejected withou
   c.fetch = async () => new Response('x'.repeat(2 * 1024 * 1024 + 1));
   await assert.rejects(() => c.request('/api/test'), /读取上限/);
   await assert.rejects(() => c.request('//evil.test/api/test'), /路径无效/);
+});
+
+test('revoked model stops before creating any resource', async () => {
+  const c = client(async (url) => {
+    if (url.endsWith('/model/options'))
+      return response({ options: [{ id: 'a', source: 'personal', modelName: 'demo' }] });
+    assert.ok(url.endsWith('/figma/status'));
+    return response({ configured: true, credentialId: 'figma' });
+  });
+  await assert.rejects(() => c.generate({ source: {}, target: 'h5', modelId: 'old' }), /重新选择/);
 });

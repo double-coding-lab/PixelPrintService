@@ -6,6 +6,9 @@ export const sliceProgressSchema = z.object({
   total: z.number().int().nonnegative(),
   completed: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
+  added: z.number().int().nonnegative().optional(),
+  changed: z.number().int().nonnegative().optional(),
+  removed: z.number().int().nonnegative().optional(),
   reused: z.number().int().nonnegative().optional(),
 });
 export type SliceProgress = z.infer<typeof sliceProgressSchema>;

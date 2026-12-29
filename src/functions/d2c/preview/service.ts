@@ -27,6 +27,8 @@ import type { StorageFileClient } from '@/hooks/tools/storage';
 import { ownedSession, requireIdentifier, SessionError } from '../session/access';
 import { assertArtifactPath } from '../utils/paths';
 import { taskImageDirectory } from '../utils/imageObjectName';
+import { compilerScope, type SessionCompiler } from './sharedCompiler';
+import type { createEditAssetCache } from '../edit/assetCache';
 import type { runPreviewBuild } from './runner';
 import { contentModel, resolveTextContent } from '../content/runtime';
 
@@ -41,6 +43,8 @@ type Manifest = {
   observedFileRevision?: number;
   dependencyRetry?: boolean;
   recoveryAttempted?: boolean;
+  compilerScope?: string;
+  queuedAtMs?: number;
   files?: Array<{
     path: string;
     mimeType: string;
@@ -53,13 +57,58 @@ type Manifest = {
 };
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
-type RetryPolicy = boolean | 'recover';
+type RetryPolicy = boolean | 'recover' | { interrupted: string };
+
+/** 只记录排队、分阶段耗时和复用情况，不记录文件或编译输入。 */
+function buildTrace(
+  row: D2cPreview,
+  kind: 'worker' | 'rebuild',
+  report?: (details: Record<string, unknown>) => void,
+) {
+  const started = performance.now();
+  const queuedAt = (row.buildManifest as Manifest).queuedAtMs ?? row.createdAt?.getTime?.();
+  const queueWaitMs = kind === 'worker' && queuedAt ? Math.max(0, Date.now() - queuedAt) : 0;
+  const metrics: Record<string, number> = {};
+  const phaseMs: Record<string, number> = {};
+  let phase = 'prepare';
+  let since = started;
+  function change(next: string) {
+    if (next === phase) return;
+    const now = performance.now();
+    phaseMs[phase] = (phaseMs[phase] ?? 0) + Math.round(now - since);
+    phase = next;
+    since = now;
+  }
+  return {
+    metrics,
+    change,
+    finish(outcome: string) {
+      change('end');
+      try {
+        report?.({
+          sessionId: row.sessionId,
+          previewId: row.previewId,
+          kind,
+          outcome,
+          queueWaitMs,
+          phaseMs,
+          ...metrics,
+          totalMs: Math.round(performance.now() - started) + queueWaitMs,
+        });
+      } catch {
+        /* 日志失败不能改变构建结果。 */
+      }
+    },
+  };
+}
 
 function shouldRetry(row: D2cPreview, policy: RetryPolicy) {
   if (row.status !== 'failed' || !policy) return false;
   if (policy === true) return true;
   if ((row.buildManifest as Manifest).recoveryAttempted) return false;
   const diagnostic = previewFailureDiagnostic(row.error);
+  if (typeof policy === 'object')
+    return row.previewId === policy.interrupted && diagnostic.code === 'BUILD_INTERRUPTED';
   return (
     ['BUILD_TIMEOUT', 'BUILD_INTERRUPTED', 'CACHE_WRITE_FAILED'].includes(diagnostic.code) ||
     (diagnostic.code === 'BUILD_FAILED' && !diagnostic.file && !diagnostic.module)
@@ -92,6 +141,9 @@ export function createPreviewService(
     imageVariants?: WebpLookup;
     binary: () => StorageFileClient;
     run: typeof runPreviewBuild;
+    runSession?: SessionCompiler;
+    assetCache?: Pick<ReturnType<typeof createEditAssetCache>, 'read'>;
+    timing?: (details: Record<string, unknown>) => void;
     readLimits: () => { textFileBytes: number; filesPerSession: number; uploadBytes: number };
     report?: (phase: string, reason: string, details?: Record<string, unknown>) => void;
     cache?: PreviewCache;
@@ -367,7 +419,15 @@ export function createPreviewService(
       let content: Buffer | null = typeof text === 'string' ? Buffer.from(text) : null;
       if (file.kind !== 'source' && file.objectLocator) {
         try {
-          content = await options.binary().downloadFile(file.objectLocator, { signal });
+          const download = () => options.binary().downloadFile(file.objectLocator!, { signal });
+          content =
+            row.sessionId && options.assetCache && file.sha256 && file.size != null
+              ? await options.assetCache.read(
+                  { sha256: file.sha256, size: file.size },
+                  download,
+                  signal,
+                )
+              : await download();
         } catch (error) {
           signal.throwIfAborted();
           if (!isMissingImageAsset(file, error)) throw error;
@@ -400,6 +460,7 @@ export function createPreviewService(
     row: D2cPreview,
     signal: AbortSignal,
     progress?: (phase: string, artifactPath?: string) => void,
+    metrics?: Record<string, number>,
   ) {
     const manifest = row.buildManifest as Manifest;
     const config = row.configSnapshot?.config as
@@ -409,7 +470,7 @@ export function createPreviewService(
     const files = await inputs(row, signal, (file) => progress?.('input', file));
     progress?.('build', manifest.entryPath);
     signal.throwIfAborted();
-    return options.run({
+    const input: Parameters<typeof runPreviewBuild>[0] = {
       files,
       target: manifest.target,
       entryPath: manifest.entryPath,
@@ -418,7 +479,11 @@ export function createPreviewService(
         outputBase: Number(config?.unit?.outputBase ?? 750),
       },
       signal,
-    });
+    };
+    // 历史批次没有授权范围摘要，冻结版本也始终使用独立构建。
+    if (row.sessionId && manifest.compilerScope && options.runSession)
+      return options.runSession(manifest.compilerScope, input, metrics);
+    return options.run(input);
   }
 
   /** 发布前核验输出白名单、重复路径和体积；版本与会话共用同一约束。 */
@@ -449,18 +514,22 @@ export function createPreviewService(
   /** ready 在其他实例并不意味着本机有文件；本机重建合并且保留数据库票据。 */
   function rebuild(row: D2cPreview, retry: RetryPolicy = false) {
     const key = cacheKey(row);
+    if (typeof retry === 'object' && retry.interrupted !== row.previewId) return;
     if (rebuilding.has(key)) return rebuilding.get(key)!;
     const prior = rebuildErrors.get(key);
+    if (typeof retry === 'object' && prior?.diagnostic.code !== 'BUILD_INTERRUPTED') return;
     if (prior && retry !== true) {
-      if (retry === 'recover' ? prior.recoveryAttempted : Date.now() < prior.retryAt) return;
+      if (retry ? prior.recoveryAttempted : Date.now() < prior.retryAt) return;
     }
     rebuildErrors.delete(key);
     const started = performance.now();
-    const recovering = !!prior && retry === 'recover';
+    const recovering = !!prior && (retry === 'recover' || typeof retry === 'object');
 
     /** 同一缓存键只运行一个任务。每次重新读取同一冻结快照，不受会话后续修改影响。 */
     async function attempt(timeoutMs: number, second = false): Promise<void> {
       const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)]);
+      const trace = buildTrace(row, 'rebuild', options.timing);
+      let outcome = 'ready';
       let phase = 'cache_probe';
       let artifactPath: string | undefined;
       let phaseStart = performance.now();
@@ -468,17 +537,26 @@ export function createPreviewService(
         if (await cache.has(key)) return;
         signal.throwIfAborted();
         phase = 'snapshot';
+        trace.change(phase);
         const frozen = await find(row.previewId!, undefined, true);
-        const built = await build(frozen, signal, (next, file) => {
-          if (next !== phase) phaseStart = performance.now();
-          phase = next;
-          artifactPath = file;
-        });
+        const built = await build(
+          frozen,
+          signal,
+          (next, file) => {
+            if (next !== phase) phaseStart = performance.now();
+            phase = next;
+            artifactPath = file;
+            trace.change(next);
+          },
+          trace.metrics,
+        );
         signal.throwIfAborted();
         phase = 'output';
+        trace.change(phase);
         artifactPath = undefined;
         validateBuilt(built);
         phase = 'cache';
+        trace.change(phase);
         await cache.write(key, built);
         notify(row.sessionId!);
       } catch (error) {
@@ -492,6 +570,7 @@ export function createPreviewService(
               : failure?.reason,
           diagnostic: failure?.diagnostic,
         });
+        outcome = diagnostic.code;
         const elapsedMs = Math.ceil(performance.now() - started);
         // 保留原有首次 120 秒额度。预留进程清理、轮询和取票时间，避免两次完整超时。
         const remaining = Math.min(30_000, 155_000 - elapsedMs);
@@ -527,10 +606,12 @@ export function createPreviewService(
         rebuildErrors.set(key, {
           diagnostic,
           retryAt: Date.now() + 30_000,
-          recoveryAttempted: second || recovering || !!prior?.recoveryAttempted,
+          recoveryAttempted: second || recovering || (retry !== true && !!prior?.recoveryAttempted),
         });
         if (rebuildErrors.size > 1000) rebuildErrors.delete(rebuildErrors.keys().next().value!);
         notify(row.sessionId!);
+      } finally {
+        trace.finish(outcome);
       }
     }
 
@@ -718,7 +799,12 @@ export function createPreviewService(
         current ??= blocked;
         // Keep the original failed snapshot/hash/revision as evidence. A blocked newer
         // revision has not been compiled; no database row or process-local cache is needed.
-        if (create && current && !blocked) {
+        if (
+          create &&
+          current &&
+          !blocked &&
+          (typeof retry !== 'object' || shouldRetry(current, retry))
+        ) {
           const latest = await find(current.previewId!, transaction);
           const requeue = shouldRetry(latest, retry);
           await latest.update(
@@ -736,7 +822,18 @@ export function createPreviewService(
                 ...latest.buildManifest,
                 entries: input.entries,
                 observedFileRevision: input.session.fileRevision,
-                ...(requeue && retry === 'recover' ? { recoveryAttempted: true } : {}),
+                ...(requeue
+                  ? {
+                      queuedAtMs: Date.now(),
+                      compilerScope: compilerScope(
+                        userId,
+                        sessionId,
+                        input.configSnapshot,
+                        options.readLimits(),
+                      ),
+                      recoveryAttempted: retry !== true,
+                    }
+                  : {}),
                 dependencyRetry:
                   retry === true || (latest.buildManifest as Manifest).dependencyRetry === true,
               },
@@ -746,7 +843,8 @@ export function createPreviewService(
           current = latest;
           if (requeue) changed(current, transaction);
         }
-        if (create && input.entryPath && !current) {
+        // 延迟到达的恢复请求不能为新输入创建任务或撤销新队列。
+        if (create && input.entryPath && !current && typeof retry !== 'object') {
           for (const row of matching.filter((row) => row.status === 'queued')) {
             await row.update(
               { status: 'failed', error: { reason: 'PREVIEW_SUPERSEDED' } },
@@ -772,6 +870,13 @@ export function createPreviewService(
                 target: input.session.target!,
                 entryPath: input.entryPath,
                 inputHash,
+                queuedAtMs: Date.now(),
+                compilerScope: compilerScope(
+                  userId,
+                  sessionId,
+                  input.configSnapshot,
+                  options.readLimits(),
+                ),
                 entries: input.entries,
                 observedFileRevision: input.session.fileRevision,
                 dependencyRetry: retry === true,
@@ -1104,7 +1209,7 @@ export function createPreviewService(
               status: 'failed',
               leaseOwner: null,
               leaseExpiresAt: null,
-              error: { reason: 'BUILD_INTERRUPTED' },
+              error: { reason: 'BUILD_INTERRUPTED', phase: 'lease_expired' },
             },
             { transaction },
           );
@@ -1163,29 +1268,53 @@ export function createPreviewService(
       if (!row) return false;
       const previewId = row.previewId!;
       const controller = new AbortController();
+      const trace = buildTrace(row, 'worker', options.timing);
+      let interruption = 'worker_shutdown';
+      let outcome = 'ready';
       let abortReason = 'BUILD_INTERRUPTED';
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop, { once: true });
       if (signal.aborted) stop();
       const timeout = setTimeout(() => {
+        if (controller.signal.aborted) return;
         abortReason = 'BUILD_TIMEOUT';
         stop();
       }, 120000);
-      /** 长构建续租失败立即取消；结算仍校验owner，不接受旧执行者写入。 */
+      /** 续租和结算只读取租约与状态，避免反复加载源码。 */
       async function settle(values: Record<string, unknown>) {
         return mysql.transaction(async (transaction) => {
-          const current = await find(previewId, transaction);
-          if (current.status !== 'building' || current.leaseOwner !== owner)
+          const current = await previews.findOne({
+            where: { previewId },
+            attributes: ['id', 'previewId', 'sessionId', 'status', 'leaseOwner'],
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          if (current?.status !== 'building' || current.leaseOwner !== owner)
             throw new Error('LEASE_LOST');
           await current.update(values, { transaction });
           if (values.status) changed(current, transaction);
         });
       }
       let heartbeat: Promise<void> | undefined;
+      let missedHeartbeat = false;
       const timer = setInterval(() => {
-        if (heartbeat) return;
+        if (heartbeat || controller.signal.aborted) return;
         heartbeat = settle({ leaseExpiresAt: new Date(Date.now() + 300000) })
-          .catch(stop)
+          .then(() => {
+            missedHeartbeat = false;
+          })
+          .catch((error) => {
+            if (controller.signal.aborted) return;
+            const lost = error instanceof Error && error.message === 'LEASE_LOST';
+            // 5 分钟租期覆盖 120 秒构建。允许一次瞬时故障，明确失权立即停止。
+            if (!lost && !missedHeartbeat) {
+              missedHeartbeat = true;
+              trace.metrics.heartbeatMisses = (trace.metrics.heartbeatMisses ?? 0) + 1;
+              return;
+            }
+            interruption = lost ? 'lease_lost' : 'heartbeat_failed';
+            stop();
+          })
           .finally(() => {
             heartbeat = undefined;
           });
@@ -1224,6 +1353,7 @@ export function createPreviewService(
           );
           controller.signal.throwIfAborted();
           if (blocked) {
+            outcome = 'dependency_blocked';
             await settle({
               status: 'failed',
               leaseOwner: null,
@@ -1233,15 +1363,26 @@ export function createPreviewService(
             return true;
           }
         }
-        const built = await build(row, controller.signal, (stage) => {
-          phase = stage;
-        });
+        const built = await build(
+          row,
+          controller.signal,
+          (stage) => {
+            phase = stage;
+            trace.change(stage);
+          },
+          trace.metrics,
+        );
+        controller.signal.throwIfAborted();
+        phase = 'output';
+        trace.change(phase);
         validateBuilt(built);
         if (row.sessionId) {
           phase = 'cache';
+          trace.change(phase);
           await cache.write(cacheKey(row), built);
         }
         phase = row.sessionId ? 'cache' : 'upload';
+        trace.change(phase);
         const frozenVersion =
           row.versionId && built.some((file) => file.mimeType.startsWith('image/'))
             ? await versions.findOne({ where: { versionId: row.versionId } })
@@ -1275,6 +1416,8 @@ export function createPreviewService(
           });
         }
         controller.signal.throwIfAborted();
+        phase = 'publish';
+        trace.change(phase);
         await settle({
           status: 'ready',
           leaseOwner: null,
@@ -1288,7 +1431,13 @@ export function createPreviewService(
           : error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message)
             ? error.message
             : 'BUILD_FAILED';
+        outcome = reason;
         options.report?.(phase, reason, {
+          ...(reason === 'BUILD_INTERRUPTED'
+            ? { interruption }
+            : reason === 'PREVIEW_BUILD_CANCELLED'
+              ? { interruption: 'runner_cancelled' }
+              : {}),
           previewId: row.previewId,
           sessionId: row.sessionId,
           ...previewFailureDetails(error),
@@ -1313,6 +1462,7 @@ export function createPreviewService(
       } finally {
         clearTimeout(timeout);
         clearInterval(timer);
+        trace.finish(outcome);
         signal.removeEventListener('abort', stop);
         await heartbeat;
       }

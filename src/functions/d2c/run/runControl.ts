@@ -27,11 +27,19 @@ export function watchControl(
 /** 只针对明确限定范围的需求收紧默认切图，后续明确改为全页时可解除。 */
 export function localScope(text: string, previous = false) {
   if (
+    /(?:实现|生成|还原|改为|改成|做|更新|重切|刷新)(?:整个页面|整页|全页|全部页面|全部切图)/.test(
+      text,
+    )
+  )
+    return false;
+  if (
+    /(?:只|仅)(?:需(?:要)?)?(?:更新|替换|重切|刷新)|(?:几个|几张|这些|这几处|这几个|部分).{0,60}(?:切图|图层|楼层|louceng|换图)|(?:切图|图片).{0,20}(?:其他|其余).{0,6}(?:不动|不变)/i.test(
+      text,
+    ) ||
     /只(?:需(?:要)?|要)?(?:实现|生成|还原|做|修改|改|处理|切)|仅(?:需|实现|生成|还原|做|修改|改|处理|切)|局部(?:生成|切图|还原)|only (?:implement|build|render)/i.test(
       text,
     )
   )
     return true;
-  if (/(?:实现|生成|还原|改为|改成|做)(?:整个页面|整页|全页|全部页面)/.test(text)) return false;
   return previous;
 }

@@ -1,3 +1,4 @@
+import type { SliceTarget, SliceAudit, SliceBinding } from './sliceAudit';
 import { rulePerformance, visualFeedback } from '../rules/performance';
 import { participates } from './sourcePaths';
 import { defaultFontFaces, fontFacesSchema } from '@/config/fontFaces';
@@ -31,7 +32,9 @@ export function createPreviewInspection(input: {
   capture?: typeof runPreviewCapture;
   timing?: ReturnType<typeof rulePerformance>;
   editScope?: (entry: string) => string | undefined;
-  layoutChecks?: (focus?: string) => Promise<PreviewLayoutCheck[]>;
+  layoutChecks?: (
+    focus?: string,
+  ) => Promise<PreviewLayoutCheck[] | { checks: PreviewLayoutCheck[]; targets: SliceTarget[] }>;
   onVisual?: (
     capture: PreviewCaptureResult,
     focus?: string,
@@ -62,6 +65,30 @@ export function createPreviewInspection(input: {
     | { entry: string; page: boolean; interaction: boolean; generation: number }
     | undefined;
   let failedInspectionEntry: string | undefined;
+  const sliceProblems = new Map<string, string>();
+  const recoveredLines = new Map<string, string>();
+  function recordSlices(audit: SliceAudit | undefined, targets: SliceTarget[], entry: string) {
+    if (!audit) return;
+    if (audit.failures || audit.unverified || audit.truncated) lastPass = undefined;
+    for (const t of targets.slice(0, 96)) {
+      sliceProblems.delete(entry + '#' + t.id);
+      if (audit.recoveredLines?.includes(t.id)) recoveredLines.set(t.id, t.path);
+      else recoveredLines.delete(t.id);
+    }
+    for (const issue of audit.issues) {
+      if (!['transparent', 'covered', 'wrong', 'text', 'broken'].includes(issue.reason)) continue;
+      if (sliceProblems.size < 32)
+        sliceProblems.set(
+          entry + '#' + issue.id,
+          entry +
+            ' 节点 ' +
+            issue.id +
+            '：' +
+            audit.hints[issue.reason] +
+            (issue.blocker ? ' 遮挡节点 ' + issue.blocker : ''),
+        );
+    }
+  }
   const layoutProblems = new Map<string, string>();
   let wholePagePending = false;
   let selectedEntry: string | undefined;
@@ -222,6 +249,8 @@ export function createPreviewInspection(input: {
       changeCount++;
       dirty = true;
       layoutProblems.clear();
+      sliceProblems.clear();
+      recoveredLines.clear();
       wholePagePending = input.requireWholePage === true;
       if (scheduled) clearTimeout(scheduled);
       scheduled = setTimeout(() => {
@@ -235,9 +264,17 @@ export function createPreviewInspection(input: {
       }, 800);
       scheduled.unref();
     },
-    /** Only current-source geometry failures enter the existing bounded delivery repair loop. */
+    /** An empty PNG cannot pass just because the caller skipped capture. */
+    hasSliceIssues(bindings?: Map<string, SliceBinding[]>) {
+      if (sliceProblems.size) return true;
+      for (const entries of bindings?.values() ?? [])
+        if (entries.some((e) => e.alpha === 'empty' && recoveredLines.get(e.id) !== e.path))
+          return true;
+      return false;
+    },
+    /** Only current-source failures enter the existing bounded delivery repair loop. */
     problems() {
-      return dirty ? [] : [...layoutProblems.values()].slice(0, 8);
+      return dirty ? [] : [...sliceProblems.values(), ...layoutProblems.values()].slice(0, 8);
     },
     tools: {
       /** 复用自动预览的真实失败结果；不轮询、不新增构建，也不使用旧修订猜测当前错误。 */
@@ -279,6 +316,7 @@ export function createPreviewInspection(input: {
         return !dirty &&
           !wholePagePending &&
           !layoutProblems.size &&
+          !sliceProblems.size &&
           lastPass?.generation === changeCount
           ? lastPass
           : undefined;
@@ -325,12 +363,14 @@ export function createPreviewInspection(input: {
             ? await input.editRegion?.(preview.entryPath, scopedId)
             : undefined;
         const focus = region?.nodeId ?? scopedId;
-        const baseline =
+        const measured =
           !explicit.actions?.length && !explicit.focusSelector
             ? input.layoutChecks
               ? await timing.measure('baseline', () => input.layoutChecks!(focus))
               : []
             : [];
+        const baseline = Array.isArray(measured) ? measured : measured.checks;
+        const targets = Array.isArray(measured) ? [] : measured.targets;
         const inspection = previewInspectionOptionsSchema.parse({
           ...explicit,
           ...(explicit.layoutChecks?.length || baseline.length
@@ -358,18 +398,29 @@ export function createPreviewInspection(input: {
             width: 375,
             fontFaces,
             inspection,
-            revision: region
+            revision: targets.length
               ? JSON.stringify([
                   revision,
-                  region.nodeId,
-                  region.digest,
-                  region.box,
-                  region.designWidth,
-                  region.designHeight,
+                  focus,
+                  region?.digest,
+                  region?.box,
+                  region?.designWidth,
+                  region?.designHeight,
+                  targets.slice(0, 96),
+                  targets.length,
                 ])
-              : focus
-                ? JSON.stringify([revision, focus])
-                : revision,
+              : region
+                ? JSON.stringify([
+                    revision,
+                    region.nodeId,
+                    region.digest,
+                    region.box,
+                    region.designWidth,
+                    region.designHeight,
+                  ])
+                : focus
+                  ? JSON.stringify([revision, focus])
+                  : revision,
           });
           return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
         }
@@ -418,6 +469,8 @@ export function createPreviewInspection(input: {
               (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef))
             ) {
               recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
+              if (generation === changeCount)
+                recordSlices(value.sliceAudit, targets, preview.entryPath);
               if (value.ok) recordPassingCapture(value);
               if (value.visualWarnings?.length) {
                 timing.costs.limited += value.visualWarnings.length;
@@ -447,6 +500,7 @@ export function createPreviewInspection(input: {
           const capture = await (input.capture ?? runPreviewCapture)({
             files: files.files,
             registeredImages: input.registeredImages?.(),
+            ...(targets.length ? { sliceTargets: targets } : {}),
             fontProxyUrl: input.fontProxyUrl,
             fontFaces,
             target: files.target,
@@ -509,6 +563,8 @@ export function createPreviewInspection(input: {
             if (generation === changeCount)
               await input.onEvidence?.(capture, fileRevision).catch(() => undefined);
             recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
+            if (generation === changeCount)
+              recordSlices(capture.sliceAudit, targets, preview.entryPath);
             recordPassingCapture(capture);
           }
           const output = JSON.stringify({
@@ -523,6 +579,7 @@ export function createPreviewInspection(input: {
             ...(capture.truncated ? { truncated: true } : {}),
             ...(capture.interaction ? { interaction: capture.interaction } : {}),
             ...(capture.coverage ? { coverage: capture.coverage } : {}),
+            ...(capture.sliceAudit ? { sliceAudit: capture.sliceAudit } : {}),
             ...(capture.layout ? { layout: capture.layout } : {}),
             ...(visualWarnings.length ? { visualWarnings } : {}),
             ...(limited
@@ -535,9 +592,13 @@ export function createPreviewInspection(input: {
             missingAssets: capture.missingAssets,
             message: incomplete
               ? '截图资源不完整，无法验收视觉效果。可直接重试截图，持续缺失时请报告缺少的资源。'
-              : capture.coverage?.comparison
-                ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
-                : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
+              : capture.sliceAudit?.failures
+                ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
+                : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
+                  ? '部分切图未核验。检查条件渲染、节点归属或局部截图；不要把缺少证据当作资源丢失。'
+                  : capture.coverage?.comparison
+                    ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
+                    : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
           if (!incomplete) checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);

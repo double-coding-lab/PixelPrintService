@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "分支头像",
+    "继承历史折叠",
     "广场",
     "公开会话",
     "发布撤回",

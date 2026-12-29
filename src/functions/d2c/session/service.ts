@@ -1,3 +1,10 @@
+import { legacyForkInfo } from './forkHistory';
+import type { D2cRuntimeConfig } from '@/config/d2c';
+import {
+  checkSelectedCredential,
+  resolveModelOption,
+  snapshotModelId,
+} from '../credential/modelOptions';
 import { enqueueCheckpointCleanup } from './checkpointCleanupQueue';
 import { retainSessionArtifacts } from '../version/retention';
 import { migrateSession, type SessionMigrationInput } from './migration';
@@ -49,6 +56,10 @@ const messageSchema = z.object({
   switchedModel: z.string().optional(),
   role: z.enum(['user', 'assistant']),
   authorUserId: z.string().min(1).max(64).optional(),
+  forkRound: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   text: z.string().max(65536),
   attachments: z
     .array(
@@ -375,7 +386,7 @@ export async function appendFileEvent(
  * 创建会话元数据、软删除与时间线查询服务，所有业务操作校验用户归属。
  * 创建会话只写 MySQL；发送消息和执行模型分别由 messages.ts 与 run/ 管理。
  */
-export function createSessionService(mysql: Sequelize) {
+export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRuntimeConfig) {
   const sessions = mysql.models.D2cSession as typeof D2cSession;
   const timeline = mysql.models.D2cTimeline as typeof D2cTimeline;
   const credentials = mysql.models.D2cCredential as typeof D2cCredential;
@@ -464,6 +475,7 @@ export function createSessionService(mysql: Sequelize) {
         figmaUrl?: string;
         credentialId?: string;
         initialMessage?: string;
+        modelId?: string;
       },
       creatorName?: string,
       startGeneration?: (session: D2cSession, transaction: Transaction) => Promise<void>,
@@ -500,12 +512,30 @@ export function createSessionService(mysql: Sequelize) {
           if (!credential || credential.ownerUserId !== userId || credential.status !== 'active')
             throw new SessionError(422, 'CREDENTIAL_UNAVAILABLE', 'Figma 凭据不可用');
         }
-        const personalModel = await findOrderedOne(credentials, 'credentialId', {
-          where: { ownerUserId: userId, kind: 'model', status: 'active' },
-          attributes: ['credentialId'],
-          order: [['revision', 'DESC']],
-          transaction,
-        });
+        let modelCredentialId: string | null;
+        if (input.modelId !== undefined) {
+          if (!readConfig) throw new SessionError(503, 'RUNTIME_UNAVAILABLE', '执行配置尚未就绪');
+          const runtime = readConfig();
+          const selected = await resolveModelOption(
+            mysql,
+            transaction,
+            runtime,
+            userId,
+            workspace.teamId,
+            input.modelId,
+          );
+          modelCredentialId = selected.credentialId;
+          if (!startGeneration || (!figmaUrl && !input.initialMessage))
+            await checkSelectedCredential(mysql, transaction, runtime, userId, modelCredentialId);
+        } else {
+          const personalModel = await findOrderedOne(credentials, 'credentialId', {
+            where: { ownerUserId: userId, kind: 'model', status: 'active' },
+            attributes: ['credentialId'],
+            order: [['revision', 'DESC']],
+            transaction,
+          });
+          modelCredentialId = personalModel?.credentialId ?? null;
+        }
         const session = await sessions.create(
           {
             sessionId: seed?.sessionId ?? randomUUID(),
@@ -517,7 +547,7 @@ export function createSessionService(mysql: Sequelize) {
             target: input.target,
             figmaUrl,
             credentialId: input.credentialId ?? null,
-            modelCredentialId: personalModel?.credentialId ?? null,
+            modelCredentialId,
             fileRevision: seed ? 1 : 0,
             timelineSeq: 0,
             activeRunId: null,
@@ -585,6 +615,16 @@ export function createSessionService(mysql: Sequelize) {
                 attributes: ['status', 'pendingInteraction'],
               })
             : null;
+          const latest = await findOrderedOne(mysql.models.D2cRun as typeof D2cRun, 'runId', {
+            where: { sessionId: id, requestedUserId: userId },
+            attributes: ['modelSnapshot'],
+            order: [
+              ['createdAt', 'DESC'],
+              ['id', 'DESC'],
+            ],
+            transaction,
+          });
+          const lastModelId = latest && snapshotModelId(userId, latest.modelSnapshot);
           const managedTeams = await managedTeamIds(
             mysql,
             userId,
@@ -595,6 +635,7 @@ export function createSessionService(mysql: Sequelize) {
           );
           return {
             ...summary(session, workspace, userId, managedTeams),
+            ...(lastModelId ? { lastModelId } : {}),
             collaboratorUserIds: [
               ...((await sessionParticipants(mysql, [id], transaction)).get(id) ?? []),
             ]
@@ -702,7 +743,9 @@ export function createSessionService(mysql: Sequelize) {
           'createdAt',
         ],
       });
-      const entries = rows.slice(0, limit).map((row) => {
+      const page = rows.slice(0, limit);
+      const inherited = await legacyForkInfo(mysql, userId, id, page);
+      const entries = page.map((row) => {
         if (
           !Number.isSafeInteger(row.seq) ||
           row.seq! <= 0 ||
@@ -712,6 +755,8 @@ export function createSessionService(mysql: Sequelize) {
         ) {
           throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线序号无效');
         }
+        const data = timelineDisplayPayload(row.kind, row.displayPayload, row.seq!, view);
+        const info = inherited.get(row.seq!);
         return {
           entryId: row.entryId,
           sessionId: row.sessionId,
@@ -720,7 +765,7 @@ export function createSessionService(mysql: Sequelize) {
           kind: row.kind,
           messageId: row.messageId,
           toolCallId: row.toolCallId,
-          data: timelineDisplayPayload(row.kind, row.displayPayload, row.seq!, view),
+          data: info ? { ...data, ...info } : data,
           completed: row.completed,
           at: row.createdAt,
         };

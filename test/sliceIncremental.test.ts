@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import syncFs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { prepareSlices } from '../src/functions/d2c/run/slices';
 import { inspectSliceManifest, sliceHash } from '../src/functions/d2c/run/sliceCache';
 
@@ -92,13 +93,13 @@ test('same-version node evidence is selective; code-only repeated prepares need 
   assert.deepEqual(f.calls, ['2:2']);
 });
 
-test('version, root, scope, and recorded export scale changes require fresh exports', async (t) => {
+test('new versions reuse proven nodes while root, scope and export scale changes require fresh exports', async (t) => {
   const f = await fixture(t);
   await prepareSlices(f.options);
   f.calls.length = 0;
   f.state.version = 'v2';
   await prepareSlices(f.options);
-  assert.deepEqual(f.calls, ['2:1', '2:2']);
+  assert.deepEqual(f.calls, []);
   f.calls.length = 0;
   f.state.root = '1:3';
   const options = { ...f.options, figmaUrl: f.options.figmaUrl.replace('1-2', '1-3') };
@@ -455,4 +456,163 @@ test('decorative lettering is exported once with its parent, restored on resume 
   label.characters = '立即购票';
   await prepareSlices(f.options);
   assert.deepEqual((await f.read()).themes[0].entries, []);
+});
+
+test('33 张页面跨版本只重导四个楼层，后续新增、移出和复用按节点计数', async (t) => {
+  const layers = Array.from({ length: 33 }, (_, i) => ({
+    id: '2:' + (i + 1),
+    name: 'img-louceng' + (i + 1),
+    opacity: 1,
+  }));
+  const f = await fixture(t, layers);
+  const saves: string[] = [];
+  const options = {
+    ...f.options,
+    saveBinary: async (file: string, b: Buffer) => {
+      saves.push(file);
+      await f.save(file, b);
+    },
+  };
+  await prepareSlices(options);
+  f.calls.length = 0;
+  saves.length = 0;
+  f.state.version = 'v2';
+  for (const layer of layers.slice(0, 4)) layer.opacity = 0.5;
+  const result = await prepareSlices(options);
+  assert.deepEqual(f.calls, ['2:1', '2:2', '2:3', '2:4']);
+  assert.deepEqual(result.manifest.changes, { added: 0, changed: 4, reused: 29, removed: 0 });
+  assert.ok(saves.length <= 4);
+  layers.splice(1, 1, { id: '3:1', name: 'img-new', opacity: 1 });
+  f.state.version = 'v3';
+  const next = await prepareSlices(options);
+  assert.deepEqual(next.manifest.changes, { added: 1, changed: 0, reused: 32, removed: 1 });
+  assert.ok(!next.manifest.themes[0].entries.some((e) => e.nodeId === '2:2'));
+});
+
+test('旧补切按当前可见节点补证，跨版本复用，中断重试保留，隐藏后移入历史', async (t) => {
+  const manual = { id: '2:9', name: 'arrow', visible: true, opacity: 1 };
+  const f = await fixture(t, [{ id: '2:1', name: 'img-first' }, manual]);
+  await prepareSlices(f.options);
+  const first = await f.read();
+  const file = 'static/theme-page/arrow-step.png';
+  await f.save(file, 'old');
+  first.themes[0].entries.push({
+    nodeId: manual.id,
+    supplemental: true,
+    name: 'arrow',
+    filename: 'arrow-step.png',
+    filepath: file,
+  });
+  first.themes[0].hit++;
+  await f.save(f.manifestPath, JSON.stringify(first));
+  f.calls.length = 0;
+  f.state.version = 'v2';
+  f.state.fail = manual.id;
+  await assert.rejects(prepareSlices(f.options), /offline failure/);
+  f.state.fail = '';
+  const resumed = await prepareSlices(f.options);
+  assert.deepEqual(f.calls, [manual.id, manual.id]);
+  assert.equal(resumed.manifest.themes[0].entries.find((e) => e.supplemental)?.filepath, file);
+  f.calls.length = 0;
+  f.state.version = 'v3';
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, []);
+  manual.opacity = 0.5;
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, [manual.id]);
+  manual.visible = false;
+  const next = await prepareSlices(f.options);
+  assert.ok(!next.manifest.themes[0].entries.some((e) => e.supplemental));
+  assert.ok(next.manifest.history.entries.some((e) => e.filepath === file));
+});
+
+test('共享图的原始文件变化后，其他节点不能误用被覆盖的地址', async (t) => {
+  const children = [
+    { id: '2:1', name: 'img-first', opacity: 1 },
+    { id: '3:1', name: 'img-other', opacity: 1 },
+  ];
+  const f = await fixture(t, children);
+  const initial = await prepareSlices(f.options);
+  assert.equal(initial.manifest.themes[0].entries[1].sharedFrom, '2:1');
+  f.state.version = 'v2';
+  children[0].opacity = 0.5;
+  const result = await prepareSlices({
+    ...f.options,
+    request: async (address, kind) => {
+      const bytes = await f.options.request(address, kind);
+      if (kind === 'image' && address.endsWith('2:1')) bytes[24]++;
+      return bytes;
+    },
+  });
+  assert.notEqual(
+    result.manifest.themes[0].entries[0].filepath,
+    result.manifest.themes[0].entries[1].filepath,
+  );
+});
+
+test('已登记的历史补切经新导出恢复，缺乏登记的历史文件不能通过核验', async (t) => {
+  const f = await fixture(t, [
+    { id: '2:3', name: 'arrow' },
+    { id: '2:4', name: 'other' },
+  ]);
+  await prepareSlices(f.options);
+  const manifest = await f.read();
+  for (const id of ['2:3', '2:4']) {
+    const filename = 'icon-' + id.slice(-1) + '.png';
+    const filepath = 'static/theme-page/' + filename;
+    await f.save(filepath, 'previous');
+    manifest.history.entries.push({
+      nodeId: id,
+      filename,
+      filepath,
+      name: 'old',
+      supplemental: true,
+    });
+  }
+  await f.save(f.manifestPath, JSON.stringify(manifest));
+  await f.save(
+    '.d2c-cache/key/image-exports.json',
+    JSON.stringify({ images: [{ nodeId: '2:3', path: 'static/theme-page/icon-3.png' }] }),
+  );
+  const result = await prepareSlices(f.options);
+  assert.deepEqual(f.calls, ['2:3']);
+  assert.deepEqual(
+    result.manifest.themes[0].entries.map((entry) => entry.nodeId),
+    ['2:3'],
+  );
+  assert.deepEqual(
+    result.manifest.history.entries.map((entry) => entry.nodeId),
+    ['2:4'],
+  );
+});
+
+test('矢量路径变化和缺失时保守刷新，其他兄弟节点继续复用', async (t) => {
+  const vector = { id: '2:1', name: 'img-arrow', type: 'VECTOR', fillGeometry: [{ path: 'M1 1' }] };
+  const f = await fixture(t, [vector, { id: '2:2', name: 'img-other' }]);
+  await prepareSlices(f.options);
+  f.calls.length = 0;
+  f.state.version = 'v2';
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, []);
+  vector.fillGeometry[0].path = 'M2 2';
+  await prepareSlices(f.options);
+  vector.fillGeometry = [];
+  await prepareSlices(f.options);
+  f.state.version = 'v3';
+  await prepareSlices(f.options);
+  assert.deepEqual(f.calls, ['2:1', '2:1', '2:1']);
+});
+
+test('全透明虚线在首次导出和增量命中时均显式标识，不重复向设计平台导出', async (t) => {
+  const f = await fixture(t, [{ id: '2:1', name: 'img-xuxian', type: 'LINE' }]);
+  const png = new PNG({ width: 327, height: 1 });
+  png.data.fill(0);
+  const request = f.options.request;
+  f.options.request = async (address, kind) =>
+    kind === 'image' ? Buffer.from(PNG.sync.write(png)) : request(address, kind);
+  for (let i = 0; i < 2; i++) {
+    const result = await prepareSlices(f.options);
+    assert.equal(result.manifest.themes[0].entries[0]?.transparent, true);
+  }
+  assert.deepEqual(f.calls, ['2:1']);
 });

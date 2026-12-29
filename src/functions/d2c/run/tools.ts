@@ -1,3 +1,5 @@
+import { sliceAlpha, type SliceAlpha } from './sliceAlpha';
+import type { SliceBinding } from '../preview/sliceAudit';
 import { supplementalArtwork } from './autoSlices';
 import {
   reconcileMergedImages,
@@ -38,6 +40,7 @@ import {
 import { scriptProcessPrelude } from './scriptProcess';
 import { throwFigmaScriptFailure, type ScriptNetworkFailure } from './scriptFailure';
 import type { SliceProgress } from './sliceProgress';
+import { supplementalFingerprint } from './sliceReuse';
 import { prepareSlices } from './slices';
 import { createSliceNetwork } from './sliceNetwork';
 import { execFile } from 'node:child_process';
@@ -121,6 +124,8 @@ const networkPrelude = createScriptNetworkPrelude();
  * @returns SDK 工具和最终校验器；后续 mutation 会使已有 merge 报告失效。
  */
 export async function createGenerationTools(input: {
+  sliceBindings?: Map<string, SliceBinding[]>;
+  sliceIssues?: () => boolean;
   ruleRecord?: Pick<
     ReturnType<typeof import('../rules/record').ruleRecorder>,
     'report' | 'review' | 'match' | 'check' | 'slices' | 'timing'
@@ -210,7 +215,21 @@ export async function createGenerationTools(input: {
         },
       );
   }
+  const priorFiles = new Map<string, string>();
+  const nodeProofs = new Map<string, ReadonlyMap<string, string>>();
   const activeSlices = new Map<string, SliceDesign>();
+  const alphaByPath = new Map<string, SliceAlpha>();
+  function transparentNotice(entries: Array<{ nodeId: string; filepath: string }>) {
+    const ids = entries.filter((e) => alphaByPath.get(e.filepath) === 'empty').map((e) => e.nodeId);
+    return ids.length
+      ? {
+          transparentCount: ids.length,
+          transparentNodes: ids.slice(0, 12),
+          imageHint:
+            '全透明 PNG 不算有效视觉交付。先检查设计描边与边界，虚线可按设计用 CSS 绘制，保留节点标识并截图复验。不要重复导出同一空图。',
+        }
+      : {};
+  }
   // Cheap candidate lookup only. Recheck evidence and subtree before returning a cached URL.
   const mergedIds = new Map<string, Set<string>>();
   const sliceClaims = new Map<string, SliceDesign>();
@@ -334,10 +353,12 @@ export async function createGenerationTools(input: {
     const result = [];
     for (const file of assetFiles.values()) {
       const content = await fs.readFile(await resolvePath(restored.workspace, file.path));
+      const digest = sliceHash(content);
+      if (file.path.endsWith('.png')) alphaByPath.set(file.path, await sliceAlpha(content, digest));
       result.push({
         path: file.path,
         kind: 'asset',
-        sha256: sliceHash(content),
+        sha256: digest,
         size: content.length,
       });
     }
@@ -374,6 +395,19 @@ export async function createGenerationTools(input: {
     };
     await saveCacheText(paths.evidence, JSON.stringify(evidence));
     activeSlices.set(slug, design);
+    if (input.sliceBindings && boundDesign && sameTarget(design, boundDesign)) {
+      const bindings: SliceBinding[] = [];
+      for (const e of inspected.value.themes[0].entries) {
+        const alpha = alphaByPath.get(e.filepath) ?? 'unknown';
+        if (
+          /^\d{1,20}:\d{1,20}$/.test(e.nodeId) &&
+          (/^img(?:-|$)/i.test(e.name) || alpha === 'empty')
+        )
+          bindings.push({ id: e.nodeId, path: e.filepath, alpha });
+      }
+      if (bindings.length) input.sliceBindings.set(slug, bindings);
+      else input.sliceBindings.delete(slug);
+    }
     const ids = new Set<string>();
     for (const entry of inspected.value.themes[0].entries as MergedEntry[]) {
       if (!entry.coveredNodeIds?.length) continue;
@@ -739,6 +773,8 @@ export async function createGenerationTools(input: {
             content,
             relative === slicePath && (scale === 2 || scale === 3) ? scale : undefined,
           );
+          if (relative.endsWith('.png'))
+            alphaByPath.set(relative, await sliceAlpha(content, digest));
           assetFiles.set(relative, {
             path: relative,
             sha256: digest,
@@ -1548,6 +1584,7 @@ export async function createGenerationTools(input: {
             assetUrlsUpdated: false,
             manifest,
             manifestUpdated: updated,
+            ...transparentNotice([entry]),
             message: entry.coveredNodeIds?.length
               ? '已由合并图覆盖。按返回的父节点与地址整体渲染一次，勿叠加子层。'
               : '已复用相同节点的切图，请直接使用返回的地址。',
@@ -1797,6 +1834,26 @@ export async function createGenerationTools(input: {
         }
         if (exportScale) argv.push(`--scale=${exportScale}`);
       }
+      // The provider clears its directory on a version miss. Keep the old ledgers
+      // outside that directory for node comparison, never as active rule evidence.
+      if (command === 'cache-check') {
+        for (const [relative, digest] of synced) {
+          if (
+            !relative.startsWith(`.d2c-cache/${fileKey}/`) ||
+            !/\/(?:slice-(?:manifest|partial)-[a-z0-9-]+|image-exports)\.json$/.test(relative)
+          )
+            continue;
+          try {
+            const content = await fs.readFile(
+              await resolvePath(restored.workspace, relative),
+              'utf8',
+            );
+            if (sliceHash(content) === digest) priorFiles.set(relative, content);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
+        }
+      }
       const result = await script('figma.mjs', argv, true);
       let invalidated = false;
       let payload;
@@ -1824,8 +1881,11 @@ export async function createGenerationTools(input: {
           if (
             designTarget(design.figmaUrl).fileKey === fileKey ||
             (design.baseUrl && designTarget(design.baseUrl).fileKey === fileKey)
-          )
+          ) {
             activeSlices.delete(slug);
+            input.sliceBindings?.delete(slug);
+            nodeProofs.delete(slug);
+          }
         report = undefined;
         for (const key of synced.keys())
           if (key.startsWith(`.d2c-cache/${fileKey}/`)) synced.delete(key);
@@ -2001,8 +2061,15 @@ export async function createGenerationTools(input: {
           const entries = theme.entries.filter(
             (entry: { nodeId?: string }) => entry.nodeId !== nodeId,
           );
+          const proof = nodeProofs.get(sliceSlug)?.get(nodeId!);
+          const asset = assetFiles.get(exportPath)!;
           entries.push({
             ...previous,
+            sha256: asset.sha256,
+            size: asset.size,
+            fingerprint: proof
+              ? supplementalFingerprint(proof, exportPath, exportScale ?? 2)
+              : undefined,
             ...artwork,
             nodeId,
             name: previous?.name ?? nodeId,
@@ -2033,6 +2100,7 @@ export async function createGenerationTools(input: {
             assetUrlsUpdated: !!input.assetUrls && !!assetUrlsPath,
             manifest,
             manifestUpdated: !!manifest,
+            ...transparentNotice([{ nodeId: nodeId!, filepath: exportPath }]),
             message: artwork
               ? '整组已合并。按父节点渲染一次，已覆盖子层无需再补切或绘制。'
               : '图片已保存；请使用返回的地址或读取 assetUrls 地址表，不要仅凭旧读取结果判断补切图片缺失。',
@@ -2633,9 +2701,12 @@ export async function createGenerationTools(input: {
     async slices(slug, options = {}) {
       requiresRules = true;
       const target = designs.resolve('prepare_slices', options.figmaUrl, options.rootNodeId);
+      const claimed = sliceClaims.get(slug);
+      const updating = claimed && sameTarget(claimed, target);
       if (
         input.localScope?.() &&
         !options.rootNodeId &&
+        !updating &&
         target.figmaUrl === designs.current()?.figmaUrl
       )
         return JSON.stringify({
@@ -2652,6 +2723,7 @@ export async function createGenerationTools(input: {
       try {
         design = {
           figmaUrl: target.figmaUrl,
+          ...(updating ? claimed : {}),
           ...(options.baseUrl !== undefined
             ? { baseUrl: designTarget(options.baseUrl).figmaUrl }
             : {}),
@@ -2682,7 +2754,6 @@ export async function createGenerationTools(input: {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
       }
-      const claimed = sliceClaims.get(slug);
       if (claimed && !sameTarget(claimed, design))
         throw toolIssue('INVALID_ARGUMENT', 'VALIDATION_FAILED', {
           stage: 'tool',
@@ -2691,15 +2762,34 @@ export async function createGenerationTools(input: {
       sliceClaims.set(slug, design);
       const { fileKey } = designTarget(design.figmaUrl);
       const assetUrlsPath = `.d2c-cache/${fileKey}/asset-urls.json`;
+      async function recordProgress(value: SliceProgress) {
+        if (!input.progress) return;
+        try {
+          await input.progress(value);
+        } catch (error) {
+          throw executionError(error, 'STORAGE_FAILED', { stage: 'storage' });
+        }
+      }
       const reused = await reuseSlices(slug, design);
       if (reused) {
         await publishAssetUrls(true, fileKey);
         input.ruleRecord?.slices(fileKey, reused.value);
+        const changes = { added: 0, changed: 0, removed: 0, reused: reused.total };
+        await recordProgress({
+          stage: 'slices',
+          phase: 'saving',
+          total: reused.total,
+          completed: reused.total,
+          failed: 0,
+          ...changes,
+        });
         return JSON.stringify({
           manifest: slicePaths(slug, design).manifest,
           assetUrls: assetUrlsPath,
           reused: true,
+          changes,
           ...mergedSliceSummary(reused.value),
+          ...transparentNotice(reused.value.themes[0].entries),
           total: reused.total,
           failed: 0,
           warningCount: reused.warningCount,
@@ -2708,6 +2798,7 @@ export async function createGenerationTools(input: {
         });
       }
       activeSlices.delete(slug);
+      input.sliceBindings?.delete(slug);
       mutation++;
       const relative = slicePaths(slug, design).manifest;
       const manifest = await resolveWorkspacePath(restored.workspace, relative);
@@ -2718,7 +2809,7 @@ export async function createGenerationTools(input: {
         message: '有新的用户需求，已中止本批切图。先读取新需求并重新确定范围，勿直接重试。',
       });
       if (await input.pendingGuidance?.()) {
-        sliceClaims.delete(slug);
+        if (!claimed) sliceClaims.delete(slug);
         return reconsider;
       }
       const replan = new AbortController();
@@ -2745,7 +2836,16 @@ export async function createGenerationTools(input: {
           trimTransparentBackgrounds:
             input.target === 'h5' && executionConfig.slice?.trimTransparentBackgrounds === true,
           assetsDir: executionConfig.images?.assetsDir || 'static/',
-          scope: await currentScope(design),
+          // Per-item validation needs a stable recipe; the full-manifest gate still checks revision.
+          scope: sliceScope(
+            design.figmaUrl,
+            input.target,
+            restored.configHash,
+            restored.bundleHash,
+            { baseUrl: design.baseUrl },
+          ),
+          priorFiles,
+          onNodeProofs: (proofs) => nodeProofs.set(slug, proofs),
           signal: sliceSignal,
           request: network.request,
           assertLease: input.assertLease,
@@ -2766,6 +2866,8 @@ export async function createGenerationTools(input: {
             const digest = sliceHash(content);
             if (synced.get(relative) !== digest) recordRuleWrite(relative);
             synced.set(relative, digest);
+            if (relative.endsWith('.png'))
+              alphaByPath.set(relative, await sliceAlpha(content, digest));
             assetFiles.set(relative, {
               path: relative,
               kind: 'asset',
@@ -2774,19 +2876,12 @@ export async function createGenerationTools(input: {
             });
             await publishAssetUrls(true, fileKey);
           },
-          async progress(value) {
-            if (!input.progress) return;
-            try {
-              await input.progress(value);
-            } catch (error) {
-              throw executionError(error, 'STORAGE_FAILED', { stage: 'storage' });
-            }
-          },
+          progress: recordProgress,
         });
         sliceSignal.throwIfAborted();
       } catch (error) {
         if (!replan.signal.aborted || input.signal.aborted) throw error;
-        sliceClaims.delete(slug);
+        if (!claimed) sliceClaims.delete(slug);
         return reconsider;
       } finally {
         stopWatching?.();
@@ -2819,7 +2914,9 @@ export async function createGenerationTools(input: {
         manifest: relative,
         assetUrls: assetUrlsPath,
         reused: false,
+        changes: inspected.value.changes,
         ...mergedSliceSummary(inspected.value),
+        ...transparentNotice(inspected.value.themes[0].entries),
         total: inspected.total,
         failed: 0,
         warningCount: inspected.warningCount,
@@ -3040,6 +3137,7 @@ export async function createGenerationTools(input: {
           cacheValid = !!(await reuseSlices(slug, design)) && cacheValid;
         const imagesValid = input.target !== 'rn' || (await checkRnImageCoverage()).length === 0;
         const passed =
+          !input.sliceIssues?.() &&
           imagesValid &&
           cacheValid &&
           !!report?.passed &&

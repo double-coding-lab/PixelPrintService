@@ -265,6 +265,9 @@ test('子任务冻结委派时设计；主稿绑定在队列前方时也不能�
 test('局部生成先指定节点，待注入引导阻止旧切图启动且不取消整轮', async (t) => {
   const scoped = localScope('只实现火车票首页「学生出行·AI助手」入口的两种形态');
   assert.equal(scoped, true);
+  assert.equal(localScope('几个louceng，我都改成img切图了，你更新一下'), true);
+  assert.equal(localScope('只更新这几个louceng，其他不动'), true);
+  assert.equal(localScope('重新生成整个页面，有几个楼层改了', true), false);
   assert.equal(localScope('按钮改为蓝色', scoped), true);
   assert.equal(localScope('改成整个页面', scoped), false);
   const f = await fixture(t, a, [], {

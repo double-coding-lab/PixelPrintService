@@ -1,3 +1,4 @@
+import type { SliceBinding, SliceTarget } from './sliceAudit';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { previewLayoutCheckSchema, type PreviewLayoutCheck } from './interaction';
@@ -14,6 +15,7 @@ type Node = {
   counterAxisAlignItems?: string;
   layoutSizingHorizontal?: string;
   layoutSizingVertical?: string;
+  absoluteRenderBounds?: { x: number; y: number; width: number; height: number };
   absoluteBoundingBox?: { x: number; y: number; width: number; height: number };
   children?: Node[];
   document?: Node;
@@ -21,12 +23,7 @@ type Node = {
   nodes?: Record<string, Node>;
 };
 
-/** Reuse one cached root; bounded traversal never requests Figma or invents missing geometry. */
-export function layoutChecksFromCache(
-  value: Node,
-  rootId: string,
-  focus?: string,
-): PreviewLayoutCheck[] {
+function designRoot(value: Node, rootId: string) {
   let root: Node | undefined;
   const pending = [value];
   for (let count = 0; pending.length && count < 2000; count++) {
@@ -42,6 +39,68 @@ export function layoutChecksFromCache(
       ...Object.values(node.nodes ?? {}),
     );
   }
+  return root;
+}
+
+/** Only active bindings in the current design or focus subtree. Ambiguous themes
+ * and descendants already painted by a merged slice are excluded. */
+export function sliceTargets(
+  tree: { value: Node; id: string } | undefined,
+  bindings: Map<string, SliceBinding[]>,
+  urls: Record<string, string>,
+  focus?: string,
+): SliceTarget[] {
+  const unique = new Map<string, SliceBinding | null>();
+  for (const entries of bindings.values())
+    for (const e of entries) {
+      const old = unique.get(e.id);
+      unique.set(e.id, old === null || (old && old.path !== e.path) ? null : e);
+    }
+  if (!unique.size) return [];
+  const targets: SliceTarget[] = [];
+  const root = tree && designRoot(tree.value, tree.id);
+  const box = root?.absoluteBoundingBox;
+  if (!root || !box || !(box.width > 0)) {
+    for (const e of unique.values())
+      if (e && (!focus || focus === e.id)) targets.push({ ...e, url: urls[e.path] });
+    return targets;
+  }
+  const queue = [{ node: root, inside: !focus }];
+  const ratio = 375 / box.width;
+  for (let i = 0; i < queue.length && i < 5000; i++) {
+    const { node, inside } = queue[i];
+    if (node.visible === false) continue;
+    const active = inside || focus === node.id;
+    const e = node.id && unique.get(node.id);
+    if (e && active) {
+      const line = node.type === 'LINE';
+      const b = line
+        ? (node.absoluteRenderBounds ?? node.absoluteBoundingBox)
+        : node.absoluteBoundingBox;
+      const coords =
+        b &&
+        [b.x - box.x, b.y - box.y, b.width, b.height].map((x) => Math.round(x * ratio * 10) / 10);
+      targets.push({
+        ...e,
+        url: urls[e.path],
+        line,
+        box: coords?.every(Number.isFinite) ? coords : undefined,
+      });
+      continue;
+    }
+    for (const child of node.children ?? [])
+      if (queue.length < 5000) queue.push({ node: child, inside: active });
+  }
+  return targets.sort((a, b) => Number(b.alpha === 'empty') - Number(a.alpha === 'empty'));
+}
+
+/** Reuse one cached root; bounded traversal never requests Figma or invents missing geometry. */
+export function layoutChecksFromCache(
+  value: Node,
+  rootId: string,
+  focus?: string,
+): PreviewLayoutCheck[] {
+  const root = designRoot(value, rootId);
   const box = root?.absoluteBoundingBox;
   if (!root || !box || !(box.width > 0) || !Number.isFinite(box.width)) return [];
   const ratio = 375 / box.width;

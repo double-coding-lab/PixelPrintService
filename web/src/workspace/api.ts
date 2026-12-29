@@ -2,7 +2,7 @@ import { redirectToLogin } from '../auth';
 
 const base = '/api/d2c';
 
-export type ApiError = Error & { status?: number };
+export type ApiError = Error & { status?: number; reason?: string };
 type Envelope<T> = {
   success: boolean;
   resultMessage: string;
@@ -30,7 +30,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
       response.status === 401
         ? '登录已失效，请重新登录后刷新页面'
         : body?.resultMessage || `请求失败（${response.status}），请检查登录或服务状态`;
-    throw Object.assign(new Error(message), { status: response.status });
+    const reason = (body?.data as { reason?: unknown } | undefined)?.reason;
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      ...(typeof reason === 'string' ? { reason } : {}),
+    });
   }
   return body;
 }
@@ -59,9 +63,10 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '操作失败，请稍后重试';
 }
 
-export type LoadFailure = { message: string; status?: number };
+export type LoadFailure = { message: string; status?: number; reason?: string };
 
 /** 页面保留读取请求的状态码，展示时沿用统一的业务提示。 */
 export function loadFailure(reason: unknown): LoadFailure {
-  return { message: errorMessage(reason), status: (reason as ApiError | undefined)?.status };
+  const error = reason as ApiError | undefined;
+  return { message: errorMessage(reason), status: error?.status, reason: error?.reason };
 }

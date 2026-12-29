@@ -20,6 +20,7 @@ import {
 import { ownedSession, requireIdentifier, requireRevision, SessionError } from '../session/access';
 import { EDIT_TTL_MS, type EditRecord, type EditStore } from './store';
 import { createEditAssetCache } from './assetCache';
+import { compilerScope, type SessionCompiler } from '../preview/sharedCompiler';
 import { createWarmPreviewRunner } from '../preview/warmRunner';
 import { isMissingImageAsset } from '../utils/missingImageAsset';
 
@@ -105,6 +106,7 @@ export function createEditService(
     imageVariants?: WebpLookup;
     binary: () => Pick<StorageFileClient, 'downloadFile'>;
     run?: typeof runPreviewBuild;
+    runSession?: SessionCompiler;
     warmRunner?: Pick<ReturnType<typeof createWarmPreviewRunner>, 'run' | 'close' | 'release'>;
     readLimits: () => Limits;
     notify?: (sessionId: string, seq?: number) => void;
@@ -271,11 +273,25 @@ export function createEditService(
       }
     }
   }
+  /** 仅工作区原始副本共享首屏，保存后始终走独立的编辑编译器。 */
+  function sharedRunner(record: EditRecord) {
+    return !detached && !options.run && record.revision === 1 ? options.runSession : undefined;
+  }
   /** 内容相同可跨独立副本复用，旧 iframe 票据仍绑定原产物和活动副本。 */
   async function key(record: EditRecord) {
     return editBuildKey(
       record,
-      [previewPrefix, record.ownerUserId, record.sessionId],
+      [
+        previewPrefix,
+        record.ownerUserId,
+        record.sessionId,
+        ...(sharedRunner(record)
+          ? [
+              'session-v1',
+              compilerScope(record.ownerUserId, record.sessionId, record.configSnapshot, limits()),
+            ]
+          : []),
+      ],
       await buildRevision(),
       limits(),
     );
@@ -285,6 +301,7 @@ export function createEditService(
     record: EditRecord,
     signal: AbortSignal,
     progress: (phase: BuildPhase, artifactPath?: string) => void,
+    metrics?: Record<string, number>,
   ) {
     progress('input');
     const settings = limits();
@@ -362,6 +379,13 @@ export function createEditService(
     };
     signal.throwIfAborted();
     progress('build');
+    const shared = sharedRunner(record);
+    if (shared)
+      return shared(
+        compilerScope(record.ownerUserId, record.sessionId, record.configSnapshot, settings),
+        input,
+        metrics,
+      );
     return options.run ? options.run(input) : warm!.run(record.editId, input);
   }
   /** 构建器输出不能注入可遍历路径、特殊 MIME 或无限大小。HTML 安全策略由既有网关实施。 */
@@ -411,7 +435,7 @@ export function createEditService(
     let artifactPath: string | undefined;
     const started = performance.now();
     let since = started;
-    const sandboxTiming: Record<string, number> = {};
+    const buildMetrics: Record<string, number> = {};
     const durations: Partial<Record<BuildPhase, number>> = {};
     const progress = (next: BuildPhase, file?: string) => {
       if (next !== phase) {
@@ -433,7 +457,7 @@ export function createEditService(
             revision: record.revision,
             cacheHit,
             totalMs: Math.round(now - started),
-            ...sandboxTiming,
+            ...buildMetrics,
             phaseMs: { ...durations, publish: Math.round(now - since) },
           }),
         )
@@ -457,7 +481,7 @@ export function createEditService(
         signal.throwIfAborted();
         const lookupStart = performance.now();
         const hit = await cache.has(cacheKey);
-        sandboxTiming.cacheLookupMs = Math.round(performance.now() - lookupStart);
+        buildMetrics.cacheLookupMs = Math.round(performance.now() - lookupStart);
         if (hit) {
           signal.throwIfAborted();
           progress('publish');
@@ -465,7 +489,15 @@ export function createEditService(
           if (published) onReady?.(cacheKey);
           timing(true);
           // 缓存命中只提供首屏。复用后台任务的超时和关闭机制，预热结果绝不发布。
-          if (published && opening && warm && !closed && !signal.aborted && preheating.size < 2) {
+          if (
+            published &&
+            opening &&
+            !sharedRunner(record) &&
+            warm &&
+            !closed &&
+            !signal.aborted &&
+            preheating.size < 2
+          ) {
             const state = { controller, queued: false };
             preheating.set(record.editId, state);
             const start = performance.now();
@@ -496,7 +528,7 @@ export function createEditService(
         }
         // 保存任务已通过 CAS，构建时并行复核。发布仍以完整 Redis CAS 为准。
         const [built, checked] = await Promise.all([
-          build(record, signal, progress),
+          build(record, signal, progress, buildMetrics),
           onReady ? store.load(recordKey(record)) : undefined,
         ]);
         signal.throwIfAborted();
@@ -515,7 +547,7 @@ export function createEditService(
         progress('cache');
         const writeStart = performance.now();
         await cache.write(cacheKey, built, { editId: record.editId, revision: record.revision });
-        sandboxTiming.cachePublishMs = Math.round(performance.now() - writeStart);
+        buildMetrics.cachePublishMs = Math.round(performance.now() - writeStart);
         signal.throwIfAborted();
         progress('publish');
         if (await settle(record, { status: 'ready', key: cacheKey }, latest))
@@ -559,7 +591,7 @@ export function createEditService(
                 ...durations,
                 [phase]: (durations[phase] ?? 0) + Math.round(performance.now() - since),
               },
-              ...sandboxTiming,
+              ...buildMetrics,
               ...previewFailureDetails(error),
               ...(diagnostic ? { diagnostic } : {}),
             }),

@@ -1,3 +1,10 @@
+import {
+  auditSlices,
+  sliceProbeSchema,
+  type SliceAudit,
+  type SliceTarget,
+  type SliceProbe,
+} from './sliceAudit';
 import { imageReferences } from './imageReferences';
 import { prefetchFontAssets } from './fontAssets';
 import type { FontFace } from '@/config/fontFaces';
@@ -39,6 +46,7 @@ export interface PreviewCaptureResult {
   coverage?: PreviewCoverage;
   layout?: PreviewLayoutResult;
   visual?: VisualProbe;
+  sliceAudit?: SliceAudit;
 }
 
 /** Fixed safe failures never expose stderr, generated code or host configuration. */
@@ -296,7 +304,11 @@ async function prefetchCdn(
 }
 
 /** Validate the bounded, trusted browser protocol before exposing the original PNG bytes. */
-function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureResult {
+function decode(
+  output: Buffer,
+  width: number,
+  nodeId?: string,
+): PreviewCaptureResult & { sliceProbe?: SliceProbe } {
   const fail = () => new PreviewCaptureError('PREVIEW_CAPTURE_INVALID_OUTPUT');
   let value;
   try {
@@ -308,6 +320,7 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
     throw new PreviewCaptureError(
       [
         'PREVIEW_CAPTURE_UNSUPPORTED',
+        'PREVIEW_CAPTURE_INVALID_INPUT',
         'PREVIEW_CAPTURE_TIMEOUT',
         'PREVIEW_CAPTURE_DEPENDENCY_UNAVAILABLE',
         'PREVIEW_CAPTURE_BROWSER_NOT_INSTALLED',
@@ -340,6 +353,12 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
     value.interaction === undefined
       ? undefined
       : previewInteractionResultSchema.safeParse(value.interaction);
+  const probe = sliceProbeSchema.optional().safeParse(value.sliceProbe);
+  if (
+    !probe.success ||
+    (probe.data && new Set(probe.data.map((row) => row.id)).size !== probe.data.length)
+  )
+    throw fail();
   const visual =
     width === 375 && value.visual ? visualProbeSchema.safeParse(value.visual) : undefined;
   const layout =
@@ -386,6 +405,7 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
     width: value.width,
     height: value.height,
     truncated: value.truncated,
+    ...(probe.data ? { sliceProbe: probe.data } : {}),
     ...(visual?.success ? { visual: visual.data } : {}),
     ...(layout?.success ? { layout: layout.data } : {}),
     ...(interaction?.success ? { interaction: interaction.data } : {}),
@@ -396,6 +416,7 @@ function decode(output: Buffer, width: number, nodeId?: string): PreviewCaptureR
 }
 
 export interface PreviewCaptureInput {
+  sliceTargets?: SliceTarget[];
   registeredImages?: readonly string[];
   fontProxyUrl?: string;
   visualNodeId?: string;
@@ -480,15 +501,18 @@ async function runCapture(
     if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
     const region = input.region;
     const { fullPage, ...options } = inspection.data;
+    const targets = width === 375 && !options.actions?.length ? input.sliceTargets : undefined;
+    const sliceIds = targets?.slice(0, 96).map((t) => t.id);
     const attempt = async (local: boolean, scoped = true) => {
       const payload = JSON.stringify({
         assets: cdn.assets,
         fontUrls: fonts.assets.map((asset) => asset.url),
-        ...(input.inspection === undefined && !local
+        ...(input.inspection === undefined && !local && !(scoped && sliceIds?.length)
           ? {}
           : {
               inspection: {
                 ...options,
+                ...(scoped && sliceIds?.length ? { sliceIds } : {}),
                 ...(scoped && input.visualNodeId && !local
                   ? { visualNodeId: input.visualNodeId }
                   : {}),
@@ -521,8 +545,12 @@ async function runCapture(
         )
           throw error;
         const unsupported =
-          error.reason === 'PREVIEW_CAPTURE_INVALID_INPUT' && (local || input.visualNodeId);
-        if (!unsupported && !(local && error.reason === 'PREVIEW_CAPTURE_FAILED')) throw error;
+          error.reason === 'PREVIEW_CAPTURE_INVALID_INPUT' &&
+          (local || input.visualNodeId || sliceIds?.length);
+        // Legacy sandbox workers translate unknown renderer fields into INVALID_OUTPUT.
+        const legacyProbe = !!sliceIds?.length && error.reason === 'PREVIEW_CAPTURE_INVALID_OUTPUT';
+        if (!unsupported && !legacyProbe && !(local && error.reason === 'PREVIEW_CAPTURE_FAILED'))
+          throw error;
         return attempt(false, false);
       });
     let result = await render();
@@ -567,6 +595,15 @@ async function runCapture(
       0,
       MAX_ASSETS,
     );
+    if (targets?.length) {
+      const audit = auditSlices(targets, result.sliceProbe, cdn.assets, result);
+      result.sliceAudit = audit;
+      if (audit.failures || audit.unverified || audit.truncated)
+        result.errors.push({
+          code: audit.failures ? 'SLICE_VISUAL_FAILED' : 'SLICE_VISUAL_UNVERIFIED',
+        });
+    }
+    delete result.sliceProbe;
     return result;
   } catch (error) {
     const failure = new PreviewCaptureError(

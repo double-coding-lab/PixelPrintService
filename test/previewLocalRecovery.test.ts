@@ -28,6 +28,8 @@ async function fixture(t: test.TestContext) {
   const instances: PreviewService[] = [];
   const calls: { name: string; files: { path: string; content: Buffer }[] }[] = [];
   const failures = new Set<string>();
+  const interruptions = new Set<string>();
+  const timings: Record<string, unknown>[] = [];
   const timeouts = new Map<string, number>();
   const signals: AbortSignal[] = [];
   const reports: { phase: string; reason: string; details?: Record<string, unknown> }[] = [];
@@ -40,6 +42,7 @@ async function fixture(t: test.TestContext) {
         uploadFile: async () => assert.fail('no uploads'),
         downloadFile: async () => assert.fail('no remote inputs'),
       }),
+      timing: (details) => timings.push(details),
       report: (phase, reason, details) => reports.push({ phase, reason, details }),
       run: async (input) => {
         signals.push(input.signal);
@@ -50,6 +53,7 @@ async function fixture(t: test.TestContext) {
           timeouts.set(name, remaining - 1);
           throw new PreviewBuildError('PREVIEW_BUILD_TIMEOUT');
         }
+        if (interruptions.has(name)) throw new PreviewBuildError('PREVIEW_BUILD_CANCELLED');
         if (failures.has(name))
           throw new PreviewBuildError('PREVIEW_BUILD_FAILED', { code: 'BUILD_FAILED' });
         return [{ path: 'index.html', mimeType: 'text/html', content: Buffer.from('<main/>') }];
@@ -78,7 +82,19 @@ async function fixture(t: test.TestContext) {
     for (const api of instances) await api.close();
     await rm(root, { recursive: true, force: true });
   });
-  return { ...f, instance, save, calls, failures, gates, timeouts, signals, reports };
+  return {
+    ...f,
+    instance,
+    save,
+    calls,
+    failures,
+    gates,
+    timeouts,
+    signals,
+    reports,
+    interruptions,
+    timings,
+  };
 }
 
 /** Wait only for disk publication, never for the inspection's 125-second timeout. */
@@ -448,4 +464,143 @@ test('capture reports CSS viewport while leaving image dimensions and assertions
   assert.equal(result.width, 750);
   assert.equal(result.height, 1800);
   assert.equal(captures, 1);
+});
+
+test('按预览编号恢复中断，多个窗口只入队一次，第二次中断保留手动重试', async (t) => {
+  const f = await fixture(t);
+  const api = f.instance('worker');
+  f.save('first');
+  const id = (await api.createSession('employee-a', f.id, entry)).current!.previewId;
+  const retry = (interrupted = id) => api.createSession('employee-a', f.id, entry, { interrupted });
+  await api.work(AbortSignal.abort());
+  const failed = (await api.existingSession('employee-a', f.id, entry)).current!;
+  assert.equal(failed.error?.code, 'BUILD_INTERRUPTED');
+  assert.equal(failed.recoveryAvailable, true);
+  assert.equal(f.timings.at(-1)?.outcome, 'BUILD_INTERRUPTED');
+  assert.equal((await retry('stale')).current?.status, 'failed');
+  const attempts = await Promise.all([retry(), retry()]);
+  assert.ok(
+    attempts.every(
+      (result) => result.current?.previewId === id && result.current.status === 'queued',
+    ),
+  );
+  assert.equal(f.tables.D2cPreview.length, 1);
+  f.interruptions.add('worker');
+  await api.work(signal());
+  assert.equal((await retry()).current?.recoveryAvailable, false);
+  assert.equal((await api.existingSession('employee-a', f.id, entry)).current?.status, 'failed');
+  f.interruptions.clear();
+  await api.createSession('employee-a', f.id, entry, true);
+  await api.work(signal());
+  assert.equal((await api.get('employee-a', id)).status, 'ready');
+  assert.equal(f.timings.at(-1)?.outcome, 'ready');
+});
+
+test('迟到的恢复请求不能重试其他错误、创建新修订或替换新队列', async (t) => {
+  const f = await fixture(t);
+  const api = f.instance('worker');
+  f.save('broken');
+  f.failures.add('worker');
+  const id = (await api.createSession('employee-a', f.id, entry)).current!.previewId;
+  await api.work(signal());
+  const retry = () => api.createSession('employee-a', f.id, entry, { interrupted: id });
+  assert.equal((await retry()).current?.status, 'failed');
+  f.save('next');
+  assert.equal((await retry()).current, null);
+  assert.equal(f.tables.D2cPreview.length, 1);
+  const next = await api.createSession('employee-a', f.id, entry);
+  assert.notEqual(next.current?.previewId, id);
+  assert.equal((await retry()).current?.previewId, next.current?.previewId);
+  assert.equal(f.tables.D2cPreview.length, 2);
+});
+
+test('本机缓存重建中断可以恢复一次，数据库成功批次保持不变', async (t) => {
+  const f = await fixture(t);
+  const origin = f.instance('origin'),
+    local = f.instance('local');
+  f.save('first');
+  const id = (await origin.createSession('employee-a', f.id, entry)).current!.previewId;
+  await origin.work(signal());
+  const before = JSON.stringify(f.tables.D2cPreview);
+  f.interruptions.add('local');
+  const retry = (interrupted: string) =>
+    local.createSession('employee-a', f.id, entry, { interrupted });
+  await retry(id);
+  assert.equal(f.calls.length, 1);
+  await local.createSession('employee-a', f.id, entry);
+  assert.equal((await published(local, 'employee-a', id)).error?.code, 'BUILD_INTERRUPTED');
+  await retry('stale');
+  assert.equal(f.calls.length, 2);
+  await retry(id);
+  assert.equal((await published(local, 'employee-a', id)).recoveryAvailable, false);
+  await retry(id);
+  assert.equal(f.calls.length, 3);
+  assert.equal(JSON.stringify(f.tables.D2cPreview), before);
+});
+
+test('临时续租故障可继续，连续两次失败中断，明确失权不得覆盖新执行者', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = await fixture(t);
+  const api = f.instance('worker');
+  for (const mode of ['once', 'twice', 'lost']) {
+    f.save(mode);
+    const id = (await api.createSession('employee-a', f.id, entry)).current!.previewId;
+    let release!: () => void;
+    f.gates.set(
+      'worker',
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const previous = f.calls.length;
+    const work = api.work(signal());
+    for (let i = 0; i < 100 && f.calls.length === previous; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    if (f.calls.length === previous) {
+      release();
+      await work;
+      assert.fail('未进入编译阶段');
+    }
+    const row = f.tables.D2cPreview.find((item) => item.previewId === id)!;
+    for (let i = 0; i < (mode === 'twice' ? 2 : 1); i++) {
+      if (mode === 'lost') row.leaseOwner = 'next-worker';
+      else f.failNext('D2cPreview', (values) => !!values.leaseExpiresAt);
+      t.mock.timers.tick(30000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    release();
+    await work;
+    const current = await api.get('employee-a', id);
+    if (mode === 'once') {
+      assert.equal(current.status, 'ready');
+      assert.equal(f.timings.at(-1)?.heartbeatMisses, 1);
+    } else if (mode === 'twice') {
+      assert.equal(current.error?.code, 'BUILD_INTERRUPTED');
+      assert.equal(f.reports.at(-1)?.details?.interruption, 'heartbeat_failed');
+    } else {
+      assert.equal(current.status, 'building');
+      assert.equal(f.reports.at(-1)?.details?.interruption, 'lease_lost');
+    }
+  }
+});
+
+test('启动时结算已过期租约，仅当前中断批次可恢复', async (t) => {
+  const f = await fixture(t);
+  const api = f.instance('restarted');
+  f.save('initial');
+  const id = (await api.createSession('employee-a', f.id, entry)).current!.previewId;
+  Object.assign(f.tables.D2cPreview[0], {
+    status: 'building',
+    leaseOwner: 'stopped',
+    leaseExpiresAt: new Date(0),
+  });
+  assert.equal(await api.work(signal()), false);
+  const failed = await api.get('employee-a', id);
+  assert.equal(failed.error?.code, 'BUILD_INTERRUPTED');
+  assert.equal(failed.recoveryAvailable, true);
+  assert.equal(f.calls.length, 0);
+  await api.createSession('employee-a', f.id, entry, { interrupted: id });
+  await api.work(signal());
+  assert.equal((await api.get('employee-a', id)).status, 'ready');
+  assert.equal(f.calls.length, 1);
 });

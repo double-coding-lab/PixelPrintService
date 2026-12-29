@@ -275,9 +275,10 @@ return <main id="continuable" className="card">page-remains-usable<button onClic
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(
       () =>
-        new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        ),
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+          server.closeAllConnections();
+        }),
     );
     const { chromium } = await import(
       pathToFileURL(path.resolve('preview-browser/node_modules/playwright-core/index.mjs')).href

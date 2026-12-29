@@ -1,3 +1,4 @@
+import { resolveModelOption, snapshotModelId } from '../credential/modelOptions';
 import { createModelCredentialService } from '../credential/model';
 import { isExternalUserId } from '@/common/userIdentity';
 import { findOrderedOne } from '../utils/orderedRead';
@@ -21,7 +22,12 @@ import { appendSessionEvent } from './service';
 import { repairToolHistory } from '../run/history';
 
 export const messageMaxBytes = 65536;
-export type MessageInput = { clientRequestId: string; content: string; attachmentIds?: string[] };
+export type MessageInput = {
+  clientRequestId: string;
+  content: string;
+  attachmentIds?: string[];
+  modelId?: string;
+};
 export type BranchBaseline = { versionId: string; throughSeq: number };
 export type MessageServiceOptions = {
   readConfig: () => unknown;
@@ -70,6 +76,7 @@ export async function freezeMessageBaseline(
 /** 消息按原文保存；仅拒绝空白、非法 UTF-8 和超额内容，不自动改写代码缩进。 */
 export function validateInput(input: MessageInput) {
   requireIdentifier(input.clientRequestId);
+  if (input.modelId !== undefined) requireIdentifier(input.modelId);
   const attachmentIds = validateAttachmentIds(input.attachmentIds);
   if (typeof input.content === 'string' && /\bfigd_[a-zA-Z0-9_-]{16,}/.test(input.content))
     throw new SessionError(
@@ -187,6 +194,7 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
         messageId: string;
         attachments: Awaited<ReturnType<typeof linkMessageAttachments>>;
         branchBaseline?: BranchBaseline;
+        modelCredentialId?: string;
       },
       automatic = false,
       transaction?: Transaction,
@@ -202,6 +210,12 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
         if (prior) {
           if (prior.requestedUserId && prior.requestedUserId !== userId)
             throw new SessionError(409, 'REQUEST_CONFLICT', '请求标识已由其他成员使用');
+          if (
+            !resumeFromRunId &&
+            input.modelId !== undefined &&
+            input.modelId !== snapshotModelId(userId, prior.modelSnapshot)
+          )
+            throw new SessionError(409, 'REQUEST_CONFLICT', '相同请求标识不能切换模型');
           if ((prior.resumeFromRunId ?? undefined) !== resumeFromRunId)
             throw new SessionError(409, 'REQUEST_CONFLICT', '请求标识已用于其他轮次');
           return runSummary(
@@ -391,8 +405,22 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
             'MODEL_CREDENTIAL_UNAVAILABLE',
             '恢复轮次的模型凭据绑定不一致',
           );
-        /** 团队新轮次选实际发起人的最新修订，不改创建者绑定；续作始终固定原 Run。 */
-        if (
+        /** 仅新轮次可切换模型。个人会话与 Run 原子更新，团队不改创建者绑定。 */
+        if (!resumedModel && input.modelId !== undefined) {
+          const selected = await resolveModelOption(
+            mysql,
+            transaction,
+            runtime,
+            userId,
+            workspace.teamId,
+            input.modelId,
+            queued?.modelCredentialId,
+          );
+          model = selected.model;
+          modelCredentialId = selected.credentialId;
+          if (!workspace.teamId && modelCredentialId !== (session.modelCredentialId ?? null))
+            await session.update({ modelCredentialId }, { transaction });
+        } else if (
           !resumedModel &&
           (workspace.teamId || (!modelCredentialId && session.timelineSeq === 0))
         ) {
@@ -540,6 +568,9 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
                 MODEL_NAME: model.MODEL_NAME,
                 contextBudgetTokens: model.contextBudgetTokens,
                 requestTimeoutMs: model.requestTimeoutMs ?? 180000,
+                ...(model.firstChunkTimeoutMs !== undefined
+                  ? { firstChunkTimeoutMs: model.firstChunkTimeoutMs }
+                  : {}),
                 ...(model.reasoningPolicy !== undefined
                   ? { reasoningPolicy: model.reasoningPolicy }
                   : {}),

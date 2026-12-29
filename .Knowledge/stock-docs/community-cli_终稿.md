@@ -32,3 +32,7 @@ CLI已迁入[独立仓库PixelPrintCLI](https://github.com/double-coding-lab/Pix
 ## Figma 插件包
 
 `packages/figma-plugin` 提供 Figma 选区到社区版 H5/RN 生成与进度入口。与 CLI 共用浏览器确认授权和本人凭据，使用限定路径的无 Cookie 跨源适配；安装、独立构建、自部署来源、导入及商店发布边界见[插件使用说明](../../packages/figma-plugin/README.md)。CI 另外检查插件依赖、测试和构建；Figma 插件 ID 由账号所有者填写。
+
+## Figma 插件生成前选模
+
+- 插件与工作台共享[模型选项](../topics/project-config.md#工作台模型选择与偏好)。生成 H5 或 RN 前检查所选模型是否仍可用，提交选项标识，并在新会话中保留该轮的模型来源。连接信息留在服务端。

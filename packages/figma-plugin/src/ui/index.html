@@ -42,7 +42,7 @@
         <p id="account" role="status">尚未登录</p>
         <a id="authorize" class="authorize" hidden>在浏览器登录并确认授权 ↗</a>
         <p class="hint">
-          支持平台启用的 GitHub、访客或本地账号；使用本人模型和 Figma
+          支持平台启用的 GitHub、访客或本地账号；使用已授权的模型和本人的 Figma
           凭据。登录授权仅保留在本次插件内存。
         </p>
         <div class="row">
@@ -52,6 +52,7 @@
         <p id="credentials-status" class="hint" role="status"></p>
       </section>
       <section class="card">
+        <label>生成模型<select id="model" disabled></select></label>
         <label
           >生成目标<select id="target">
             <option value="h5">H5 页面</option>

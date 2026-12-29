@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "编译复用",
+    "透明切图",
+    "元素遮挡检测",
     "预览",
     "在线编辑",
     "Monaco",

@@ -71,7 +71,13 @@ test(
           data = { status: 'ok', token: 'fixture-memory-token', expiresAt: Date.now() + 60000 };
         } else {
           assert.equal(request.headers().authorization, 'Bearer fixture-memory-token');
-          if (url.pathname.endsWith('/model/status')) data = { configured: true };
+          if (url.pathname.endsWith('/model/options'))
+            data = {
+              options: [
+                { id: 'mine', source: 'personal', modelName: 'demo' },
+                { id: 'shared', source: 'platform', modelName: 'demo' },
+              ],
+            };
           else if (url.pathname.endsWith('/figma/status'))
             data = { configured: true, credentialId: 'my-figma' };
           else if (url.pathname.endsWith('/workspaces/cli'))
@@ -79,6 +85,7 @@ test(
           else if (url.pathname.endsWith('/workspaces/w')) data = { status: 'ready' };
           else if (url.pathname.endsWith('/w/sessions')) {
             writes++;
+            assert.equal(body.modelId, 'shared');
             assert.equal(new URL(body.figmaUrl).searchParams.get('node-id'), '1-2');
             assert.equal(body.initialMessage, 'Button interaction');
             assert.equal(body.credentialId, 'my-figma');
@@ -124,6 +131,11 @@ test(
       assert.equal(await frame.locator('#task').isHidden(), true);
       await frame.locator('#login').click();
       await frame.locator('#account').filter({ hasText: '已登录' }).waitFor();
+      await frame.locator('#model').selectOption('shared');
+      assert.deepEqual(await frame.locator('#model option').allTextContents(), [
+        '个人 · demo',
+        '平台 · demo',
+      ]);
       await frame.locator('#requirement').fill('Button interaction');
       await page.evaluate(() => {
         window.currentSelection = { ids: ['5:6'], name: 'New', fileKey: 'ABC' };

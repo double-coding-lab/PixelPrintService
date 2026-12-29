@@ -144,16 +144,28 @@ export class PlatformClient {
   }
   async credentialStatus(signal) {
     const [model, figma] = await Promise.all([
-      this.request('/api/d2c/credentials/model/status', { signal }),
+      this.request('/api/d2c/credentials/model/options', { signal }),
       this.request('/api/d2c/credentials/figma/status', { signal }),
     ]);
+    const options = Array.isArray(model?.options)
+      ? model.options
+          .filter(
+            (item) =>
+              typeof item?.id === 'string' &&
+              item.id &&
+              typeof item.modelName === 'string' &&
+              ['personal', 'platform'].includes(item.source),
+          )
+          .map(({ id, source, modelName }) => ({ id, source, modelName }))
+      : [];
     return {
-      model: model?.configured === true,
+      options,
+      model: options.length > 0,
       figma: figma?.configured === true && typeof figma.credentialId === 'string',
       credentialId: figma?.credentialId,
     };
   }
-  async generate({ source, target, requirement = '' }, signal) {
+  async generate({ source, target, modelId, requirement = '' }, signal) {
     if (
       !['h5', 'rn'].includes(target) ||
       typeof requirement !== 'string' ||
@@ -162,7 +174,10 @@ export class PlatformClient {
       throw Error('生成参数无效');
     const status = await this.credentialStatus(signal);
     if (!status.model || !status.figma)
-      throw Error('请先在平台保存本人模型连接和 Figma Token，再刷新凭据状态');
+      throw Error('请检查本人模型权限和 Figma Token，再刷新凭据状态');
+    const choice = modelId ?? status.options[0].id;
+    if (!status.options.some((item) => item.id === choice))
+      throw Error('所选模型不可用，请刷新凭据状态后重新选择');
     const workspace = await this.request('/api/d2c/workspaces/cli', { body: { target }, signal });
     const workspaceId = identifier(workspace?.workspaceId);
     if (workspace.cliTarget !== target) throw Error('平台工作区目标协议不匹配，请升级服务端');
@@ -178,6 +193,7 @@ export class PlatformClient {
     const session = await this.request(`/api/d2c/workspaces/${workspaceId}/sessions`, {
       body: {
         target,
+        modelId: choice,
         figmaUrl: source.url,
         name: source.name,
         credentialId: identifier(status.credentialId),

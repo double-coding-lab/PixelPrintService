@@ -28,7 +28,8 @@ export async function mount(host) {
       }),
     );
   const update = () => {
-    $('generate').disabled = busy || !client.loggedIn || !authorized;
+    $('generate').disabled = busy || !client.loggedIn || !authorized || !$('model').value;
+    $('model').disabled = busy || !client.loggedIn || !$('model').options.length;
     $('login').disabled = busy || client.loggedIn;
     $('logout').hidden = !client.loggedIn && !busy;
     $('logout').disabled = false;
@@ -63,11 +64,24 @@ export async function mount(host) {
     $('confirm').checked = false;
   }
   async function credentials(signal) {
+    authorized = false;
     const result = await client.credentialStatus(signal);
     signal.throwIfAborted();
+    const select = $('model');
+    const previous = select.value;
+    select.replaceChildren(
+      ...result.options.map(
+        ({ id, source, modelName }) =>
+          new Option((source === 'personal' ? '个人 · ' : '平台 · ') + modelName, id),
+      ),
+    );
+    if (previous && !result.options.some((item) => item.id === previous)) {
+      select.prepend(new Option('原模型已失效，请重新选择', ''));
+      select.value = '';
+    } else if (previous) select.value = previous;
     authorized = result.model && result.figma;
     $('credentials-status').textContent =
-      `模型：${result.model ? '已配置' : '未配置'} · Figma：${result.figma ? '已配置' : '未配置'}`;
+      `可用模型 ${result.options.length} 个 · Figma：${result.figma ? '已配置' : '未配置'}`;
   }
   function showSession(session) {
     lastSession = session;
@@ -128,6 +142,7 @@ export async function mount(host) {
     operation?.abort();
     tracking?.abort();
     client.logout();
+    $('model').replaceChildren();
     busy = false;
     authorized = false;
     $('authorize').hidden = true;
@@ -155,7 +170,7 @@ export async function mount(host) {
       }
       $('authorize').hidden = true;
       $('authorize').removeAttribute('href');
-      $('account').textContent = '已登录 · 使用本人凭据';
+      $('account').textContent = '已登录';
       await credentials(active.signal);
     } catch (e) {
       if (!active.signal.aborted) notice(e.message);
@@ -184,6 +199,7 @@ export async function mount(host) {
       }
     }
   };
+  $('model').onchange = update;
   $('generate').onclick = async () => {
     if (busy) return;
     const active = controller();
@@ -206,7 +222,12 @@ export async function mount(host) {
       if (!selected?.fileKey && !$('confirm').checked) throw Error('请确认稿件链接属于当前文件');
       const source = designSource($('link').value, current);
       const session = await client.generate(
-        { source, target: $('target').value, requirement: $('requirement').value },
+        {
+          source,
+          target: $('target').value,
+          modelId: $('model').value,
+          requirement: $('requirement').value,
+        },
         active.signal,
       );
       active.signal.throwIfAborted();

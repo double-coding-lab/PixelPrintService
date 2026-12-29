@@ -1,3 +1,4 @@
+import { useModelChoice, ModelChoice } from './ModelChoice';
 import { RequestTeamAccess } from './TeamJoinInbox';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
@@ -16,6 +17,7 @@ import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import { useSessionList } from './useSessionTitle';
 import { useConfirm } from '../components/useConfirm';
 import SessionPanel from './SessionPanel';
+import { CredentialSettingsShortcut } from './FailureNotice';
 import type { Session, Target, Workspace } from './types';
 import Icon from '../components/Icon';
 import CollapsibleNav from '../components/CollapsibleNav';
@@ -65,10 +67,13 @@ export default function WorkspacePanel({
   const [suggestedName, setSuggestedName] = useState('');
   const [repo, setRepo] = useState(false);
   const [repoReady, setRepoReady] = useState(false);
+  const [creationError, setCreationError] = useState<LoadFailure>();
   const [creating, setCreating] = useState(false);
+  const models = useModelChoice(workspaceId, '', !!workspace?.teamId, creating && !repo);
   const name = repo ? (repositoryName ?? suggestedName) : designName;
   const setName = repo ? setRepositoryName : setDesignName;
   function closeCreation() {
+    setCreationError(undefined);
     setCreating(false);
     setRepositoryName(undefined);
     setSuggestedName('');
@@ -215,9 +220,13 @@ export default function WorkspacePanel({
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || blocked || (repo && !repoReady)) return;
+    if (!repo && figmaUrl.trim() && models.error) {
+      setCreationError({ message: models.error });
+      return;
+    }
     setPending(true);
     onBusy(true);
-    setError('');
+    setCreationError(undefined);
     let createdSessionId: string | undefined;
     try {
       const session = await data<Session>(
@@ -229,6 +238,7 @@ export default function WorkspacePanel({
               ? { name: name.trim() || suggestedName, remote: remote(event.currentTarget) }
               : {
                   name: name.trim(),
+                  ...(models.modelId && !models.error ? { modelId: models.modelId } : {}),
                   target,
                   ...(figmaUrl.trim()
                     ? {
@@ -247,9 +257,10 @@ export default function WorkspacePanel({
       setFigmaUrl('');
       list.first();
       createdSessionId = session.sessionId;
+      if (!repo) models.created(createdSessionId);
       void message.success('会话已创建');
     } catch (reason) {
-      setError(errorMessage(reason));
+      setCreationError(loadFailure(reason));
     } finally {
       setPending(false);
       onBusy(false);
@@ -466,7 +477,7 @@ export default function WorkspacePanel({
                     setRepositoryName(undefined);
                     setSuggestedName('');
                     setRepo(e.target.value);
-                    setError('');
+                    setCreationError(undefined);
                   }}
                   optionType="button"
                   options={[
@@ -490,7 +501,11 @@ export default function WorkspacePanel({
                       id="session-figma"
                       type="url"
                       value={figmaUrl}
-                      onChange={(event) => setFigmaUrl(event.target.value)}
+                      disabled={pending}
+                      onChange={(event) => {
+                        setCreationError(undefined);
+                        setFigmaUrl(event.target.value);
+                      }}
                       placeholder="https://www.figma.com/design/…"
                     />
                     {!!figmaUrl.trim() && (
@@ -506,6 +521,8 @@ export default function WorkspacePanel({
                         />
                       </>
                     )}
+                    <label>生成模型</label>
+                    <ModelChoice choice={models} disabled={pending} label="生成模型" />
                     <span id="session-target-label">开发平台</span>
                     <Radio.Group
                       aria-labelledby="session-target-label"
@@ -531,7 +548,14 @@ export default function WorkspacePanel({
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
-                {error && <Alert type="error" showIcon title={error} />}
+                {creationError && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title={creationError.message}
+                    action={<CredentialSettingsShortcut {...creationError} />}
+                  />
+                )}
                 <div className="dialog-actions">
                   <Button htmlType="button" disabled={pending} onClick={closeCreation}>
                     取消
@@ -631,6 +655,7 @@ export default function WorkspacePanel({
         </CollapsibleNav>
         {sessionId ? (
           <SessionPanel
+            team={!!workspace.teamId}
             onBack={onBack}
             key={sessionId}
             sessionId={sessionId}

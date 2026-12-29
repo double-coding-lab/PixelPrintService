@@ -674,3 +674,55 @@ test('缺图不复用、不进入视觉验收，恢复后另存附件并复用�
   assert.deepEqual([attempts, visual, evidence], [2, 1, 1]);
   await inspection.close();
 });
+
+test('切图验收按当前资产与修订去重，透明切图仅在本次确认 CSS 线条后解除', async () => {
+  let fixed = false,
+    calls = 0;
+  const target = { id: '1:4', path: 'line.png', alpha: 'empty' as const, line: true, url: 'first' };
+  const bindings = new Map([['page', [target]]]);
+  const preview = createPreviewInspection({
+    service: service(),
+    userId: 'viewer',
+    sessionId: 'session',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    layoutChecks: async () => ({ checks: [], targets: [target] }),
+    capture: async (input) => {
+      calls++;
+      assert.equal(input.sliceTargets?.[0].id, target.id);
+      return {
+        image: Buffer.from('image'),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        missingAssets: [],
+        truncated: false,
+        errors: fixed ? [] : [{ code: 'SLICE_VISUAL_FAILED' }],
+        sliceAudit: {
+          checked: 1,
+          sampled: 0,
+          unverified: 0,
+          failures: fixed ? 0 : 1,
+          truncated: false,
+          issues: fixed ? [] : [{ id: target.id, reason: 'transparent' }],
+          hints: { transparent: '全透明' },
+          recoveredLines: fixed ? [target.id] : [],
+        },
+      };
+    },
+  });
+  assert.ok(preview.hasSliceIssues(bindings));
+  preview.changed();
+  await preview.tools.inspect();
+  await preview.tools.inspect();
+  assert.equal(calls, 1);
+  assert.match(preview.problems().join(''), /1:4.*全透明/);
+  fixed = true;
+  target.url = 'second';
+  await preview.tools.inspect();
+  assert.equal(calls, 2);
+  assert.deepEqual(preview.problems(), []);
+  assert.equal(preview.hasSliceIssues(bindings), false);
+  preview.changed();
+  assert.ok(preview.hasSliceIssues(bindings));
+});

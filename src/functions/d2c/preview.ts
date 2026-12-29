@@ -14,7 +14,10 @@ export default async function previewRoutes(
       const inputSchema = z
         .object({
           entryPath: z.string().min(1).max(1024).optional(),
-          ...(method === 'post' ? { retry: z.boolean().optional() } : {}),
+          retry: (method === 'post'
+            ? z.union([z.boolean(), z.object({ interrupted: z.string().min(1).max(64) }).strict()])
+            : z.never()
+          ).optional(),
         })
         .strict();
       const input = inputSchema.parse((method === 'get' ? request.query : request.body) ?? {});
@@ -24,12 +27,7 @@ export default async function previewRoutes(
       const data =
         method === 'get'
           ? await service.existingSession(userId, id, entryPath)
-          : await service.createSession(
-              userId,
-              id,
-              entryPath,
-              'retry' in input && input.retry === true,
-            );
+          : await service.createSession(userId, id, entryPath, input.retry ?? false);
       return reply.code(method === 'post' ? 202 : 200).send(responseData.success({ data }));
     });
   }

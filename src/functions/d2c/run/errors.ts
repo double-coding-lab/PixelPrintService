@@ -1,3 +1,4 @@
+import { modelWaitSchema, modelTimeoutText } from '../../../shared/modelTimeout';
 import {
   ModelRequestEncodingError,
   requestEncodingFailure,
@@ -35,6 +36,8 @@ const reasons = {
   HISTORY_INVALID: ['对话工具历史不完整，无法继续执行', '请核对上轮中断记录，暂勿反复发送继续。'],
   RESOURCE_RESTORE_FAILED: ['固定资源或会话文件恢复失败', '请检查对象存储、资源摘要及执行目录。'],
   MODEL_UNAVAILABLE: ['本轮固定模型当前不可用', '请核对 RuntimeConfig 中的模型名称及接口地址。'],
+  MODEL_FIRST_CHUNK_TIMEOUT: ['等待模型首包超时', '可稍后重试，或选择其他可用模型。'],
+  MODEL_REQUEST_TIMEOUT: ['模型请求总时长超限', '请缩小单次任务范围，或选择其他可用模型重试。'],
   MODEL_REQUEST_FAILED: ['模型请求失败', '请检查模型网关和服务端模型配置。'],
   MODEL_REQUEST_ENCODING_FAILED: [
     '模型请求编码错误',
@@ -150,6 +153,7 @@ export type FailureCommand =
   | 'export-image'
   | 'screenshot';
 export type FailureContext = {
+  modelWait?: z.infer<typeof modelWaitSchema>;
   stage: FailureStage;
   tool?: FailureTool;
   command?: FailureCommand;
@@ -164,6 +168,7 @@ export type FailureContext = {
 };
 
 const contextSchema = z.object({
+  modelWait: modelWaitSchema.optional().catch(undefined),
   requiresUser: z.boolean().optional(),
   stage: z.enum(['prepare', 'model', 'tool', 'validation', 'storage', 'worker']),
   tool: z
@@ -207,7 +212,10 @@ export const runFailureSchema = contextSchema
   })
   .transform((value) => ({
     ...value,
-    message: credentialFailureText(value.code, value.statusCode)?.message ?? reasons[value.code][0],
+    message:
+      value.code === 'MODEL_FIRST_CHUNK_TIMEOUT' || value.code === 'MODEL_REQUEST_TIMEOUT'
+        ? modelTimeoutText(value.code, value.modelWait)
+        : (credentialFailureText(value.code, value.statusCode)?.message ?? reasons[value.code][0]),
     suggestion:
       credentialFailureText(value.code, value.statusCode)?.suggestion ?? reasons[value.code][1],
   }));
@@ -455,6 +463,8 @@ export function diagnoseRunFailure(
     'LEASE_LOST',
     'RUN_TIMEOUT',
     'WORKER_INTERRUPTED',
+    'MODEL_FIRST_CHUNK_TIMEOUT',
+    'MODEL_REQUEST_TIMEOUT',
     'NETWORK_TIMEOUT',
     'NETWORK_UNAVAILABLE',
     'TLS_CERTIFICATE_FAILED',

@@ -269,3 +269,143 @@ export async function collectVisual(page, narrow, scope) {
   }
   return result;
 }
+
+/** Only unique design IDs are inspected. Return bounded measurements, never page content. */
+export async function collectSlices(frame, ids, assetIndex) {
+  const rows = await frame.evaluate((ids) => {
+    const nodes = document.querySelectorAll('[data-node-id]');
+    if (nodes.length > 5000) return [];
+    const targets = new Map(ids.map((id) => [id, undefined]));
+    for (const el of nodes) {
+      const id = el.getAttribute('data-node-id');
+      if (targets.has(id)) targets.set(id, targets.get(id) === undefined ? el : null);
+    }
+    function shown(el) {
+      const r = el.getBoundingClientRect();
+      return (
+        r.width > 0 &&
+        r.height > 0 &&
+        el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      );
+    }
+    function layer(el, r) {
+      if (
+        r.width < 3 ||
+        r.height < 3 ||
+        r.left < 0 ||
+        r.top < 0 ||
+        r.right > innerWidth + 0.5 ||
+        r.bottom > innerHeight + 0.5 ||
+        getComputedStyle(el).pointerEvents === 'none'
+      )
+        return {};
+      // A hit-test alone cannot prove coverage. Reject transparent hit areas and
+      // require the same independent painted layer across the entire grid.
+      let blocker;
+      for (const [a, b] of [
+        [0.5, 0.5],
+        [0.15, 0.15],
+        [0.85, 0.15],
+        [0.15, 0.85],
+        [0.85, 0.85],
+      ]) {
+        const stack = document.elementsFromPoint(r.left + a * r.width, r.top + b * r.height);
+        const stop = stack.indexOf(el);
+        if (stop < 0) return {};
+        if (!stop) return { sampled: true };
+        const above = stack.slice(0, stop).find((e) => {
+          if (e.contains(el) || el.contains(e) || !shown(e)) return false;
+          const s = getComputedStyle(e);
+          return (
+            (e instanceof HTMLImageElement && e.naturalWidth) ||
+            /^rgb\(/.test(s.backgroundColor) ||
+            s.backgroundImage !== 'none'
+          );
+        });
+        if (!above || (blocker && blocker !== above)) return { sampled: true };
+        blocker = above;
+      }
+      const style = getComputedStyle(blocker);
+      let opaque = true;
+      for (let e = blocker; e && !e.contains(el); e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (
+          Number(s.opacity) < 1 ||
+          s.mixBlendMode !== 'normal' ||
+          s.maskImage !== 'none' ||
+          s.filter !== 'none' ||
+          s.clipPath !== 'none'
+        )
+          opaque = false;
+      }
+      const rect = blocker.getBoundingClientRect();
+      const full =
+        rect.left <= r.left + 0.5 &&
+        rect.top <= r.top + 0.5 &&
+        rect.right >= r.right - 0.5 &&
+        rect.bottom >= r.bottom - 0.5;
+      const covered =
+        opaque &&
+        full &&
+        /^rgb\(/.test(style.backgroundColor) &&
+        style.borderRadius === '0px' &&
+        style.backgroundClip === 'border-box'
+          ? 'solid'
+          : opaque && full && blocker instanceof HTMLImageElement
+            ? 'image'
+            : 'uncertain';
+      const id = blocker.closest('[data-node-id]')?.getAttribute('data-node-id');
+      return {
+        sampled: true,
+        covered,
+        ...(id && /^[\w:;/-]{1,200}$/.test(id) ? { blocker: id } : {}),
+      };
+    }
+    return Array.from(targets, ([id, el]) => {
+      if (!el) return { id, state: el === null ? 'duplicate' : 'missing' };
+      if (!shown(el)) return { id, state: 'hidden' };
+      const s = getComputedStyle(el);
+      const fallback =
+        /gradient\(/.test(s.backgroundImage) ||
+        ['Top', 'Bottom', 'Left', 'Right'].some((side) => {
+          const key = 'border' + side;
+          return (
+            ['dashed', 'dotted'].includes(s[key + 'Style']) &&
+            parseFloat(s[key + 'Width']) > 0 &&
+            !/^rgba\(.*?, 0\)$/.test(s[key + 'Color'])
+          );
+        });
+      const direct = el instanceof HTMLImageElement;
+      const child = direct
+        ? el
+        : el.querySelector(':scope > img, :scope > picture > img, :scope > a > img');
+      const img = child && shown(child) ? child : null;
+      const background = s.backgroundImage.match(/url\("([^"]{1,2048})"\)/)?.[1];
+      const rendered = img || el;
+      const r = rendered.getBoundingClientRect();
+      const box = [r.x + scrollX, r.y + scrollY, r.width, r.height].map(
+        (n) => Math.round(n * 10) / 10,
+      );
+      const state = img
+        ? !img.complete || !img.naturalWidth
+          ? 'broken'
+          : 'image'
+        : background
+          ? 'image'
+          : fallback
+            ? 'paint'
+            : el.childElementCount === 0 && el.textContent.trim()
+              ? 'text'
+              : 'other';
+      return {
+        id,
+        state,
+        box,
+        fallback,
+        url: (img?.currentSrc || background || '').slice(0, 2048),
+        ...(state === 'image' || state === 'paint' ? layer(rendered, r) : {}),
+      };
+    });
+  }, ids);
+  return rows.map(({ url, ...row }) => ({ ...row, ...(url ? { asset: assetIndex(url) } : {}) }));
+}

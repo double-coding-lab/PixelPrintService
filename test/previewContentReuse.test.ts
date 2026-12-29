@@ -104,7 +104,7 @@ test('builds survive service recreation; each inspection instance captures once 
           height: 900,
           truncated: false,
           errors: [{ code: 'PAGE_ERROR' }],
-          missingAssets: ['missing.png'],
+          missingAssets: [],
         };
       },
     });
@@ -430,7 +430,7 @@ test('existing asset ticket and explicit session refresh recover a failed local 
 });
 
 /** Mutable response simulates same-preview local rebuilds; the capture runner stays an explicit fake. */
-function captureFixture() {
+function captureFixture(missingAssets: string[] = []) {
   let bytes = 'page';
   let mimeType = 'text/html';
   let target = 'h5';
@@ -484,7 +484,7 @@ function captureFixture() {
         height: 900,
         truncated: false,
         errors: [{ code: 'PAGE_ERROR' }],
-        missingAssets: ['missing.png'],
+        missingAssets,
       };
     },
   });
@@ -513,6 +513,21 @@ function captureFixture() {
     },
   };
 }
+
+test('missing resources override otherwise cacheable runtime errors, and recovery is cached', async (t) => {
+  const missing = ['missing.png'];
+  const f = captureFixture(missing);
+  t.after(() => f.inspection.close());
+  const first = JSON.parse(await f.inspection.tools.inspect());
+  const second = JSON.parse(await f.inspection.tools.inspect());
+  assert.notEqual(first.imageRef, second.imageRef);
+  assert.deepEqual(second.missingAssets, ['missing.png']);
+  missing.pop();
+  const recovered = await f.inspection.tools.inspect();
+  assert.equal(await f.inspection.tools.inspect(), recovered);
+  assert.deepEqual(JSON.parse(recovered).errors, [{ code: 'PAGE_ERROR' }]);
+  assert.equal(f.captures(), 3);
+});
 
 test('capture identity includes bytes, MIME, target, fonts, layout, focus and ordered actions', async (t) => {
   const f = captureFixture();

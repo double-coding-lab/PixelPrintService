@@ -1,3 +1,6 @@
+import { modelTimeoutsSchema } from '../../../../shared/modelTimeout';
+import { RunExecutionError } from '../errors';
+import { getRetryable } from '@langchain/core/errors';
 import { prepareModelRequestInit } from './requestEncoding';
 import {
   ChatOpenAICompletions,
@@ -10,6 +13,8 @@ import type { ChatModelStreamEvent } from '@langchain/core/language_models/event
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { estimateTokens } from './tokens';
 import {
+  observeModelIdentity,
+  validCacheHit,
   observeModelChunk,
   observeModelResponseHeaders,
   observeModelRequestEncoding,
@@ -22,6 +27,8 @@ export type DeepModelConfig = {
   apiKey: string;
   contextBudgetTokens: number;
   requestTimeoutMs?: number;
+  firstChunkTimeoutMs?: number;
+  source?: 'platform' | 'user';
   reasoningPolicy?: 'adaptive' | 'provider-default';
 };
 
@@ -77,8 +84,124 @@ function observeNativeChunk(event: ChatModelStreamEvent): void {
 
 const requestMessages = Symbol('pixelprint.requestMessages');
 
+type StreamChunk = OpenAI.Chat.Completions.ChatCompletionChunk;
+
+/** 部分兼容接口单独报告缓存命中与未命中数，在 SDK 丢弃扩展字段前校验。 */
+function cacheDetails(chunk: StreamChunk): StreamChunk {
+  const usage = chunk.usage;
+  if (
+    !usage ||
+    !('prompt_cache_hit_tokens' in usage) ||
+    usage.prompt_tokens_details?.cached_tokens != null
+  )
+    return chunk;
+  const hit = usage.prompt_cache_hit_tokens;
+  const miss = 'prompt_cache_miss_tokens' in usage ? usage.prompt_cache_miss_tokens : undefined;
+  if (!validCacheHit(usage.prompt_tokens, hit, miss)) return chunk;
+  return {
+    ...chunk,
+    usage: {
+      ...usage,
+      prompt_tokens_details: { ...usage.prompt_tokens_details, cached_tokens: hit },
+    },
+  };
+}
+
 /** 在 SDK 交付分片前记录观测时间；主/子模型及摘要复用同一入口。 */
 class ObservedChatCompletions extends ChatOpenAICompletions {
+  firstChunkTimeoutMs = modelTimeoutsSchema.shape.firstChunkTimeoutMs.parse(undefined);
+  source: 'platform' | 'user' = 'platform';
+
+  /** 从发起请求计时，首个有效增量只解除首包限制。总时限包含连接和完整流。 */
+  private async openStream(
+    request: OpenAI.Chat.ChatCompletionCreateParamsStreaming,
+    options: OpenAI.RequestOptions,
+  ): Promise<AsyncIterable<StreamChunk>> {
+    const started = performance.now();
+    const controller = new AbortController();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    const attempt = observeModelIdentity(this.model, this.source);
+    const firstMs = this.firstChunkTimeoutMs;
+    const totalMs = this.timeout!;
+    const timeoutError = (first: boolean, cause?: unknown) =>
+      new RunExecutionError(
+        first ? 'MODEL_FIRST_CHUNK_TIMEOUT' : 'MODEL_REQUEST_TIMEOUT',
+        {
+          stage: 'model',
+          modelWait: {
+            model: this.model,
+            source: this.source,
+            limitMs: first ? firstMs : totalMs,
+            attempt: attempt ?? 1,
+          },
+        },
+        cause,
+      );
+    const firstTimer =
+      firstMs <= totalMs
+        ? setTimeout(() => controller.abort(timeoutError(true)), firstMs)
+        : undefined;
+    let stream: AsyncIterable<StreamChunk>;
+    try {
+      stream = await super.completionWithRetry(request, { ...options, signal });
+      signal.throwIfAborted();
+    } catch (error) {
+      clearTimeout(firstTimer);
+      signal.throwIfAborted();
+      // 连接阶段 SDK 自带总超时；无活动上下文的直接调用沿用 SDK 异常。
+      if (attempt && error instanceof Error && error.name === 'TimeoutError' && getRetryable(error))
+        throw timeoutError(false, error);
+      throw error;
+    }
+    // SDK 收到响应头即撤销超时，读取正文只能使用剩余预算。
+    const remaining = totalMs - (performance.now() - started);
+    const totalTimer = setTimeout(
+      () => controller.abort(timeoutError(false)),
+      Math.max(0, remaining),
+    );
+    async function* read() {
+      let receivedOutput = false;
+      try {
+        if (remaining <= 0) controller.abort(timeoutError(false));
+        signal.throwIfAborted();
+        for await (const chunk of stream) {
+          signal.throwIfAborted();
+          if (!receivedOutput)
+            for (const { delta } of chunk.choices ?? []) {
+              if (!delta) continue;
+              const reasoning = 'reasoning_content' in delta ? delta.reasoning_content : undefined;
+              if (
+                observeModelChunk({
+                  content: delta.content,
+                  additional_kwargs: { reasoning_content: reasoning },
+                  tool_call_chunks: delta.tool_calls?.map((tool) => ({
+                    name: tool.function?.name,
+                    args: tool.function?.arguments,
+                  })),
+                })
+              ) {
+                receivedOutput = true;
+                clearTimeout(firstTimer);
+                break;
+              }
+            }
+          yield cacheDetails(chunk);
+        }
+        // SDK 可能将中断转换成正常结束，禁止把部分输出登记为完成。
+        signal.throwIfAborted();
+      } catch (error) {
+        signal.throwIfAborted();
+        throw error;
+      } finally {
+        clearTimeout(firstTimer);
+        clearTimeout(totalTimer);
+      }
+    }
+    return read();
+  }
+
   /** 请求私有元数据随调用选项传递，避免并发主/子请求串用历史。 */
   override _generate(...args: Parameters<ChatOpenAICompletions['_generate']>) {
     args[1] = Object.assign({}, args[1], { [requestMessages]: args[0] });
@@ -132,7 +255,7 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
     if (/^(?:deepseek\/)?deepseek-(?:flash$|v4\.1(?:-|$))/i.test(this.model))
       request = { ...request, messages: request.messages.map(flattenDeepSeekTextParts) };
     const result = request.stream
-      ? super.completionWithRetry(request, sdkOptions)
+      ? this.openStream(request, sdkOptions)
       : super.completionWithRetry(
           request as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
           sdkOptions,
@@ -178,9 +301,10 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
 
 /** 内网网关沿用 Chat Completions 协议，单次输出上限由网关默认值决定。 */
 export function createDeepModel(config: DeepModelConfig, effort?: 'low' | 'high') {
-  const requestTimeoutMs = config.requestTimeoutMs === undefined ? 180000 : config.requestTimeoutMs;
-  if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1000 || requestTimeoutMs > 600000)
-    throw new RangeError('requestTimeoutMs must be an integer between 1000 and 600000');
+  const { requestTimeoutMs, firstChunkTimeoutMs } = modelTimeoutsSchema.parse({
+    requestTimeoutMs: config.requestTimeoutMs,
+    firstChunkTimeoutMs: config.firstChunkTimeoutMs,
+  });
   const model = new ObservedChatCompletions({
     model: config.name,
     apiKey: config.apiKey,
@@ -205,6 +329,8 @@ export function createDeepModel(config: DeepModelConfig, effort?: 'low' | 'high'
       : {}),
   });
   /** 框架内部和平台预算使用同一离线估算，真实用量仍由网关报告。 */
+  model.firstChunkTimeoutMs = firstChunkTimeoutMs;
+  model.source = config.source ?? 'platform';
   model.getNumTokens = async (content) => estimateTokens(content);
   return model;
 }

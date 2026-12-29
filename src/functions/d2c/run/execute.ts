@@ -8,7 +8,8 @@ import { createRunScreenshotWriter } from './screenshots';
 import { editRegionTracker } from '../preview/editRegion';
 import { createPreviewInspection } from '../preview/inspection';
 import { visualEvidence } from '../rules/visual';
-import { cachedLayoutChecks } from '../preview/layoutBaseline';
+import type { SliceBinding } from '../preview/sliceAudit';
+import { cachedDesignTree, layoutChecksFromCache, sliceTargets } from '../preview/layoutBaseline';
 import type { PreviewService } from '../preview/service';
 import { resolveAttachmentImages } from '../session/attachments';
 import { redactPartialText } from './agent/textStream';
@@ -283,6 +284,7 @@ export async function executeGenerationRun(input: {
     .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '规则加载失败' }));
   let feedback = '';
   let completed = false;
+  const sliceBindings = new Map<string, SliceBinding[]>();
   const preview = input.preview
     ? createPreviewInspection({
         registeredImages: () => Object.values(assetUrls),
@@ -309,19 +311,21 @@ export async function executeGenerationRun(input: {
           return events;
         },
         onEvidence: review?.capture,
-        layoutChecks:
-          target !== 'h5'
-            ? undefined
-            : !editing
-              ? () => cachedLayoutChecks(restored.workspace, snapshot.figmaUrl)
-              : async (focus) => {
-                  if (!record.enabled()) return [];
-                  return record.select(
-                    await cachedLayoutChecks(restored.workspace, snapshot.figmaUrl, focus).catch(
-                      () => [],
-                    ),
-                  );
-                },
+        layoutChecks: async (focus) => {
+          const layout = target === 'h5' && (!editing || record.enabled());
+          if (!layout && !sliceBindings.size) return [];
+          const tree = await cachedDesignTree(restored.workspace, snapshot.figmaUrl).catch(
+            (error) => {
+              if (!editing) throw error;
+              return undefined;
+            },
+          );
+          const checks = layout && tree ? layoutChecksFromCache(tree.value, tree.id, focus) : [];
+          return {
+            checks: editing && layout ? record.select(checks) : checks,
+            targets: sliceTargets(tree, sliceBindings, assetUrls, focus),
+          };
+        },
         saveCapture: (value) => boundary('STORAGE_FAILED', 'storage', () => saveScreenshot(value)),
       })
     : undefined;
@@ -371,6 +375,10 @@ export async function executeGenerationRun(input: {
     feedback = editing ? (snapshot.learningFeedback ?? editText).slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
       createGenerationTools({
+        sliceBindings,
+        sliceIssues: () =>
+          preview?.hasSliceIssues(sliceBindings) ??
+          [...sliceBindings.values()].some((entries) => entries.some((e) => e.alpha === 'empty')),
         ruleRecord: record,
         localScope: () => scoped,
         pendingGuidance: async () =>
@@ -577,6 +585,8 @@ export async function executeGenerationRun(input: {
         apiKey: modelApiKey,
         contextBudgetTokens: snapshot.model.contextBudgetTokens,
         requestTimeoutMs: snapshot.model.requestTimeoutMs,
+        firstChunkTimeoutMs: snapshot.model.firstChunkTimeoutMs,
+        source: snapshot.model.modelCredentialId ? 'user' : 'platform',
         ...(snapshot.model.reasoningPolicy !== undefined
           ? { reasoningPolicy: snapshot.model.reasoningPolicy }
           : {}),

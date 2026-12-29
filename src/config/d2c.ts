@@ -1,3 +1,4 @@
+import { modelTimeoutMs, modelTimeoutsSchema } from '../shared/modelTimeout';
 import path from 'node:path';
 import { fontFacesSchema } from './fontFaces';
 import { contentStorageSchema } from '../functions/d2c/content/runtime';
@@ -66,7 +67,8 @@ export const modelConfigsSchema = z
       MODEL_NAME: z.string().trim().min(1),
       MODEL_API_KEY: secretReference,
       contextBudgetTokens: z.number().int().min(1024),
-      requestTimeoutMs: z.number().int().min(1000).max(600000).default(180000),
+      requestTimeoutMs: modelTimeoutsSchema.shape.requestTimeoutMs,
+      firstChunkTimeoutMs: modelTimeoutMs.optional(),
       reasoningPolicy: z.enum(['adaptive', 'provider-default']).optional(),
     }),
   )
@@ -85,6 +87,7 @@ const workRootSchema = z
 const runtimeSchema = z.object({
   modelConfigs: modelConfigsSchema,
   d2c: z.object({
+    modelTimeouts: modelTimeoutsSchema.optional(),
     fontFaces: fontFacesSchema.optional(),
     imageVariants: z.object({ enabled: z.boolean().default(true) }).optional(),
     execution: z
@@ -137,7 +140,10 @@ export function parseD2cRuntimeConfig(value: unknown): D2cRuntimeConfig {
     ];
     throw new Error(`项目 runtime 配置无效：${fields.join('、')}`);
   }
-  return parsed.data;
+  const runtime = parsed.data;
+  const common = runtime.d2c.modelTimeouts;
+  if (common) runtime.modelConfigs = runtime.modelConfigs.map((model) => ({ ...model, ...common }));
+  return runtime;
 }
 
 /** 保留最后有效配置，无效配置只上报字段错误，不覆盖运行参数。 */

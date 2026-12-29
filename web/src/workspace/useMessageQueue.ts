@@ -9,7 +9,12 @@ export type QueuedMessage = {
   createdAt: string;
   status: 'queued' | 'guidance_pending';
 };
-export type QueueInput = { clientRequestId: string; content: string; attachmentIds?: string[] };
+export type QueueInput = {
+  modelId?: string;
+  clientRequestId: string;
+  content: string;
+  attachmentIds?: string[];
+};
 
 /** 队列由服务端持久化；首次进入及事件通知后补读，旧会话响应不写回新会话。 */
 export function useMessageQueue(sessionId: string, revision: number) {

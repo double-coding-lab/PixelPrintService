@@ -86,7 +86,13 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    t.after(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    );
     const { chromium } = await import(pathToFileURL(playwright).href);
     const browser = await chromium.launch({ executablePath: chrome, headless: true });
     t.after(() => browser.close());
@@ -106,6 +112,9 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
         close() {}
       };
     });
+    const personal = 'a'.repeat(64),
+      platform = 'b'.repeat(64);
+    let revoked = false;
     let actor = 'alice',
       running = false,
       failure = false,
@@ -114,10 +123,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     let identityFailure = false;
     let release: (() => void) | undefined;
     let hold = false;
-    const sent: { path: string; content: string; mode?: string }[] = [];
+    const sent: { path: string; content: string; modelId?: string; mode?: string }[] = [];
     const address = 'https://www.figma.com/design/example?node-id=1-2';
     let creation:
-      | { figmaUrl?: string; startGeneration?: boolean; initialMessage?: string }
+      | { figmaUrl?: string; modelId?: string; startGeneration?: boolean; initialMessage?: string }
       | undefined;
     const session = (sessionId: string) => ({
       sessionId,
@@ -137,7 +146,15 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
       const url = new URL(route.request().url()),
         path = url.pathname.replace('/api/d2c', '');
       let data: unknown = {};
-      if (path === '/users/me') {
+      if (path === '/credentials/model/options') {
+        data = {
+          userId: actor,
+          options: [
+            { id: personal, source: 'personal', modelName: 'demo' },
+            ...(revoked ? [] : [{ id: platform, source: 'platform', modelName: 'demo' }]),
+          ],
+        };
+      } else if (path === '/users/me') {
         await identityGate;
         if (identityFailure) return route.fulfill({ status: 503, json: { success: false } });
         data = { userId: actor };
@@ -184,6 +201,32 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     await page.goto(`http://127.0.0.1:${port}`);
     const input = page.getByRole('textbox', { name: '给 Agent 的消息', exact: true });
     await input.waitFor();
+    const model = page.getByLabel('下一轮模型');
+    await model.selectOption(platform);
+    assert.deepEqual(await model.locator('option').allTextContents(), [
+      '个人 · demo',
+      '平台 · demo',
+    ]);
+    const fire = (value: string) =>
+      page.evaluate((value: string) => {
+        const key = Object.keys(localStorage).find((k) => k.startsWith('pixelprint:model:'))!;
+        localStorage.setItem(key, value);
+        window.dispatchEvent(
+          new StorageEvent('storage', { key, newValue: value, storageArea: localStorage }),
+        );
+      }, value);
+    await fire(personal);
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('select.model-choice') as HTMLSelectElement)?.value ===
+        'a'.repeat(64),
+    );
+    await fire(platform);
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('select.model-choice') as HTMLSelectElement)?.value ===
+        'b'.repeat(64),
+    );
     await input.fill('会话A草稿');
     await page.waitForFunction(() =>
       Object.keys(localStorage).some((key) => key.includes('alice')),
@@ -191,6 +234,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     await page.evaluate(() => (window as any).switchSession('session-b'));
     await input.waitFor();
     assert.equal(await input.inputValue(), '');
+    await model
+      .locator('option:checked')
+      .filter({ hasText: '个人' })
+      .waitFor({ state: 'attached' });
     await input.fill('会话B草稿');
     await page.evaluate(() => (window as any).switchSession('session-a'));
     await page.waitForFunction(
@@ -200,9 +247,30 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     await page.waitForFunction(
       () => (document.querySelector('textarea') as HTMLTextAreaElement)?.value === '会话A草稿',
     );
+    await model
+      .locator('option:checked')
+      .filter({ hasText: '平台' })
+      .waitFor({ state: 'attached' });
+    revoked = true;
+    await page.reload();
+    await model
+      .locator('option:checked')
+      .filter({ hasText: '失效' })
+      .waitFor({ state: 'attached' });
+    await input.press('Enter');
+    await page
+      .getByText('模型已失效，请重新选择', { exact: true })
+      .last()
+      .waitFor({ state: 'attached' });
+    assert.equal(sent.length, 0);
+    revoked = false;
     actor = 'bob';
     await page.reload();
     await input.waitFor();
+    await model
+      .locator('option:checked')
+      .filter({ hasText: '个人' })
+      .waitFor({ state: 'attached' });
     await input.fill('Bob草稿');
     await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.includes('bob')));
     actor = 'alice';
@@ -225,6 +293,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
       () => (document.querySelector('textarea') as HTMLTextAreaElement)?.value === '',
     );
     assert.ok(sent.at(-1)!.path.endsWith('/messages'));
+    assert.equal(sent.at(-1)!.modelId, platform);
 
     running = true;
     await page.reload();
@@ -244,6 +313,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
         () => (document.querySelector('textarea') as HTMLTextAreaElement)?.value === '',
       );
       assert.equal(sent.at(-1)!.mode, mode);
+      assert.equal(sent.at(-1)!.modelId, mode === 'queue' ? platform : undefined);
       assert.ok(sent.at(-1)!.path.endsWith('/message-queue'));
     }
 
@@ -289,6 +359,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
     for (const [index, requirement] of ['', '只做学生票入口'].entries()) {
       await page.getByRole('button', { name: '新建会话', exact: true }).click();
       await page.locator('#session-figma').fill(address);
+      await page.getByLabel('生成模型').selectOption(platform);
       if (requirement) await page.locator('#session-requirement').fill(requirement);
       await page.getByRole('button', { name: '创建会话', exact: true }).click();
       await page.waitForFunction(
@@ -297,6 +368,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`,
       );
       assert.equal(creation?.figmaUrl, address);
       assert.equal(creation?.startGeneration, true);
+      assert.equal(creation?.modelId, platform);
       assert.equal(creation?.initialMessage, requirement || undefined);
       assert.equal(await input.inputValue(), '');
       assert.equal(sent.length, before);

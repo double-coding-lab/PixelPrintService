@@ -37,7 +37,7 @@ function isConversationEvent(entry: TimelineEntry): boolean {
   );
 }
 
-/** 同会话同 runId 只产生一轮；无 runId 的旧记录各自隔离，不猜测归属。 */
+/** 分支消息按展示轮次分组，只有真实运行可以激活。缺少轮次的旧消息按序号隔离。 */
 export function groupConversationRounds(
   entries: TimelineEntry[],
   activeRunId: string | null,
@@ -52,7 +52,12 @@ export function groupConversationRounds(
   const groups = new Map<string, ConversationRoundGroup>();
   for (const [sessionId, list] of sessions) {
     for (const entry of mergeTimeline([], list, sessionId, Infinity)) {
-      const key = JSON.stringify([sessionId, entry.runId || null, entry.runId ? null : entry.seq]);
+      const history = entry.kind === 'message' ? entry.data.forkRound : undefined;
+      const key = JSON.stringify([
+        sessionId,
+        entry.runId || null,
+        entry.runId ? null : (history ?? entry.seq),
+      ]);
       const group = groups.get(key) ?? { key, entries: [], active: false };
       group.entries.push(entry);
       groups.set(key, group);

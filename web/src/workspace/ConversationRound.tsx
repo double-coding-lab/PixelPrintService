@@ -140,7 +140,9 @@ export default function ConversationRound({
     );
   }
 
-  const ended = ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(round.status ?? '');
+  const inherited = !entries[0].runId && Boolean(entries[0].data.forkRound);
+  const ended =
+    inherited || ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(round.status ?? '');
   const process = (
     <li
       key="process"
@@ -172,7 +174,7 @@ export default function ConversationRound({
   const texts = replies.filter((entry) => !isCapture(entry));
   const result = texts.at(-1);
   const hasResult =
-    round.status === 'succeeded' &&
+    (inherited || round.status === 'succeeded') &&
     result?.kind === 'message' &&
     Boolean(result.data.text?.trim()) &&
     !entries.some(

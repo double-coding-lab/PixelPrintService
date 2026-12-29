@@ -5,6 +5,9 @@ import { previewAssetBase } from './assetPolicy';
 import { createD2cConfigReader } from '@/config/d2c';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
+import { createSharedCompiler } from './sharedCompiler';
+import { createWarmPreviewRunner } from './warmRunner';
+import { createEditAssetCache } from '../edit/assetCache';
 import { startEditCleanup } from '../edit/cleanup';
 import type { EditService } from '../edit/service';
 import { SessionError } from '../session/access';
@@ -31,6 +34,9 @@ export function installPreview(
 ) {
   installImageVariants(app);
   installSharingEditors(app);
+  const sessions = !options.service && !options.editService ? createWarmPreviewRunner() : undefined;
+  const runSession = sessions && createSharedCompiler(sessions.run);
+  const assetCache = sessions && createEditAssetCache();
   let service: Promise<PreviewService> | undefined;
   let edits: Promise<EditService> | undefined;
   let notifyEditedFiles: ((sessionId: string, seq: number) => void) | undefined;
@@ -46,6 +52,11 @@ export function installPreview(
           binary: () => binary,
           imageVariants: () => imageVariantsFor(app),
           run: runPreviewBuild,
+          runSession,
+          assetCache,
+          timing: (details) => {
+            app.logging.info({ title: 'D2C 预览构建', message: '运行预览耗时', addInfo: details });
+          },
           notify: options.notify,
           readLimits: () => readConfig().d2c.limits,
           report: (phase, reason, details) => {
@@ -85,6 +96,8 @@ export function installPreview(
         const binary = createImageFileClient(app, readConfig, 'pro');
         return createEditService(app.mysql, {
           store: createRedisEditStore(app.redis),
+          runSession,
+          assetCache,
           timing: (details) => {
             app.logging.info({ title: 'D2C 临时预览', message: '编辑预览耗时', addInfo: details });
           },
@@ -120,10 +133,14 @@ export function installPreview(
     }
   });
   app.addHook('preClose', async () => {
-    await worker?.close();
-    if (edits) await (await edits).close();
-    if (options.editService) await options.editService.close();
-    await editCleanup?.close();
+    try {
+      await worker?.close();
+      if (edits) await (await edits).close();
+      if (options.editService) await options.editService.close();
+      await editCleanup?.close();
+    } finally {
+      await sessions?.close();
+    }
   });
   for (const [prefix, target] of [
     ['H5_Preview', 'h5'],

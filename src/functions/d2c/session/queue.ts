@@ -1,3 +1,4 @@
+import { checkSelectedCredential, resolveModelOption } from '../credential/modelOptions';
 import { createQueueDiscovery } from './queueDiscovery';
 import { findOrderedRows, findOrderedOne } from '../utils/orderedRead';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +40,7 @@ export type QueueState = Omit<QueueItem, 'status'> & {
   attachments?: Awaited<ReturnType<typeof linkMessageAttachments>>;
   /** 仅从 sdkItem 读取；绝不写入公开 displayPayload。 */
   branchBaseline?: BranchBaseline;
+  modelCredentialId?: string;
 };
 
 /** Append-only queue events are folded in database sequence order; tombstones retain request identity. */
@@ -61,14 +63,43 @@ export async function readMessageQueue(
   });
   const states = new Map<string, QueueState>();
   for (const row of rows) {
-    const { branchBaseline: _ignored, ...item } = row.displayPayload as QueueState;
+    const {
+      branchBaseline: _ignored,
+      modelCredentialId: _private,
+      modelId: _model,
+      ...item
+    } = row.displayPayload as QueueState;
+    const { modelId, modelCredentialId } = row.sdkItem ?? {};
+    if (modelId !== undefined || modelCredentialId !== undefined) {
+      if (
+        typeof modelId !== 'string' ||
+        (modelCredentialId !== undefined && typeof modelCredentialId !== 'string')
+      )
+        throw new SessionError(503, 'MODEL_OPTION_UNAVAILABLE', '排队模型记录无效');
+    }
     const anchor = row.sdkItem?.branchBaseline ?? states.get(item.queueId)?.branchBaseline;
     states.set(item.queueId, {
       ...item,
+      ...(typeof modelId === 'string' ? { modelId } : {}),
+      ...(typeof modelCredentialId === 'string' ? { modelCredentialId } : {}),
       ...(anchor === undefined ? {} : { branchBaseline: parseBranchBaseline(anchor) }),
     });
   }
   return [...states.values()];
+}
+
+/** 选择与凭据引用只供服务端投递使用，不能由公开时间线反向指定。 */
+function queueEvent(item: QueueState) {
+  const { branchBaseline, modelId, modelCredentialId, ...displayPayload } = item;
+  const sdkItem =
+    branchBaseline || modelId
+      ? {
+          ...(branchBaseline ? { branchBaseline } : {}),
+          ...(modelId ? { modelId } : {}),
+          ...(modelCredentialId ? { modelCredentialId } : {}),
+        }
+      : undefined;
+  return { sdkItem, displayPayload };
 }
 
 /** Public pending items exclude internal attachment metadata and delivery routing. */
@@ -91,11 +122,9 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
   const discovery = createQueueDiscovery(mysql.models.D2cTimeline as typeof D2cTimeline);
   /** Notify only after the queue event and any Run/message have committed. */
   async function save(session: D2cSession, transaction: Transaction, item: QueueState) {
-    const { branchBaseline, ...displayPayload } = item;
     const seq = await appendSessionEvent(mysql, session, transaction, {
       kind: 'stage',
-      ...(branchBaseline ? { sdkItem: { branchBaseline } } : {}),
-      displayPayload,
+      ...queueEvent(item),
     });
     transaction.afterCommit(() => {
       try {
@@ -130,6 +159,7 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
       messageId: item.queueId,
       attachments: item.attachments ?? [],
       branchBaseline: item.branchBaseline,
+      modelCredentialId: item.modelCredentialId,
     });
     const current = await (mysql.models.D2cSession as typeof D2cSession).findOne({
       where: { sessionId: session.sessionId },
@@ -200,6 +230,7 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
             (prior.actorUserId ?? workspace.createdUserId) !== userId ||
             prior.content !== input.content ||
             prior.mode !== input.mode ||
+            prior.modelId !== input.modelId ||
             JSON.stringify(prior.attachmentIds ?? []) !== JSON.stringify(input.attachmentIds ?? [])
           )
             throw new SessionError(409, 'REQUEST_CONFLICT', '相同请求标识不能提交不同消息');
@@ -226,6 +257,26 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
         const runtime = parseD2cRuntimeConfig(options.readConfig());
         if (runtime.modelConfigs.some((model) => input.content.includes(model.MODEL_API_KEY)))
           throw new SessionError(422, 'INVALID_MESSAGE', '请勿在聊天中提交密钥');
+        let modelCredentialId: string | null = null;
+        if (input.modelId !== undefined) {
+          const selected = await resolveModelOption(
+            mysql,
+            transaction,
+            runtime,
+            userId,
+            workspace.teamId,
+            input.modelId,
+          );
+          modelCredentialId = selected.credentialId;
+          await checkSelectedCredential(
+            mysql,
+            transaction,
+            runtime,
+            userId,
+            modelCredentialId,
+            input.content,
+          );
+        }
         const queueId = randomUUID();
         const branchBaseline = await freezeMessageBaseline(
           options,
@@ -247,6 +298,8 @@ export function createMessageQueueService(mysql: Sequelize, options: MessageServ
           clientRequestId: input.clientRequestId,
           content: input.content,
           ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
+          ...(input.modelId ? { modelId: input.modelId } : {}),
+          ...(modelCredentialId ? { modelCredentialId } : {}),
           mode: input.mode,
           actorUserId: userId,
           action: 'message_queue',
@@ -444,11 +497,9 @@ export async function consumeRunGuidance(
               ...(item.attachments?.length ? { attachments: item.attachments } : {}),
             },
           });
-          const { branchBaseline, ...queuePayload } = item;
           const seq = await appendSessionEvent(mysql, session, transaction, {
             kind: 'stage',
-            sdkItem: branchBaseline ? { branchBaseline } : undefined,
-            displayPayload: { ...queuePayload, status: 'delivered' },
+            ...queueEvent({ ...item, status: 'delivered' }),
           });
           transaction.afterCommit(() => {
             try {

@@ -38,6 +38,7 @@ export type PendingQuestion = {
 };
 
 export type Session = {
+  lastModelId?: string;
   collaboratorUserIds?: string[];
   canRename?: boolean;
   canDelete?: boolean;
@@ -110,6 +111,8 @@ export type FailureCode =
   | 'HISTORY_INVALID'
   | 'RESOURCE_RESTORE_FAILED'
   | 'MODEL_UNAVAILABLE'
+  | 'MODEL_FIRST_CHUNK_TIMEOUT'
+  | 'MODEL_REQUEST_TIMEOUT'
   | 'MODEL_REQUEST_FAILED'
   | 'MODEL_RESPONSE_INVALID'
   | 'SUBAGENT_FAILED'
@@ -142,6 +145,9 @@ export type FailureCode =
   | 'WORKER_INTERRUPTED';
 /** 公开诊断仅用于展示；历史接口数据仍须经过运行时字段校验。 */
 export type RunFailure = {
+  modelWait?: import('zod').infer<
+    typeof import('../../../src/shared/modelTimeout').modelWaitSchema
+  >;
   scriptReason?: import('../../../src/shared/failureDetails').FailureDetails['scriptReason'];
   scriptPhase?: import('../../../src/shared/failureDetails').FailureDetails['scriptPhase'];
   requiresUser?: boolean;
@@ -191,6 +197,7 @@ export type TimelineEntry = {
     revision?: number;
     role?: string;
     authorUserId?: string;
+    forkRound?: string;
     previousModel?: string;
     switchedModel?: string;
     text?: string;
@@ -211,6 +218,9 @@ export type TimelineEntry = {
     total?: number;
     completed?: number;
     failed?: number;
+    added?: number;
+    changed?: number;
+    removed?: number;
     reused?: number;
     agentId?: string | null;
     message?: { role: 'user' | 'assistant'; text: string };

@@ -6,6 +6,7 @@ export type ExecutionUsage = {
   usageComplete: boolean | null;
 };
 export type ExecutionScope = {
+  modelStats?: ReturnType<typeof import('../src/shared/modelStats').modelRates>[];
   runCount: number;
   elapsedMs: number | null;
   runningCount: number;

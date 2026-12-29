@@ -154,6 +154,13 @@ test(
           ),
         });
       if (path === '/users/resolve') return ok({ users: [] });
+      if (path === '/credentials/model/options')
+        return ok({
+          userId: actor,
+          options: modelConfigured
+            ? [{ id: 'a'.repeat(64), source: 'personal', modelName: 'demo' }]
+            : [],
+        });
       if (path === '/credentials/model/status')
         return ok({
           configured: modelConfigured,
@@ -546,6 +553,7 @@ test(
       'attachmentIds',
       'clientRequestId',
       'content',
+      'modelId',
     ]);
     assert.equal(uploadCalls, 0);
     // 另建一笔纯图分支，服务拒绝过期附件后保留草稿，重试不换幂等ID。

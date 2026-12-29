@@ -50,6 +50,11 @@ export function modelRetryPlan(
     if (seen.has(current)) return;
     seen.add(current);
     if (
+      current instanceof RunExecutionError &&
+      (current.code === 'MODEL_FIRST_CHUNK_TIMEOUT' || current.code === 'MODEL_REQUEST_TIMEOUT')
+    )
+      return { delayMs: 250 * (attempt + 1), attempt: attempt + 1, rateLimited: false };
+    if (
       current instanceof ModelRequestEncodingError ||
       diagnoseGatewayFailure(current).gatewayCode === 'json_parse_error'
     )

@@ -1,3 +1,4 @@
+import type { ExecutionScope } from '../../../shared/executionDiagnostics';
 import { RunRules } from './RuleCenter';
 import { formatTime } from './time';
 import React, { useEffect, useState } from 'react';
@@ -44,6 +45,59 @@ export function diagnosticNumber(value: number | null): string {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? value.toLocaleString()
     : '未报告';
+}
+
+/** 缺少样本与明确报告零命中分开显示。 */
+function modelPercent(value: number | null) {
+  return value === null
+    ? '未知'
+    : (value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%';
+}
+
+function ModelStats({ scope }: { scope?: ExecutionScope }) {
+  if (!scope?.complete || !scope.modelStats?.length)
+    return <p className="diagnostics-note">模型分组统计未知</p>;
+  return (
+    <>
+      {scope.modelStats.map((row) => (
+        <div key={row.source + ':' + row.model}>
+          <strong style={{ overflowWrap: 'anywhere' }}>
+            {row.source === 'user' ? '个人' : '平台'} · {row.model}
+          </strong>
+          <dl className="diagnostics-facts">
+            <div>
+              <dt>成功率</dt>
+              <dd>
+                {modelPercent(row.successRate)}（{row.completedRequests}/
+                {row.completedRequests + row.failedRequests}）
+              </dd>
+            </div>
+            <div>
+              <dt>平均首包耗时</dt>
+              <dd>
+                {row.averageFirstChunkMs === null
+                  ? '未知'
+                  : Math.round(row.averageFirstChunkMs) + ' ms（' + row.firstChunkSamples + ' 次）'}
+              </dd>
+            </div>
+            <div>
+              <dt>缓存命中率</dt>
+              <dd>
+                {modelPercent(row.cacheHitRate)}
+                {row.cacheReportedRequests > 0 && '（' + row.cacheReportedRequests + ' 次上报）'}
+              </dd>
+            </div>
+            <div>
+              <dt>首包超时 / 总超时</dt>
+              <dd>
+                {row.firstChunkTimeouts} / {row.requestTimeouts}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      ))}
+    </>
+  );
 }
 
 /** Token 用量按千、百万缩写，最多两位小数；缺失用量保持未报告。 */
@@ -290,6 +344,16 @@ export function DiagnosticsContent({
         <p className="diagnostics-note">
           {usage.usageComplete === false && '当前用量统计不完整，Token 数只包含网关已报告的部分。'}
           未报告用量不代表零消耗。
+        </p>
+        <h3>所选轮次模型表现</h3>
+        <ModelStats scope={execution?.selected} />
+        <details>
+          <summary>整会话模型表现</summary>
+          <ModelStats scope={execution?.session} />
+        </details>
+        <p className="diagnostics-note">
+          仅统计已记录来源和模型的请求。重试逐次计入成功率，中断和未结束请求除外。首包取成功请求的实测均值，缓存命中率按已上报缓存的输入
+          Token 加权。
         </p>
       </section>
       {snapshot.runId && (
