@@ -1,0 +1,45 @@
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_f084de538b079d::t_74f480bdb15428 6-8
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_f084de538b079d::t_b891d7720f0d10 3,288-293
+src/functions/d2c/frontendErrors.ts
+  s_f084de538b079d::t_e9fc19af50135a 1-78
+src/functions/d2c/index.ts
+  s_f084de538b079d::t_46778ba4578e16 1,22
+src/hooks/http/publicHome.ts
+  s_f084de538b079d::t_2566fb51309b21 39,41-48,51-57,60
+src/shared/pageFailure.ts
+  s_f084de538b079d::t_0d8c9fee75f025 1-47
+test/frontendErrors.test.ts
+  s_f084de538b079d::t_83c91bcd1d92f4 1-209
+test/publicHome.test.ts
+  s_f084de538b079d::t_9071f6ac1aa99a 350-364
+vite.config.ts
+  s_f084de538b079d::t_42c21e27479b41 1,8-31
+web/src/components/PageBoundary.tsx
+  s_f084de538b079d::t_102eba19d74db8 1-77
+web/src/main.tsx
+  s_f084de538b079d::t_10235deb85b66a 15,320-326,329-363,365-380,382-402,410-414,416-442,444-461,463-473
+web/src/pageGuard.ts
+  s_f084de538b079d::t_20cc7663d7d8a0 1-251
+web/src/workspace/EditWorkspace.tsx
+  s_f084de538b079d::t_d97a07dc16deb5 1,637-638,640-653,656-673
+web/src/workspace/FilePreview.tsx
+  s_f084de538b079d::t_64c023668571e5 1,109-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "3081c79546a7e555e679c7449589248dddc1c7a4",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
