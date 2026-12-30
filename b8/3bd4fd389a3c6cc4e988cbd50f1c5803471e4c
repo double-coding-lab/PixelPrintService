@@ -1,0 +1,59 @@
+.Knowledge/.last-sync.json
+  s_e16f52fd1de115::t_12361f66102c85 2-3
+.Knowledge/index.md
+  s_e16f52fd1de115::t_6be14c28987117 46
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_e16f52fd1de115::t_5c57859cb569e4 6-8
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_e16f52fd1de115::t_c9b7844b1dc14b 238-241
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_e16f52fd1de115::t_f215dd1284921d 3,294-300
+src/functions/d2c/session.ts
+  s_e16f52fd1de115::t_979c66cb150d10 2,734-740
+src/functions/d2c/session/deleteRound.ts
+  s_f084de538b079d::t_116d68902eeaa8 1-168
+src/functions/d2c/session/messages.ts
+  s_e16f52fd1de115::t_1a0f43f6a733e5 145-146
+src/functions/d2c/session/processRetention.ts
+  s_e16f52fd1de115::t_d35360d0bc39c6 59,61-62,73-77,178-222,234
+src/functions/d2c/session/service.ts
+  s_f084de538b079d::t_50a44c8e182fab 154-159,183,742,799-812
+test/deleteRound.test.ts
+  s_e16f52fd1de115::t_9add06583160ac 1-211
+test/helpers/sessionStore.ts
+  s_e16f52fd1de115::t_0eef4fd1905cd7 48,258
+test/sessionBranchesBrowser.test.ts
+  s_f084de538b079d::t_81b7cebf60e3f3 94-100,110-112,122,192-195,206,210,633-660
+web/src/workspace/DeleteRound.tsx
+  s_e16f52fd1de115::t_d49d0c85a4c401 1-65
+web/src/workspace/SessionPanel.tsx
+  s_e16f52fd1de115::t_eacab5a9dd4108 14,580,650-661,985-1017
+web/src/workspace/roundProjection.ts
+  s_e16f52fd1de115::t_4cad023831925e 33
+web/src/workspace/types.ts
+  s_e16f52fd1de115::t_79f6e1a203e3d0 201-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "b83bd4fd389a3c6cc4e988cbd50f1c5803471e4c",
+  "prompts": {},
+  "sessions": {
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
