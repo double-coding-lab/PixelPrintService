@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { nativeImageLoader } from '../src/functions/d2c/lottie/nativeLoader';
 import { zipSync } from 'fflate';
 import { convertLottie, LottieInputError } from '../src/functions/d2c/lottie/convert';
 
@@ -76,7 +77,7 @@ test('相对 URL、两处相同引用与 Base64 共用同一张上传的图片�
   assert.equal(s.uploads.length, 1);
   const doc = JSON.parse(result.jsonSource);
   assert.ok(result.moduleSource.startsWith('export default ' + result.jsonSource + ';\n'));
-  assert.match(result.moduleSource, /export async function loadLottieForNative/);
+  assert.equal(result.moduleSource, 'export default ' + result.jsonSource + ';\n');
   const roundTrip = await convertLottie(
     {
       name: 'export.js',
@@ -85,6 +86,11 @@ test('相对 URL、两处相同引用与 Base64 共用同一张上传的图片�
     storage().io,
   );
   assert.equal(roundTrip.jsonSource, result.jsonSource);
+  const legacy = await convertLottie(
+    { name: 'legacy.js', bytes: Buffer.from(result.moduleSource + nativeImageLoader) },
+    storage().io,
+  );
+  assert.equal(legacy.moduleSource, result.moduleSource);
   assert.deepEqual(doc.layers, animation.layers);
   assert.deepEqual(doc.assets[3], precomp);
   for (const asset of doc.assets.slice(0, 3))
@@ -99,7 +105,7 @@ test('无图片的纯矢量动画保留全部字段', async () => {
   const s = storage();
   const result = await convertLottie(input(doc), s.io);
   assert.equal(result.imageCount, 0);
-  assert.match(result.moduleSource, /export async function loadLottieForNative/);
+  assert.equal(result.moduleSource, 'export default ' + result.jsonSource + ';\n');
   assert.deepEqual(JSON.parse(result.jsonSource), doc);
   assert.deepEqual(s.uploads, []);
 });

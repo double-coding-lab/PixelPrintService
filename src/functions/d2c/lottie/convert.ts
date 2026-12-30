@@ -1,4 +1,3 @@
-import { nativeImageLoader } from './nativeLoader';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { inspectAttachmentImage } from '../session/attachments';
@@ -10,7 +9,7 @@ type Input = { bytes: Buffer; name: string; sourceUrl?: string };
 type ImportImage = { bytes: Buffer; mimeType: string; name: string };
 type IO = {
   fetchImage: (url: string) => Promise<Buffer>;
-  uploadImage: (image: ImportImage) => Promise<string>;
+  uploadImage: (image: ImportImage) => Promise<string | { original: string; webp?: string }>;
 };
 
 const maxImageBytes = 8 * 1024 * 1024;
@@ -148,6 +147,10 @@ function imageLocation(
 export async function convertLottie(input: Input, io: IO) {
   const { value, files, entry } = readLottieDocument(input.bytes, input.name);
   const { animation, images } = inspectDocument(value);
+  // 备用地址由导入器填充，原稿中的同名字段（含预合成）不可直接交由播放器请求。
+  if (Array.isArray(animation.assets)) {
+    for (const asset of animation.assets) delete asset.ppWebp;
+  }
   const locations = images.map((asset) => imageLocation(asset, entry, !!files, input.sourceUrl));
   const missing = locations.filter(
     (location) => location.kind === 'file' && (!files || !Object.hasOwn(files, location.path)),
@@ -191,11 +194,17 @@ export async function convertLottie(input: Input, io: IO) {
     assetDigests.push(digest);
   }
 
-  const urls = new Map<string, string>();
+  const urls = new Map<string, Awaited<ReturnType<IO['uploadImage']>>>();
+  let hasWebp = false;
   for (const [digest, image] of unique) urls.set(digest, await io.uploadImage(image));
   for (const [index, asset] of images.entries()) {
     asset.u = '';
-    asset.p = urls.get(assetDigests[index]);
+    const uploaded = urls.get(assetDigests[index])!;
+    asset.p = typeof uploaded === 'string' ? uploaded : uploaded.original;
+    if (typeof uploaded !== 'string' && uploaded.webp) {
+      asset.ppWebp = uploaded.webp;
+      hasWebp = true;
+    }
     asset.e = 1;
   }
   const jsonSource = JSON.stringify(animation);
@@ -208,7 +217,8 @@ export async function convertLottie(input: Input, io: IO) {
         ((Number(animation.op) - Number(animation.ip)) * 1000) / Number(animation.fr),
       ),
     },
-    moduleSource: 'export default ' + jsonSource + ';\n' + nativeImageLoader,
+    moduleSource: 'export default ' + jsonSource + ';\n',
+    hasWebp,
     imageCount: unique.size,
   };
 }

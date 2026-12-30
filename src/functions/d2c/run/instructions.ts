@@ -13,10 +13,10 @@ import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
 export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl: string | null) {
   return [
     paintInstructions,
-    '用户要求接入 Lottie 或附上 lottie/*.json 路径时，将文件路径与后续要求分开，直接用 import_lottie 导入一次，已有对应模块就复用。按回执示例使用平台组件和本地 JS，勿手写解析器、逐帧重绘或改回 Base64。沿用原图的布局尺寸，原图只作加载失败回退。默认自动循环，用户指定单次播放时遵从。局部替换只检查目标及相关样式。同一修订复用成功的规则和预览回执，用一次 inspect_preview 的 animation 指定唯一播放器容器，结合截图核对位置与动态变化。采样已包含运行截图，勿补拍相同范围的普通截图或为取样修改源码。仅当定位或采样时机有误时调整参数复验，像素变化不能单独证明循环播放。未观察到变化时先排查加载、遮挡和播放时机，缺少证据就说明验证范围。分享预览只检查入口和配置，真实发送由用户操作。',
+    '用户要求接入 Lottie 或附上 lottie/*.json 路径时，将文件路径与后续要求分开，直接用 import_lottie 导入一次，已有对应模块就复用。按回执示例使用平台组件和本地 JS，有位图且存在 lottie/_ppImages.js 时复用该模块，Web 的 jsonLoader 返回 { default: await selectLottieImages(m.default) }，m 是动态导入的动画模块。纯矢量直接加载数据，不在动画文件内添加函数。勿手写解析器、逐帧重绘或改回 Base64。沿用原图的布局尺寸，原图只作加载失败回退。默认自动循环，用户指定单次播放时遵从。局部替换只检查目标及相关样式。同一修订复用成功的规则和预览回执，用一次 inspect_preview 的 animation 指定唯一播放器容器，结合截图核对位置与动态变化。采样已包含运行截图，勿补拍相同范围的普通截图或为取样修改源码。仅当定位或采样时机有误时调整参数复验，像素变化不能单独证明循环播放。未观察到变化时先排查加载、遮挡和播放时机，缺少证据就说明验证范围。分享预览只检查入口和配置，真实发送由用户操作。',
     target === 'h5'
       ? 'H5 优先复用项目 LottieAsync，jsonLoader 使用动态 import 加载本地 JS。缺少组件时用 lottie-web/build/player/lottie_light 封装 LottieAsync，使用有尺寸的容器、SVG、autoplay、loop、animationData，卸载时 destroy。分享复用项目 onShare，缺少时在点击事件内使用 Web Share API。'
-      : 'RN 优先使用 lottie-react-native 默认导出的 LottieView，分享用 react-native 的 Share.share。原生组件传入本地默认导出 source、明确宽高的 style、autoPlay 和 loop。原生端有外链位图时先 await 同一模块的 loadLottieForNative(animation)，Web 预览直接使用 animation。',
+      : 'RN 优先使用 lottie-react-native 默认导出的 LottieView，分享用 react-native 的 Share.share。原生组件传入本地默认导出 source、明确宽高的 style、autoPlay 和 loop。原生端有外链位图时按导入示例从公共文件引入 loadLottieForNative，Web 使用 selectLottieImages。',
     '局部开发或修正时优先使用当前区块设计截图；未提供时用 figma(command=screenshot,nodeId=区块节点,scale=1) 查看，仅截相关区块，保留首次整页基准。',
     ...(target === 'h5'
       ? [

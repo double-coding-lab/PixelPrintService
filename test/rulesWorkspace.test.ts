@@ -54,11 +54,17 @@ const json = JSON.stringify({
   assets: [{ id: 'img', e: 1, u: '', p: 'https://img.example.org/embedded.png' }],
 });
 const digest = createHash('sha256').update(json).digest('hex');
-const generated = `// Lottie JSON: https://files.example.org/lottie-permanent/${digest}.json\nexport default ${json};\n${nativeImageLoader}`;
+const generated = `// Lottie JSON: https://files.example.org/lottie-permanent/${digest}.json\nexport default ${json};\n`;
 
 test('animation mapping requires an intact generated module and matching archive digest', async (t) => {
   const f = await fixture(t);
   await fs.mkdir(path.join(f.workspace, 'lottie'));
+  for (const source of [generated, generated + nativeImageLoader]) {
+    await fs.writeFile(path.join(f.workspace, moduleFile), source);
+    const view = await createRulesWorkspace({ ...f.input, files: [moduleFile], images: new Map() });
+    t.after(view.dispose);
+    assert.equal(view.references, 1);
+  }
   for (const source of [
     generated.replace('embedded', 'changed'),
     generated + 'alert(1)',

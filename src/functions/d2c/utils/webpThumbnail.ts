@@ -16,10 +16,20 @@ export function sliceWebpQuality(bytes: number, scale?: 2 | 3): 90 | 95 | undefi
  * 复用部署时准备的 Pillow；15 秒超时或取消会杀死子进程，转换失败交由调用方处理。
  * 本方法只转换字节，不上传、不排队；调用方决定何时在后台调用。
  */
-export async function createWebpThumbnail(
+export async function createWebpThumbnail(content: Buffer, signal?: AbortSignal, scale?: 2 | 3) {
+  return convertStillImage(content, signal, scale);
+}
+
+/** 为只有 WebP 的动画生成同尺寸、保留透明度的兼容图片。 */
+export async function createPngFallback(content: Buffer, signal?: AbortSignal) {
+  return convertStillImage(content, signal, undefined, 'png');
+}
+
+async function convertStillImage(
   content: Buffer,
   signal?: AbortSignal,
   scale?: 2 | 3,
+  format: 'webp' | 'png' = 'webp',
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const quality = sliceWebpQuality(content.length, scale);
@@ -31,7 +41,11 @@ export async function createWebpThumbnail(
     const output = await new Promise<Buffer>((resolve, reject) => {
       const child = execFile(
         path.join(root, '.venv', 'bin', 'python3'),
-        ['-I', path.join(root, 'thumbnail.py'), ...(quality ? [String(quality)] : [])],
+        [
+          '-I',
+          path.join(root, 'thumbnail.py'),
+          ...(format === 'png' ? ['png'] : quality ? [String(quality)] : []),
+        ],
         {
           encoding: 'buffer',
           timeout: 15_000,
@@ -65,7 +79,11 @@ export async function createWebpThumbnail(
     if (!output.length || output.length > maxOutputBytes) {
       throw new Error('THUMBNAIL_OUTPUT_LIMIT');
     }
-    if (output.toString('ascii', 0, 4) !== 'RIFF' || output.toString('ascii', 8, 12) !== 'WEBP') {
+    if (
+      format === 'png'
+        ? output.toString('hex', 0, 8) !== '89504e470d0a1a0a'
+        : output.toString('ascii', 0, 4) !== 'RIFF' || output.toString('ascii', 8, 12) !== 'WEBP'
+    ) {
       throw new Error('INVALID_THUMBNAIL_OUTPUT');
     }
     return output;

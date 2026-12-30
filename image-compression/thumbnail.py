@@ -13,7 +13,7 @@ Image.MAX_IMAGE_PIXELS = 40_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 
-def thumbnail(content, quality=None):
+def thumbnail(content, quality=None, png=False):
     """Keep first-frame dimensions and pixels, preserving transparency and display metadata."""
     with Image.open(io.BytesIO(content)) as source:
         if source.width * source.height > Image.MAX_IMAGE_PIXELS:
@@ -33,7 +33,10 @@ def thumbnail(content, quality=None):
         metadata = {key: image.info[key] for key in ("icc_profile", "exif")
                     if isinstance(image.info.get(key), bytes)}
         encoding = {"quality": quality} if quality in (90, 95) else {"lossless": True}
-        image.save(output, format="WEBP", exact=True, method=4, **encoding, **metadata)
+        if png:
+            image.save(output, format="PNG", **metadata)
+        else:
+            image.save(output, format="WEBP", exact=True, method=4, **encoding, **metadata)
         result = output.getvalue()
         if not result or len(result) > MAX_OUTPUT_BYTES:
             raise ValueError("THUMBNAIL_OUTPUT_LIMIT")
@@ -46,7 +49,9 @@ if __name__ == "__main__":
         sys.stderr.write("THUMBNAIL_INPUT_LIMIT")
         sys.exit(2)
     try:
-        result = thumbnail(content, int(sys.argv[1]) if len(sys.argv) > 1 else None)
+        option = sys.argv[1] if len(sys.argv) > 1 else None
+        result = thumbnail(content, int(option) if option and option != "png" else None,
+                           png=option == "png")
     except (Image.DecompressionBombWarning, Image.DecompressionBombError):
         sys.stderr.write("IMAGE_PIXEL_LIMIT")
         sys.exit(2)

@@ -5,6 +5,8 @@ import { lottieArchiveDirectory } from '../../../shared/lottieArchive';
 import { participates } from '../preview/sourcePaths';
 import { assertArtifactPath } from '../utils/paths';
 import { SessionError } from '../session/access';
+import { imageRuntimePath } from './nativeLoader';
+import { createPngFallback, createWebpThumbnail } from '../utils/webpThumbnail';
 import { convertLottie, LottieInputError } from './convert';
 import { downloadLottieResource, remoteUrl, type LottieDownloadFailure } from './download';
 
@@ -67,6 +69,8 @@ export function lottieSourcePath(input: LottieSource) {
   } catch {
     throw inputError('该名称属于系统保留文件名，请更换模块名称');
   }
+  if (path.toLowerCase() === imageRuntimePath.toLowerCase())
+    throw inputError('该名称用于动画公共加载模块，请更换模块名称');
   if (!participates({ kind: 'source', path }))
     throw inputError('该名称属于预览构建配置，请更换模块名称');
   return path;
@@ -155,12 +159,29 @@ export async function prepareLottieModule(
       { bytes, name: fileName, sourceUrl },
       {
         fetchImage: async (url) => (await download(url, 'image')).bytes,
-        uploadImage: ({ bytes, mimeType }) =>
-          publish(
+        async uploadImage({ bytes, mimeType }) {
+          if (mimeType === 'image/webp') {
+            const png = await createPngFallback(bytes, signal).catch(() => {
+              signal.throwIfAborted();
+              throw new LottieInputError('WebP 动画素材无法生成兼容图片，请检查图片或改用 PNG');
+            });
+            const original = await publish(png, 'png', 'image/png');
+            return { original, webp: await publish(bytes, 'webp', mimeType) };
+          }
+          const original = await publish(
             bytes,
-            mimeType === 'image/jpeg' ? 'jpg' : mimeType.replace(/^image\//, ''),
+            mimeType === 'image/jpeg' ? 'jpg' : 'png',
             mimeType,
-          ),
+          );
+          try {
+            const webp = await createWebpThumbnail(bytes, signal);
+            return { original, webp: await publish(webp, 'webp', 'image/webp') };
+          } catch {
+            signal.throwIfAborted();
+            // 可选格式失败时仍可用原图播放。
+            return { original };
+          }
+        },
       },
     );
     const archiveUrl = await publish(Buffer.from(result.jsonSource), 'json', 'application/json');
@@ -169,6 +190,7 @@ export async function prepareLottieModule(
       path,
       moduleSource,
       imageCount: result.imageCount,
+      hasWebp: result.hasWebp,
       playback: result.playback,
       archiveUrl,
     };

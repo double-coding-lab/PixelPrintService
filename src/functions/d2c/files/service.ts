@@ -206,6 +206,69 @@ export function createFileService(
     return fileRevision;
   }
 
+  /** 预先准备正文，避免在文件树事务里执行外部上传。 */
+  async function prepareSource(sessionId: string, input: { path: string; content: string }) {
+    const path = sourcePath(input.path);
+    const data = text(input.content, limits().textFileBytes);
+    const storage = await prepareTextContent(mysql, `session:${sessionId}`, data.content);
+    return { path, data, storage };
+  }
+
+  /** 公共模块只复用完全相同的源码，保留用户文件并与动画数据原子提交。 */
+  async function createSource(
+    session: D2cSession,
+    transaction: Transaction,
+    { path, data, storage }: Awaited<ReturnType<typeof prepareSource>>,
+    reuse: boolean,
+  ) {
+    const sessionId = session.sessionId!;
+    const settings = limits();
+    const prior = await files.findOne({
+      where: { sessionId, pathHash: hash(path) },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (
+      reuse &&
+      prior?.path === path &&
+      prior.kind === 'source' &&
+      prior.objectLocator === null &&
+      prior.sha256 === data.sha256
+    )
+      return prior;
+    if (prior)
+      throw new SessionError(
+        409,
+        prior.path === path ? 'PATH_EXISTS' : 'PATH_HASH_CONFLICT',
+        '文件路径已存在或标识冲突',
+      );
+    const current = await files.findAll({
+      where: { sessionId },
+      attributes: ['fileId'],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (current.length >= settings.filesPerSession)
+      throw new SessionError(422, 'FILE_LIMIT', '会话文件数量已达到限额');
+    const file = await files.create(
+      {
+        fileId: randomUUID(),
+        sessionId,
+        path,
+        pathHash: hash(path),
+        kind: 'source',
+        ...data,
+        ...storage,
+        objectLocator: null,
+        mimeType: 'text/plain',
+        revision: 1,
+      },
+      { transaction },
+    );
+    await changed(session, transaction, file, 'created');
+    return file;
+  }
+
   return {
     /** 导入外部资源前先核对写权、活动轮次和修订；网络请求不持有数据库锁。 */
     async prepareImport(actor: string, sessionId: string, path: string, expectedRevision: number) {
@@ -221,10 +284,11 @@ export function createFileService(
           transaction,
           lock: transaction.LOCK.UPDATE,
         });
-        if (!prior) return null;
+        const target = session.target ?? 'h5';
+        if (!prior) return { target, existing: null };
         if (prior.path !== path || prior.kind !== 'source' || prior.objectLocator !== null)
           throw new SessionError(409, 'FILE_NOT_EDITABLE', '同名文件无法替换');
-        return { fileId: prior.fileId!, revision: prior.revision };
+        return { target, existing: { fileId: prior.fileId!, revision: prior.revision } };
       });
     },
     /** 文件树返回产物直链，不携带正文或完整对象定位。 */
@@ -324,54 +388,24 @@ export function createFileService(
       userId: string,
       sessionId: string,
       input: { path: string; content: string; baseFileRevision: number },
+      companion?: { path: string; content: string },
     ) {
-      const settings = limits(),
-        path = sourcePath(input.path),
-        data = text(input.content, settings.textFileBytes);
       requireRevision(input.baseFileRevision);
       await ownedSession(mysql, userId, sessionId);
-      const storage = await prepareTextContent(mysql, `session:${sessionId}`, data.content);
+      const prepared = await prepareSource(sessionId, input);
+      const helper = companion && (await prepareSource(sessionId, companion));
       return mysql.transaction(async (transaction) => {
         const { session } = await ownedSession(mysql, userId, sessionId, transaction);
         await editable(session, transaction);
         if (session.fileRevision !== input.baseFileRevision)
           throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请重新读取');
-        const prior = await files.findOne({
-          where: { sessionId, pathHash: hash(path) },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (prior)
-          throw new SessionError(
-            409,
-            prior.path === path ? 'PATH_EXISTS' : 'PATH_HASH_CONFLICT',
-            '文件路径已存在或标识冲突',
-          );
-        const current = await files.findAll({
-          where: { sessionId },
-          attributes: ['fileId'],
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (current.length >= settings.filesPerSession)
-          throw new SessionError(422, 'FILE_LIMIT', '会话文件数量已达到限额');
-        const file = await files.create(
-          {
-            fileId: randomUUID(),
-            sessionId,
-            path,
-            pathHash: hash(path),
-            kind: 'source',
-            ...data,
-            ...storage,
-            objectLocator: null,
-            mimeType: 'text/plain',
-            revision: 1,
-          },
-          { transaction },
-        );
-        const fileRevision = await changed(session, transaction, file, 'created');
-        return { ...summary(file), content: data.content, fileRevision };
+        if (helper) await createSource(session, transaction, helper, true);
+        const file = await createSource(session, transaction, prepared, false);
+        return {
+          ...summary(file),
+          content: prepared.data.content,
+          fileRevision: session.fileRevision,
+        };
       });
     },
     /**
@@ -386,10 +420,12 @@ export function createFileService(
       baseRevision: number,
       content: string,
       expectedFileRevision?: number,
+      companion?: { path: string; content: string },
     ) {
       const data = text(content, limits().textFileBytes);
       await ownedSession(mysql, userId, sessionId);
       await editableFile(await fileFor(sessionId, fileId), baseRevision);
+      const helper = companion && (await prepareSource(sessionId, companion));
       const storage = await prepareTextContent(mysql, `session:${sessionId}`, content);
       return mysql.transaction(async (transaction) => {
         const { session } = await ownedSession(mysql, userId, sessionId, transaction);
@@ -398,6 +434,7 @@ export function createFileService(
           throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请刷新后重新导入');
         const file = await fileFor(sessionId, fileId, transaction);
         await editableFile(file, baseRevision);
+        if (helper) await createSource(session, transaction, helper, true);
         await file.update({ ...data, ...storage, revision: baseRevision + 1 }, { transaction });
         const fileRevision = await changed(session, transaction, file, 'updated');
         return { ...summary(file), content, fileRevision };

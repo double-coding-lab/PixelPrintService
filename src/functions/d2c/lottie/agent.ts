@@ -1,3 +1,4 @@
+import { imageRuntime, imageRuntimePath } from './nativeLoader';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { GenerationTools } from '../run/types';
@@ -17,14 +18,34 @@ type Actions = {
 };
 
 /** 以常见页面目录示例，调用方按页面适配路径、容器和播放要求。 */
-export function playbackExample(target: Actions['target'], modulePath: string, images: number) {
+export function playbackExample(
+  target: Actions['target'],
+  modulePath: string,
+  images: number,
+  hasWebp = images > 0,
+) {
   const src = '../../' + modulePath;
-  if (target === 'h5')
-    return `优先复用项目 LottieAsync，缺少时用 lottie-web/build/player/lottie_light 封装。\n<div className="animation"><LottieAsync jsonLoader={() => import('${src}')} options={{loop:true, autoplay:true}} /></div>`;
-  let example = `import LottieView from 'lottie-react-native';\nimport animation${images ? ', { loadLottieForNative }' : ''} from '${src}';\n<LottieView source={${images ? 'source' : 'animation'}} style={styles.animation} autoPlay loop />`;
+  const helper = '../../' + imageRuntimePath;
+  if (target === 'h5') {
+    const loader = hasWebp
+      ? `import('${src}').then(async m => ({ default: await selectLottieImages(m.default) }))`
+      : `import('${src}')`;
+    const setup = hasWebp ? `import { selectLottieImages } from '${helper}';\n` : '';
+
+    return (
+      setup +
+      `优先复用项目 LottieAsync，缺少时用 lottie-web/build/player/lottie_light 封装。\n<div className="animation"><LottieAsync jsonLoader={() => ${loader}} options={{loop:true, autoplay:true}} /></div>`
+    );
+  }
+  const shared = images
+    ? `import { selectLottieImages, loadLottieForNative } from '${helper}';\n`
+    : '';
+  let example =
+    shared +
+    `import LottieView from 'lottie-react-native';\nimport animation from '${src}';\n<LottieView source={${images ? 'source' : 'animation'}} style={styles.animation} autoPlay loop />`;
   if (images)
     example +=
-      '\nWeb 使用 source = animation，原生端异步加载 source = await loadLottieForNative(animation) 后再挂载。';
+      '\nWeb 使用 await selectLottieImages(animation)，原生端使用 await loadLottieForNative(animation, signal, Image)，Image 从 react-native 引入，等待 source 就绪后再挂载。';
 
   return example;
 }
@@ -65,9 +86,15 @@ export async function importWorkspaceAnimation(args: ImportArgs, actions: Action
       moduleSource,
       playback,
       imageCount,
+      hasWebp,
       archiveUrl,
     } = await actions.prepare(source);
     await actions.assertLease();
+    const runtime = imageRuntime(actions.target, imageCount, hasWebp);
+    if (runtime) {
+      await actions.write(runtime.path, runtime.content);
+      await actions.assertLease();
+    }
     const change = await actions.write(modulePath, moduleSource);
     return JSON.stringify({
       ok: true,
@@ -76,7 +103,8 @@ export async function importWorkspaceAnimation(args: ImportArgs, actions: Action
       archiveUrl,
       ...change,
       playback,
-      example: playbackExample(actions.target, modulePath, imageCount),
+      ...(runtime ? { imageRuntime: runtime.path } : {}),
+      example: playbackExample(actions.target, modulePath, imageCount, hasWebp),
       guidance:
         '按页面调整相对路径并沿用原容器尺寸。直接用组件和本地 JS，勿手写播放器或改引原 JSON。局部替换在同次 inspect_preview 传 animation.selector 核对画面变化。',
     });

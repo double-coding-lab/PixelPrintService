@@ -3,6 +3,7 @@ import { z } from 'zod';
 import responseData from '@/common/response';
 import type { FileService } from '../files/service';
 import type { LottieDownloadReporter } from './download';
+import { imageRuntime } from './nativeLoader';
 import { lottieBodyLimit, lottieRequest, lottieSourcePath, prepareLottieModule } from './import';
 
 type Options = {
@@ -23,8 +24,13 @@ export default async function lottieRoutes(app: FastifyInstance, options: Option
       const { expectedRevision, ...input } = lottieRequest.parse(request.body);
       const actor = (await request.getUser()).userId;
       const path = lottieSourcePath(input);
-      const existing = await options.files.prepareImport(actor, id, path, expectedRevision);
-      const { moduleSource, imageCount, archiveUrl } = await prepareLottieModule(
+      const { target, existing } = await options.files.prepareImport(
+        actor,
+        id,
+        path,
+        expectedRevision,
+      );
+      const { moduleSource, imageCount, archiveUrl, hasWebp } = await prepareLottieModule(
         input,
         options.storage(),
         {
@@ -34,6 +40,7 @@ export default async function lottieRoutes(app: FastifyInstance, options: Option
             options.reportLottieDownload?.({ ...details, sessionId: id }),
         },
       );
+      const helper = imageRuntime(target, imageCount, hasWebp);
       const result = existing
         ? await options.files.update(
             actor,
@@ -42,12 +49,18 @@ export default async function lottieRoutes(app: FastifyInstance, options: Option
             existing.revision,
             moduleSource,
             expectedRevision,
+            helper,
           )
-        : await options.files.create(actor, id, {
-            path,
-            content: moduleSource,
-            baseFileRevision: expectedRevision,
-          });
+        : await options.files.create(
+            actor,
+            id,
+            {
+              path,
+              content: moduleSource,
+              baseFileRevision: expectedRevision,
+            },
+            helper,
+          );
       return responseData.success({
         data: { path, imageCount, archiveUrl, fileRevision: result.fileRevision },
       });

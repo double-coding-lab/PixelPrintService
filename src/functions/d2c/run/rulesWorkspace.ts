@@ -123,7 +123,7 @@ function mapAnimationImages(relative: string, content: string) {
   const archive = lottieArchiveLink(relative, content);
   if (!archive) return;
   const prefix = '// Lottie JSON: ' + archive + '\nexport default ';
-  const suffix = ';\n' + nativeImageLoader;
+  const suffix = content.endsWith(nativeImageLoader) ? ';\n' + nativeImageLoader : ';\n';
   if (!content.startsWith(prefix) || !content.endsWith(suffix)) return;
   const json = content.slice(prefix.length, -suffix.length);
   const digest = createHash('sha256').update(json).digest('hex');
@@ -138,7 +138,10 @@ function mapAnimationImages(relative: string, content: string) {
       )
     )
       return;
-    for (const asset of images) asset.p = '';
+    for (const asset of images) {
+      asset.p = '';
+      delete asset.ppWebp;
+    }
     return { text: prefix + JSON.stringify(animation) + suffix, references: images.length };
   } catch {
     return;

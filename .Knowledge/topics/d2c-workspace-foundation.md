@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 82
+revision: 83
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -264,6 +264,10 @@ PNG 原图沿用无损处理。后台按已保存 PNG 的字节数生成同尺�
 仓库会话标题保留分支和版本标识，可复制完整仓库地址。对话区可滚动并调整宽度。常规修改直接描述需求。选择「按设计稿还原」后，可粘贴或上传截图，也可提供带 node-id 的 Figma 设计链接，选择仅样式或布局和样式。还原范围写入本次消息，发送成功后回到常规修改。Enter 发送，Shift+Enter 换行，输入法选词不触发发送。运行中已有文件列表仍可查看和打开编辑副本。回归见 `test/designUsage.test.ts`、`test/designUsage.browser.test.ts` 和 `test/sessionDraftBrowser.test.ts`。
 
 ## Lottie 动画导入与长期归档
+
+- 手动导入和 `import_lottie` 生成的动画 JS 只默认导出数据，旧版含内联加载方法的模块仍可识别。纯矢量动画无需图片加载模块。H5 有 WebP 候选时在 LottieAsync 的 jsonLoader 中调用 `selectLottieImages`。RN 含位图时从 `lottie/_ppImages.js` 按需引入 `loadLottieForNative`，挂载时再将所选图片内嵌。相同的公共模块在会话内复用，同名异内容文件不会被覆盖。
+- 动画位图按内容去重。`p` 保留 PNG 或 JPEG，原素材仅有 WebP 时先生成兼容 PNG。`ppWebp` 只记录导入工具实际归档的 WebP 地址。独立使用 JSON 默认读取兼容图。PNG 或 JPEG 的可选 WebP 生成失败时仍可使用原图。
+- 公共模块首次选择格式时用 1×1 WebP 测试解码。浏览器用 Image，RN 传入 Image.getSize 所在的 Image 对象。并发和后续调用共用同一模块内的检测结果，支持时在副本中选用 WebP，失败或超过 1.5 秒使用兼容图。
 
 - 预览验收使用 `inspect_preview` 的 `animation.selector` 唯一定位包含一个 SVG 或 Canvas 的播放器。`atMs` 为准备就绪后的采样窗口，默认 650 毫秒，可设 100 至 5000 毫秒。一次截图请求内比较三次局部采样，`changed` 仅说明该区域有像素变化，不能据此断定整段播放或循环。`unchanged` 和 `unavailable` 不能作为播放通过证据。无需改源码定格或反复构建。同一轮的动画采样已包含运行截图。预览产物、修订、范围和检查参数一致时复用采样回执，默认窗口和显式 650 毫秒等价。无动作、无焦点的采样也可供同范围普通截图复用，反向不能用静态图证明播放。未观察到运动时保留诊断标记，检查定位或时机后可换选择器、窗口或显式强制复验。缺图不复用。旧版只漏传采样时保留有效截图并标记 `unavailable`，不再因该字段缺失返回 `capture_unavailable`。格式错误或未请求的动画结果仍拒绝。升级截图协议时先更新预览镜像，再发布主服务。
 - 规则检查仅在临时副本中排除与归档摘要、模块格式匹配的动画内部位图。页面直接引用同一图片仍参与切图对账。含动画模块的运行仅在范围、修订与输入一致时复用上次成功的合并检查，失败或修改后重验。

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createPreviewCache } from '../preview/cache';
+import { isLottieArchiveKey } from '../../../shared/lottieArchive';
 import { createWebpThumbnail } from '../utils/webpThumbnail';
 import { variantId, type ImageVariantStore, type VariantClaim } from './variantStore';
 import type { StorageFileClient, StorageFileObject } from '@/hooks/tools/storage';
@@ -364,6 +365,8 @@ export function withImageVariants(
     downloadFile: (...args) => binary.downloadFile(...args),
     async uploadFile(input) {
       const original = await binary.uploadFile(input);
+      // Lottie 已同步写入两种格式，跳过后台重复转码。
+      if (isLottieArchiveKey(input.fileName)) return original;
       const source = { ...original };
       const fileName = input.fileName;
       const required = input.webpRequired === true;

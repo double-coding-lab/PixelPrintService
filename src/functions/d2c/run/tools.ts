@@ -45,6 +45,7 @@ import { supplementalFingerprint } from './sliceReuse';
 import { prepareSlices } from './slices';
 import { createSliceNetwork } from './sliceNetwork';
 import { execFile } from 'node:child_process';
+import { imageRuntimePath } from '../lottie/nativeLoader';
 import { isLottieModulePath } from '../../../shared/lottieModule';
 import { importWorkspaceAnimation } from '../lottie/agent';
 import type { prepareLottieModule } from '../lottie/import';
@@ -3050,6 +3051,12 @@ export async function createGenerationTools(input: {
     const digest = createHash('sha256').update(content).digest('hex');
     const previous = synced.get(relative);
     if (previous === digest) return { changed: false, replaced: false };
+    if (relative === imageRuntimePath && previous !== undefined)
+      throw new SessionError(
+        409,
+        'LOTTIE_HELPER_CONFLICT',
+        '动画公共文件与现有源码冲突，已保留原文件',
+      );
     const filename = await resolveWorkspacePath(restored.workspace, relative);
     await input.save(relative, content, false);
     await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });

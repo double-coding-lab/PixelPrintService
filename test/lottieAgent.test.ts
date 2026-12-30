@@ -18,6 +18,9 @@ import { createIncrementalVerificationMiddleware } from '../src/functions/d2c/ru
 
 test('playback examples prefer platform components and load native bitmaps only when needed', () => {
   const src = 'lottie/test.js';
+  assert.match(playbackExample('h5', src, 1), /selectLottieImages/);
+  assert.doesNotMatch(playbackExample('h5', src, 1), /loadLottieForNative/);
+  assert.doesNotMatch(playbackExample('h5', src, 0), /_ppImages/);
   assert.match(playbackExample('h5', src, 1), /LottieAsync/);
   assert.match(playbackExample('rn', src, 1), /loadLottieForNative/);
   assert.doesNotMatch(playbackExample('rn', src, 0), /loadLottieForNative/);
@@ -37,7 +40,7 @@ const source = JSON.stringify({
 const target = 'lottie/demo.js';
 
 /** 主图/文件/转换/持久化均走真实实现，只替换外部下载和对象存储。 */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, platform: Parameters<typeof playbackExample>[0] = 'h5') {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lottie-agent-'));
   t.after(() => fs.rm(directory, { force: true, recursive: true }));
   const workspace = path.join(directory, 'workspace');
@@ -60,7 +63,7 @@ async function fixture(t: TestContext) {
       bundleHash: '',
       dispose: async () => {},
     },
-    target: 'h5',
+    target: platform,
     figmaUrl: null,
     proxyUrl: '',
     allowedHosts: [],
@@ -281,4 +284,27 @@ test('交互/视觉验收只在已引用候选模块被实际替换时失效', a
     assert.equal(state._pixelprintIncrementalVerification.passed, !expected);
     assert.equal(state._pixelprintIncrementalVerification.sourceChanged, expected);
   }
+});
+
+test('同一会话两份实体动画只保存一次公共模块，导入回执区分数据和图片加载入口', async (t) => {
+  const f = await fixture(t, 'rn');
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+  const input = {
+    ...JSON.parse(source),
+    assets: [
+      { id: 'png', p: 'data:image/png;base64,' + png, ppWebp: 'https://untrusted.example/x' },
+    ],
+  };
+  await fs.writeFile(path.join(f.workspace, 'source.json'), JSON.stringify(input));
+  for (const name of ['first', 'second']) {
+    const result = JSON.parse(await f.tools.importLottie!({ name, path: 'source.json' }));
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.imageRuntime, 'lottie/_ppImages.js');
+    assert.match(result.example, /loadLottieForNative.*from .*_ppImages/);
+    const data = await fs.readFile(path.join(f.workspace, result.path), 'utf8');
+    assert.doesNotMatch(data, /function|untrusted/);
+    assert.match(data, /"ppWebp":"https:.*\.webp"/);
+  }
+  assert.deepEqual(f.writes, ['lottie/_ppImages.js', 'lottie/first.js', 'lottie/second.js']);
 });
