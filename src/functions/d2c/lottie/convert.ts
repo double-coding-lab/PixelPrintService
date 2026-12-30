@@ -44,7 +44,7 @@ function number(value: unknown): value is number {
 }
 
 /** 拒绝非动画 JSON。图层与预合成原样保留；音频、视频等外部资源不作为位图上传。 */
-function inspectDocument(value: unknown) {
+export function inspectDocument(value: unknown) {
   if (
     !object(value) ||
     !Array.isArray(value.layers) ||
@@ -201,6 +201,13 @@ export async function convertLottie(input: Input, io: IO) {
   const jsonSource = JSON.stringify(animation);
   return {
     jsonSource,
+    playback: {
+      width: animation.w,
+      height: animation.h,
+      durationMs: Math.round(
+        ((Number(animation.op) - Number(animation.ip)) * 1000) / Number(animation.fr),
+      ),
+    },
     moduleSource: 'export default ' + jsonSource + ';\n' + nativeImageLoader,
     imageCount: unique.size,
   };

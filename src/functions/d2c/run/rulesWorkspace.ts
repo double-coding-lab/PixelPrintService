@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isLottieModulePath, lottieArchiveLink } from '../../../shared/lottieModule';
+import { inspectDocument } from '../lottie/convert';
+import { nativeImageLoader } from '../lottie/nativeLoader';
 import { assertArtifactPath, resolveWorkspacePath } from '../utils/paths';
 
 /** 只接受已校验清单范围、稳定文件和当前字节后的可信图片身份。 */
@@ -113,6 +116,36 @@ export function mapPublishedImages(content: string, images: ReadonlyMap<string, 
 }
 
 /**
+ * 仅在临时视图中移除已归档动画的位图地址。模块必须与导入器格式和 JSON 摘要一致，
+ * 其余字段、页面中相同的 URL 以及被手改过的模块仍交给原检查器。
+ */
+function mapAnimationImages(relative: string, content: string) {
+  const archive = lottieArchiveLink(relative, content);
+  if (!archive) return;
+  const prefix = '// Lottie JSON: ' + archive + '\nexport default ';
+  const suffix = ';\n' + nativeImageLoader;
+  if (!content.startsWith(prefix) || !content.endsWith(suffix)) return;
+  const json = content.slice(prefix.length, -suffix.length);
+  const digest = createHash('sha256').update(json).digest('hex');
+  if (!new RegExp('/' + digest + '(?:_[0-9]+)?\\.json$').test(archive)) return;
+  try {
+    const { animation, images } = inspectDocument(JSON.parse(json));
+    if (
+      !images.length ||
+      JSON.stringify(animation) !== json ||
+      !images.every(
+        (asset) => asset.e === 1 && asset.u === '' && /^https?:\/\//.test(String(asset.p)),
+      )
+    )
+      return;
+    for (const asset of images) asset.p = '';
+    return { text: prefix + JSON.stringify(animation) + suffix, references: images.length };
+  } catch {
+    return;
+  }
+}
+
+/**
  * 创建仅供固定检查器读取的独立副本；清单、配置及证据原样复制，不使用链接。
  * images 必须来自调用方已校验 scope、manifest、图片摘要的可信映射，不读取模型地址表。
  */
@@ -136,7 +169,11 @@ export async function createRulesWorkspace(input: {
       const data = await fs.readFile(source);
       hashes.set(relative, createHash('sha256').update(data).digest('hex'));
       await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      if (
+      if (isLottieModulePath(relative)) {
+        const view = mapAnimationImages(relative, data.toString('utf8'));
+        references += view?.references ?? 0;
+        await fs.writeFile(target, view?.text ?? data, { mode: 0o600 });
+      } else if (
         relative.startsWith(input.product + '/') &&
         /\.(?:[jt]sx?|css|scss|less)$/.test(relative)
       ) {
@@ -270,7 +307,7 @@ function combineReports(
     ),
     platformAssetView: {
       references,
-      message: '仅在临时校验副本中回映已核实的完整图片URL；原源码和所有非图片违规保留。',
+      message: '临时副本仅回映已核实的图片地址或排除归档动画内部位图，保留源码与其他违规。',
     },
   };
 }

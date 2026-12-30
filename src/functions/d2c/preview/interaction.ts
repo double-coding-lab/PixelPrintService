@@ -166,9 +166,18 @@ export const previewLayoutResultSchema = z
 export type PreviewLayoutResult = z.infer<typeof previewLayoutResultSchema>;
 
 /** Every interaction is declarative, bounded and limited to the isolated preview DOM. */
+export const previewAnimationResultSchema = z
+  .object({ status: z.enum(['changed', 'unchanged', 'unavailable']) })
+  .strict();
+export type PreviewAnimationResult = z.infer<typeof previewAnimationResultSchema>;
+
 export const previewInspectionOptionsSchema = z
   .object({
     focusSelector: selector.optional(),
+    animation: z
+      .object({ selector, atMs: z.number().int().min(100).max(5000).optional() })
+      .strict()
+      .optional(),
     fullPage: z.boolean().optional(),
     layoutChecks: z.array(previewLayoutCheckSchema).max(32).optional(),
     actions: z

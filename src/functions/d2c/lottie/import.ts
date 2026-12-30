@@ -165,7 +165,13 @@ export async function prepareLottieModule(
     );
     const archiveUrl = await publish(Buffer.from(result.jsonSource), 'json', 'application/json');
     const moduleSource = '// Lottie JSON: ' + archiveUrl + '\n' + result.moduleSource;
-    return { path, moduleSource, imageCount: result.imageCount, archiveUrl };
+    return {
+      path,
+      moduleSource,
+      imageCount: result.imageCount,
+      playback: result.playback,
+      archiveUrl,
+    };
   } catch (e) {
     if (e instanceof LottieInputError) throw inputError(e.message);
     throw e;

@@ -9,6 +9,8 @@ import { imageReferences } from './imageReferences';
 import { prefetchFontAssets } from './fontAssets';
 import type { FontFace } from '@/config/fontFaces';
 import {
+  previewAnimationResultSchema,
+  type PreviewAnimationResult,
   previewInspectionOptionsSchema,
   previewInteractionResultSchema,
   previewCoverageSchema,
@@ -45,6 +47,7 @@ export interface PreviewCaptureResult {
   interaction?: PreviewInteractionResult;
   coverage?: PreviewCoverage;
   layout?: PreviewLayoutResult;
+  animation?: PreviewAnimationResult;
   visual?: VisualProbe;
   sliceAudit?: SliceAudit;
 }
@@ -353,6 +356,8 @@ function decode(
     value.interaction === undefined
       ? undefined
       : previewInteractionResultSchema.safeParse(value.interaction);
+  const animation = previewAnimationResultSchema.optional().safeParse(value.animation);
+  if (!animation.success) throw fail();
   const probe = sliceProbeSchema.optional().safeParse(value.sliceProbe);
   if (
     !probe.success ||
@@ -405,6 +410,7 @@ function decode(
     width: value.width,
     height: value.height,
     truncated: value.truncated,
+    ...(animation.data ? { animation: animation.data } : {}),
     ...(probe.data ? { sliceProbe: probe.data } : {}),
     ...(visual?.success ? { visual: visual.data } : {}),
     ...(layout?.success ? { layout: layout.data } : {}),
@@ -578,6 +584,7 @@ async function runCapture(
     if (input.inspection !== undefined) {
       const actions = inspection.data.actions ?? [];
       if (
+        Boolean(result.animation) !== Boolean(inspection.data.animation) ||
         !result.interaction ||
         !result.coverage ||
         result.interaction.steps.length !== actions.length ||

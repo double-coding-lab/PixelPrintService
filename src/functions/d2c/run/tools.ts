@@ -45,6 +45,7 @@ import { supplementalFingerprint } from './sliceReuse';
 import { prepareSlices } from './slices';
 import { createSliceNetwork } from './sliceNetwork';
 import { execFile } from 'node:child_process';
+import { isLottieModulePath } from '../../../shared/lottieModule';
 import { importWorkspaceAnimation } from '../lottie/agent';
 import type { prepareLottieModule } from '../lottie/import';
 import { createHash, randomUUID } from 'node:crypto';
@@ -267,6 +268,7 @@ export async function createGenerationTools(input: {
       .map((match) => match[0].replace(/\s+/g, ''))
       .sort()
       .join('\n');
+  let animationMerge: { key: string; output: string } | undefined;
   let passingRuleCheck:
     | { path: string; mode: 'block' | 'merge'; mutation: number; inputs: string }
     | undefined;
@@ -2123,6 +2125,8 @@ export async function createGenerationTools(input: {
     },
     /** 执行规则检查并返回修复报告；仅 merge 报告用于最终结论，并绑定当前 mutation。 */
     async rules(relative, mode, scope) {
+      const previousMerge = animationMerge;
+      animationMerge = undefined;
       passingRuleCheck = undefined;
       assertDesignScope(scope);
       if (
@@ -2504,6 +2508,23 @@ export async function createGenerationTools(input: {
         }
         return JSON.stringify(toolFeedback('RULES_FAILED', { detail }));
       };
+      // 只复用同一运行内、同一范围且输入未变化的动画接入检查。前置门禁照常执行。
+      const hasAnimation = mode === 'merge' && [...synced.keys()].some(isLottieModulePath);
+      const mergeKey = () => JSON.stringify([normalized, scope, mutation, ruleInputs()]);
+      if (
+        hasAnimation &&
+        previousMerge &&
+        report?.passed &&
+        report.mutation === mutation &&
+        previousMerge.key === mergeKey()
+      ) {
+        await input.assertLease();
+        input.signal.throwIfAborted();
+        animationMerge = previousMerge;
+        if (input.trackLocalEditEvidence)
+          passingRuleCheck = { path: normalized, mode, mutation, inputs: ruleInputs() };
+        return previousMerge.output;
+      }
       let result = await runRulesReport(() => runRules());
       if (!result) return invalidReport();
       let incompleteReference = false;
@@ -2562,7 +2583,7 @@ export async function createGenerationTools(input: {
           } else incompleteReference = true;
         }
       }
-      if (images.size) {
+      if (images.size || (hasAnimation && result.output.includes('IMG-reconcile'))) {
         const view = await createRulesWorkspace({
           workspace: restored.workspace,
           directory: restored.directory,
@@ -2699,6 +2720,8 @@ export async function createGenerationTools(input: {
           ),
           report: result.output,
         });
+      if (hasAnimation && result.code === 0)
+        animationMerge = { key: mergeKey(), output: result.output };
       if (input.trackLocalEditEvidence && result.code === 0)
         passingRuleCheck = { path: normalized, mode, mutation, inputs: ruleInputs() };
       return result.output;
@@ -3089,6 +3112,7 @@ export async function createGenerationTools(input: {
                 runScriptAction(() =>
                   importWorkspaceAnimation(source, {
                     workspace: restored.workspace,
+                    target: input.target,
                     prepare: input.prepareLottie!,
                     write: saveLottieModule,
                     assertLease: input.assertLease,

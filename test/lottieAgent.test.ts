@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { FakeToolCallingModel } from 'langchain';
+import { playbackExample } from '../src/functions/d2c/lottie/agent';
 import { prepareLottieModule } from '../src/functions/d2c/lottie/import';
 import { runAgent } from '../src/functions/d2c/run/agent/agent';
 import { createGenerationTools } from '../src/functions/d2c/run/tools';
@@ -15,6 +16,13 @@ import {
 } from '../src/functions/d2c/run/agent/visualInspection';
 import { createIncrementalVerificationMiddleware } from '../src/functions/d2c/run/agent/incrementalVerification';
 
+test('playback examples prefer platform components and load native bitmaps only when needed', () => {
+  const src = 'lottie/test.js';
+  assert.match(playbackExample('h5', src, 1), /LottieAsync/);
+  assert.match(playbackExample('rn', src, 1), /loadLottieForNative/);
+  assert.doesNotMatch(playbackExample('rn', src, 0), /loadLottieForNative/);
+  assert.match(playbackExample('rn', src, 1), /LottieView/);
+});
 const url = 'https://animations.example.org/demo.json';
 const source = JSON.stringify({
   v: '5.8.0',
@@ -128,14 +136,26 @@ test('真实主 Agent 挂载并调用 URL 导入；再次从当前会话文件�
       const receipt = JSON.parse(output.text);
       assert.deepEqual(
         Object.keys(receipt).sort(),
-        ['ok', 'path', 'archiveUrl', 'imageCount', 'changed', 'replaced'].sort(),
+        [
+          'ok',
+          'path',
+          'archiveUrl',
+          'imageCount',
+          'changed',
+          'replaced',
+          'playback',
+          'example',
+          'guidance',
+        ].sort(),
       );
       assert.equal(receipt.ok, true);
       assert.equal(receipt.path, target);
       assert.equal(receipt.imageCount, 0);
       assert.equal(receipt.changed, true);
       assert.equal(receipt.replaced, false);
-      assert.ok(output.text.length < 512);
+      assert.deepEqual(receipt.playback, { width: 100, height: 100, durationMs: 3000 });
+      assert.match(receipt.example, /LottieAsync.*jsonLoader.*lottie\/demo\.js.*loop:true/);
+      assert.ok(output.text.length < 1024);
       message = new AIMessage('动画已导入。');
     }
     return { generations: [{ text: message.text, message }] };

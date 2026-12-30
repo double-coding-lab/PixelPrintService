@@ -6,6 +6,7 @@ import test from 'node:test';
 const browser = process.env.PREVIEW_CAPTURE_LOCAL_TEST === '1';
 type LayoutIssue = { code: string; selector: string; expected?: number; actual?: number };
 type Capture = {
+  animation?: { status: string };
   error?: string;
   image: string;
   width: number;
@@ -17,6 +18,7 @@ async function capture(
   html: string,
   layoutChecks?: unknown,
   actions?: unknown[],
+  animation?: unknown,
 ): Promise<Capture> {
   const child = spawn(
     process.execPath,
@@ -44,6 +46,7 @@ async function capture(
       inspection: {
         ...(layoutChecks === undefined ? {} : { layoutChecks }),
         ...(actions ? { actions } : {}),
+        ...(animation ? { animation } : {}),
       },
       files: [
         {
@@ -59,6 +62,29 @@ async function capture(
   await completed;
   return JSON.parse(Buffer.concat(output).toString());
 }
+
+test(
+  'real Chromium: a single inspection distinguishes moving pixels, static and absent players',
+  { skip: !browser, timeout: 50000 },
+  async () => {
+    const html =
+      '<div id="player"><svg width="100" height="20"><rect width="12" height="12"/></svg></div>';
+    const inspect = (body: string, atMs = 400) =>
+      capture(body, undefined, undefined, { selector: '#player', atMs });
+    const motion = await inspect(
+      '<style>@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(60px)}} rect{animation:slide 1s infinite linear}</style>' +
+        html,
+    );
+    assert.equal(motion.animation?.status, 'changed', motion.error);
+    assert.equal((await inspect(html)).animation?.status, 'unchanged');
+    assert.equal(
+      (await inspect('<div hidden>' + html + '</div>')).animation?.status,
+      'unavailable',
+    );
+    assert.equal((await inspect(html + html)).animation?.status, 'unavailable');
+    assert.equal((await inspect(html, 5001)).error, 'PREVIEW_CAPTURE_INVALID_INPUT');
+  },
+);
 
 test(
   'real Chromium: actual percentage width, flex shrink and offcenter text despite decorative glow',

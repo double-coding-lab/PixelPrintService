@@ -371,7 +371,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
           tool((source) => track(input.tools.importLottie!(source)), {
             name: 'import_lottie',
             description:
-              '导入用户指定的 Lottie 动画。url 与 path 二选一，支持 HTTP(S) 地址和会话内的 JSON、静态 JS、ZIP。工具负责提取图片、长期归档和生成本地 JS。直接传路径，避免读取大文件或抄写 Base64。已生成的模块直接复用。用户要求页面播放时，按当前平台指令接入并验证动画，导入成功只表示文件已保存。',
+              '导入用户指定的 Lottie 动画。url 与 path 二选一，支持 HTTP(S) 地址和会话内的 JSON、静态 JS、ZIP。工具负责提取图片、长期归档和生成本地 JS。直接传路径，避免读取大文件或抄写 Base64。回执包含原始尺寸、时长和当前平台组件示例。已生成的模块直接复用。用户要求页面播放时，按当前平台指令接入并验证动画，导入成功只表示文件已保存。',
             schema: z.object({
               url: z.string().min(1).max(2048).optional(),
               path: z.string().min(1).max(512).optional(),
@@ -1962,7 +1962,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
             {
               name: 'inspect_preview',
               description:
-                '字色存疑时，用layoutChecks的color指定目标元素的设计色，同一次截图返回实际计算颜色及匹配结果；匹配后复用该修订结论，不通过改绿、改红试探或仅凭截图反复判色。需要区分文字节点与含烘焙文字的图片，不能用图片容器的color证明图片文字颜色。 在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；二次局部修改默认省略 focusSelector 和 fullPage，平台按改动节点生成左设计稿、右运行效果的高清对比图。比较尺寸、对齐及间距，局部通过后不要再截全图。无法定位自动回退整页。首次生成、全局修改和明确整页验收使用 fullPage=true。截图和动作结果不等于整页规则或视觉通过。',
+                '动画验收在同一次调用传 animation:{selector,atMs}，selector 唯一定位播放容器，atMs 为准备就绪后采样窗口毫秒数（100 至 5000，默认 650）。animation.status 为 changed 表示 SVG 或 Canvas 区域有像素变化，unchanged 或 unavailable 不证明播放成功。采样不证明完整循环或指定帧。字色存疑时，用layoutChecks的color指定目标元素的设计色，同一次截图返回实际计算颜色及匹配结果；匹配后复用该修订结论，不通过改绿、改红试探或仅凭截图反复判色。需要区分文字节点与含烘焙文字的图片，不能用图片容器的color证明图片文字颜色。 在当前源码预览执行受控click/swipe/scroll及expect断言并截图。交互修改用actions覆盖真实操作和预期结果，循环覆盖双向及重复边界；focusSelector定位页面下方目标。禁止用改默认值代替点击。layoutChecks可在同次截图核对实际宽高与相对容器的centerX/centerY，overflow=true按需检查内容溢出，尺寸为375视口CSS像素，最多32项。从已有节点缓存选择固定尺寸及设计明确居中的文字，不把100%/auto一律改为定宽。检查layout.issues并定点修复；二次局部修改默认省略 focusSelector 和 fullPage，平台按改动节点生成左设计稿、右运行效果的高清对比图。比较尺寸、对齐及间距，局部通过后不要再截全图。无法定位自动回退整页。首次生成、全局修改和明确整页验收使用 fullPage=true。截图和动作结果不等于整页规则或视觉通过。',
               schema: previewInspectionOptionsSchema.extend({
                 entryPath: z.string().max(512).nullish(),
               }),

@@ -41,6 +41,7 @@ import {
 } from './timeline';
 import FilesPanel from './FilesPanel';
 import ComposerJsonUpload from './ComposerJsonUpload';
+import { appendJsonReference } from './uploadSessionJson';
 import MessageImages from './MessageImages';
 import { createImageDraft, imageTypes, messageInput, type DraftImage } from './attachments';
 import type { Session, TimelineEntry, TimelinePage } from './types';
@@ -1207,12 +1208,10 @@ export default function SessionPanel({
                   uploading={uploadingJson}
                   onUploading={setUploadingJson}
                   onError={setJsonError}
-                  onSaved={({ path, isAnimation }) => {
+                  onSaved={(file) => {
                     setFileRefresh((v) => v + 1);
-                    const reference = isAnimation
-                      ? '请使用 import_lottie 从会话文件导入动画：' + path
-                      : '已上传会话文件：' + path;
-                    const next = [prompt, reference].filter(Boolean).join('\n\n');
+                    const { path } = file;
+                    const next = appendJsonReference(prompt, file);
                     if (new TextEncoder().encode(next).length > 65536)
                       throw new Error('文件已保存至 ' + path + '。草稿已满，请缩短后引用该路径。');
                     setPrompt(next);

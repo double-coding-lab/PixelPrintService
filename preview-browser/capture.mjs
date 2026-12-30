@@ -38,8 +38,17 @@ function validInspection(options) {
     typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
   if (
     Object.keys(options).some(
-      (key) => !['focusSelector', 'actions', 'layoutChecks'].includes(key),
+      (key) => !['focusSelector', 'actions', 'layoutChecks', 'animation'].includes(key),
     ) ||
+    (options.animation !== undefined &&
+      (!options.animation ||
+        typeof options.animation !== 'object' ||
+        Object.keys(options.animation).some((key) => !['selector', 'atMs'].includes(key)) ||
+        !css(options.animation.selector) ||
+        (options.animation.atMs !== undefined &&
+          (!Number.isInteger(options.animation.atMs) ||
+            options.animation.atMs < 100 ||
+            options.animation.atMs > 5000)))) ||
     (options.focusSelector !== undefined && !css(options.focusSelector)) ||
     !validLayoutChecks(options.layoutChecks, css)
   )
@@ -660,6 +669,67 @@ try {
         ...(focus ? { focus } : {}),
       }
     : undefined;
+  /** Sample one rendered player without seeking, pausing or rewriting the animation. */
+  async function sampleAnimation({ selector, atMs = 650 }) {
+    const node = await element(selector);
+    try {
+      let initialClip;
+      async function sample() {
+        const box = await node.evaluate((container) => {
+          const players = container.matches('svg,canvas')
+            ? [container]
+            : [...container.querySelectorAll('svg,canvas')].filter(
+                (p) => !p.parentElement?.closest('svg'),
+              );
+          if (players.length !== 1 || !container.isConnected) return;
+          const player = players[0];
+          if (!player.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
+          const rect = player.getBoundingClientRect();
+          return [
+            Math.floor(rect.x + scrollX),
+            Math.floor(rect.y + scrollY),
+            Math.ceil(rect.width),
+            Math.ceil(rect.height),
+          ];
+        });
+        if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isSafeInteger))
+          throw new Error('unavailable');
+        const [x, y, width, height] = box;
+        if (
+          x < 0 ||
+          y < 0 ||
+          width < 1 ||
+          height < 1 ||
+          x + width > input.width + 1 ||
+          y + height > 12000 ||
+          width * height > 2000000 ||
+          (initialClip && initialClip.some((v, i) => v !== box[i]))
+        )
+          throw new Error('invalid clip');
+        initialClip = box;
+        const result = await cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+          captureBeyondViewport: true,
+          clip: { x, y, width, height, scale: 1 },
+        });
+        return result.data;
+      }
+      const start = Date.now();
+      const first = await sample();
+      let changed = false;
+      for (const offset of [Math.floor(atMs * 0.4), atMs]) {
+        await page.waitForTimeout(Math.max(0, start + offset - Date.now()));
+        if ((await sample()) !== first) changed = true;
+      }
+      return { status: changed ? 'changed' : 'unchanged' };
+    } finally {
+      await node.dispose();
+    }
+  }
+  const animation = input.inspection?.animation
+    ? await sampleAnimation(input.inspection.animation).catch(() => ({ status: 'unavailable' }))
+    : undefined;
   const focused = focus?.passed === true;
   const dimensions = await measure();
   const originPoint = focused
@@ -730,6 +800,7 @@ try {
     JSON.stringify({
       visual,
       sliceProbe,
+      animation,
       image: image.toString('base64'),
       width: pair?.width ?? input.width,
       height: pair?.height ?? height,

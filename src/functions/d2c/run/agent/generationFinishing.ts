@@ -35,6 +35,7 @@ const mergeReport = z.object({
   warnings: z.array(z.unknown()).length(0),
 });
 const captureReport = z.object({
+  animation: z.object({ status: z.literal('changed') }).optional(),
   ok: z.literal(true),
   previewId: z.string().min(1),
   fileRevision: z.number().int().nonnegative(),

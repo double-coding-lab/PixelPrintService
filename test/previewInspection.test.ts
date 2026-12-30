@@ -33,6 +33,58 @@ function service(status = 'ready') {
   } as unknown as PreviewService;
 }
 
+test('animation inspection retries inconclusive samples and reuses only matching successful captures', async (t) => {
+  let attempts = 0;
+  const inspection = createPreviewInspection({
+    service: service(),
+    eid: 'employee',
+    sessionId: 'animation',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async (input) => {
+      assert.equal(input.inspection?.animation?.selector, '#player');
+      attempts++;
+      return {
+        image: Buffer.from('frame-' + attempts),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        errors: [],
+        missingAssets: [],
+        truncated: false,
+        animation: { status: attempts === 1 ? 'unchanged' : 'changed' },
+        coverage: {
+          mode: 'page',
+          documentHeight: 900,
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 900,
+          viewportHeight: 900,
+          nestedScroll: false,
+        },
+      };
+    },
+  });
+  t.after(() => inspection.close());
+  inspection.changed();
+  const inspect = async (atMs = 600) =>
+    JSON.parse(
+      await inspection.tools.inspect(undefined, { animation: { selector: '#player', atMs } }),
+    );
+  const still = await inspect();
+  assert.equal(still.animation.status, 'unchanged');
+  assert.equal(inspection.tools.latestPassingCapture(), undefined);
+  const motion = await inspect();
+  assert.equal(motion.animation.status, 'changed');
+  assert.notEqual(still.imageRef, motion.imageRef);
+  assert.ok(inspection.tools.latestPassingCapture());
+  assert.equal((await inspect()).imageRef, motion.imageRef);
+  assert.equal(attempts, 2);
+  await inspect(1200);
+  assert.equal(attempts, 3);
+});
+
 test('自动编译失败只读、按修订去重反馈；未改源码时不查库，不创建额外构建', async () => {
   const api = service();
   let reads = 0;

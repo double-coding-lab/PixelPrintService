@@ -210,6 +210,35 @@ async function fixture(t: TestContext, target: 'h5' | 'rn', frozenChecker?: stri
   return { workspace, source, design, write, calls, check, runtime, record };
 }
 
+test('Lottie reuses only successful merge checks for unchanged inputs', async (t) => {
+  const checker = path.join(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'animation-check-')),
+    'check.mjs',
+  );
+  t.after(() => fs.rm(path.dirname(checker), { recursive: true, force: true }));
+  await fs.writeFile(
+    checker,
+    `console.log(JSON.stringify({ok:true,checked:[],skipped:[],warnings:[],violations:[]}))`,
+  );
+  const f = await fixture(t, 'h5', checker);
+  const file = 'lottie/demo.js';
+  const data = 'export default {};';
+  await f.write(file, data);
+  await f.write('page/index.tsx', f.source);
+  const { tools } = await f.runtime(undefined, false, [
+    { path: file, kind: 'source', sha256: sha(data) },
+  ]);
+  const first = await tools.rules('page', 'merge');
+  assert.equal(report(first).ok, true, first);
+  const count = (await f.calls()).length;
+  assert.ok(count > 0);
+  assert.equal(await tools.rules('page', 'merge'), first);
+  assert.equal((await f.calls()).length, count);
+  await tools.write('page/extra.js', 'export default 1;');
+  await tools.rules('page', 'merge');
+  assert.ok((await f.calls()).length > count);
+});
+
 /** 运行工具失败信封保留的仍是真实检查报告。 */
 function report(output: string): Report {
   const parsed = JSON.parse(output);

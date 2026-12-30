@@ -8,12 +8,26 @@ import type { LottieSource, prepareLottieModule } from './import';
 
 type ImportArgs = Parameters<NonNullable<GenerationTools['importLottie']>>[0];
 type Actions = {
+  target: import('../utils/targets').PixelPrintTarget;
   workspace: string;
   limit: number;
   assertLease: () => Promise<void>;
   prepare: (source: LottieSource) => ReturnType<typeof prepareLottieModule>;
   write: (path: string, content: string) => Promise<{ changed: boolean; replaced: boolean }>;
 };
+
+/** 以常见页面目录示例，调用方按页面适配路径、容器和播放要求。 */
+export function playbackExample(target: Actions['target'], modulePath: string, images: number) {
+  const src = '../../' + modulePath;
+  if (target === 'h5')
+    return `优先复用项目 LottieAsync，缺少时用 lottie-web/build/player/lottie_light 封装。\n<div className="animation"><LottieAsync jsonLoader={() => import('${src}')} options={{loop:true, autoplay:true}} /></div>`;
+  let example = `import LottieView from 'lottie-react-native';\nimport animation${images ? ', { loadLottieForNative }' : ''} from '${src}';\n<LottieView source={${images ? 'source' : 'animation'}} style={styles.animation} autoPlay loop />`;
+  if (images)
+    example +=
+      '\nWeb 使用 source = animation，原生端异步加载 source = await loadLottieForNative(animation) 后再挂载。';
+
+  return example;
+}
 
 /** 从会话工作目录或远程地址导入，二进制内容留在工具内，模型只收到稳定的资源定位。 */
 export async function importWorkspaceAnimation(args: ImportArgs, actions: Actions) {
@@ -49,12 +63,23 @@ export async function importWorkspaceAnimation(args: ImportArgs, actions: Action
     const {
       path: modulePath,
       moduleSource,
+      playback,
       imageCount,
       archiveUrl,
     } = await actions.prepare(source);
     await actions.assertLease();
     const change = await actions.write(modulePath, moduleSource);
-    return JSON.stringify({ ok: true, path: modulePath, imageCount, archiveUrl, ...change });
+    return JSON.stringify({
+      ok: true,
+      path: modulePath,
+      imageCount,
+      archiveUrl,
+      ...change,
+      playback,
+      example: playbackExample(actions.target, modulePath, imageCount),
+      guidance:
+        '按页面调整相对路径并沿用原容器尺寸。直接用组件和本地 JS，勿手写播放器或改引原 JSON。局部替换在同次 inspect_preview 传 animation.selector 核对画面变化。',
+    });
   } catch (error) {
     if (error instanceof SessionError && error.statusCode < 500)
       return JSON.stringify({ ok: false, message: error.message });

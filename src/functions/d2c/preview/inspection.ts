@@ -429,12 +429,14 @@ export function createPreviewInspection(input: {
           coverage?: PreviewCaptureResult['coverage'];
           interaction?: PreviewCaptureResult['interaction'];
           layout?: PreviewCaptureResult['layout'];
+          animation?: PreviewCaptureResult['animation'];
           errors: PreviewCaptureResult['errors'];
           missingAssets: string[];
         }) {
           if (
             !generation ||
             generation !== changeCount ||
+            (inspection.animation && value.animation?.status !== 'changed') ||
             value.errors.length ||
             value.missingAssets.length ||
             !value.coverage ||
@@ -515,11 +517,14 @@ export function createPreviewInspection(input: {
           const incomplete =
             capture.missingAssets.length > 0 ||
             capture.errors.some(({ code }) => /^(CDN_|FONT_ASSET_|NETWORK_BLOCKED)/.test(code));
-          // 缺图附件留作诊断，与恢复后的成功附件分开，避免持久层按旧键读回破图。
-          const publicationKey = incomplete
-            ? createHash('sha256').update(requestedKey).update(capture.image).digest('hex')
-            : requestedKey;
-          if (incomplete && generation === changeCount) {
+          // 缺图或未观察到运动的附件只作诊断，恢复后不能按旧键读回失败截图。
+          const motionUnconfirmed =
+            !!inspection.animation && capture.animation?.status !== 'changed';
+          const publicationKey =
+            incomplete || motionUnconfirmed
+              ? createHash('sha256').update(requestedKey).update(capture.image).digest('hex')
+              : requestedKey;
+          if ((incomplete || motionUnconfirmed) && generation === changeCount) {
             checked.delete(captureKey);
             lastPass = undefined;
           }
@@ -580,6 +585,7 @@ export function createPreviewInspection(input: {
             ...(capture.interaction ? { interaction: capture.interaction } : {}),
             ...(capture.coverage ? { coverage: capture.coverage } : {}),
             ...(capture.sliceAudit ? { sliceAudit: capture.sliceAudit } : {}),
+            ...(capture.animation ? { animation: capture.animation } : {}),
             ...(capture.layout ? { layout: capture.layout } : {}),
             ...(visualWarnings.length ? { visualWarnings } : {}),
             ...(limited
@@ -592,15 +598,19 @@ export function createPreviewInspection(input: {
             missingAssets: capture.missingAssets,
             message: incomplete
               ? '截图资源不完整，无法验收视觉效果。可直接重试截图，持续缺失时请报告缺少的资源。'
-              : capture.sliceAudit?.failures
-                ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
-                : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
-                  ? '部分切图未核验。检查条件渲染、节点归属或局部截图；不要把缺少证据当作资源丢失。'
-                  : capture.coverage?.comparison
-                    ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
-                    : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
+              : motionUnconfirmed
+                ? capture.animation?.status === 'unchanged'
+                  ? '采样期间画面未变化，检查播放时机、遮挡或加载状态。不要修改源码定格取样。'
+                  : '无法定位唯一可见的 SVG 或 Canvas 播放器，请检查选择器和容器尺寸。'
+                : capture.sliceAudit?.failures
+                  ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
+                  : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
+                    ? '部分切图未核验。检查条件渲染、节点归属或局部截图；不要把缺少证据当作资源丢失。'
+                    : capture.coverage?.comparison
+                      ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
+                      : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
-          if (!incomplete) checked.set(captureKey, output);
+          if (!incomplete && !motionUnconfirmed) checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);
           return output;
         } catch (error) {

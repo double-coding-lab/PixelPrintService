@@ -57,3 +57,12 @@ export async function uploadSessionJson(sessionId: string, file: File, signal: A
   });
   return { path, isAnimation };
 }
+
+/** 本地动画以独立路径交给 Agent，保留用户已输入的要求。 */
+export function appendJsonReference(
+  draft: string,
+  file: Awaited<ReturnType<typeof uploadSessionJson>>,
+) {
+  const reference = file.isAnimation ? file.path : '已上传会话文件：' + file.path;
+  return [draft, reference].filter(Boolean).join('\n\n');
+}

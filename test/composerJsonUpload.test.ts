@@ -48,10 +48,11 @@ test(
     import React,{useState} from 'react';
     import {createRoot} from 'react-dom/client';
     import Upload from './web/src/workspace/ComposerJsonUpload';
+    import {appendJsonReference} from './web/src/workspace/uploadSessionJson';
     function App(){
       const [busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState('保留原图');
       return <><Upload sessionId={location.hash.slice(1)} disabled={false} uploading={busy} onUploading={setBusy}
-        onSaved={({path,isAnimation})=>setDraft(d=>d+' '+(isAnimation?'Lottie ':'')+path)} onError={setError}/>
+        onSaved={file=>setDraft(d=>appendJsonReference(d,file))} onError={setError}/>
         <textarea aria-label="草稿" value={draft} onChange={e=>setDraft(e.target.value)}/><span role="alert">{error}</span></>;
     }
     createRoot(document.querySelector('main')).render(<App/>);`,
@@ -93,7 +94,7 @@ test(
     });
     await select(animation);
     await page.waitForFunction(() =>
-      document.querySelector('textarea')?.value.includes('Lottie lottie/活动.json'),
+      document.querySelector('textarea')?.value.endsWith('lottie/活动.json'),
     );
     const first = (await files.list(actor, sessionId)).files[0];
     assert.equal((await files.get(actor, sessionId, first.fileId!)).content, animation);
@@ -107,7 +108,7 @@ test(
     );
     assert.equal(
       await page.getByLabel('草稿').inputValue(),
-      '保留原图 Lottie lottie/活动.json Lottie lottie/活动-2.json uploads/活动.json',
+      '保留原图\n\nlottie/活动.json\n\nlottie/活动-2.json\n\n已上传会话文件：uploads/活动.json',
     );
     assert.equal((await files.list(actor, sessionId)).files.length, 3);
   },
