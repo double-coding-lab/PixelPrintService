@@ -78,6 +78,7 @@ test(
     let revision = 1;
     let status = 'building';
     let posts = 0;
+    const npmRequests: string[] = [];
     let ticketAttempts = 0;
     let reissues = 0;
     let slow = false;
@@ -100,6 +101,10 @@ test(
     await page.route('**/api/d2c/**', async (route: any) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.pathname.startsWith('/api/d2c/credentials/npm')) {
+        npmRequests.push(url.pathname);
+        return route.abort();
+      }
       let value: unknown;
       if (url.pathname.endsWith('/ticket')) {
         const previewId = url.pathname.split('/').at(-2);
@@ -292,6 +297,8 @@ test(
     await page.evaluate(() => (window as any).update(11));
     await page.getByText('预览链接已失效，请刷新预览或检查会话权限').waitFor({ timeout: 5000 });
     assert.equal(reissues, 4);
+    assert.deepEqual(npmRequests, [], '本地预览、缺依赖和重新换票均无需个人 npm 授权');
+    assert.equal(await page.getByRole('button', { name: /npm.*授权|授权.*npm/i }).count(), 0);
     assert.match(await page.locator('iframe').getAttribute('src'), /p10/);
   },
 );
