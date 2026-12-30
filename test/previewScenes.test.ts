@@ -91,10 +91,24 @@ test(
         contents: `
  import React from 'react';
  import {createRoot} from 'react-dom/client';
- import Panel from './web/src/workspace/SessionPreviewPanel';
+ import Panel from './web/src/workspace/FilesPanel';import './web/src/theme.css';import './web/src/workspace/versions.css';
  import './web/src/workspace/phonePreview.css';import './web/src/workspace/sessionFeedback.css';import './web/src/workspace/previewScenes.css';
- createRoot(document.querySelector('#root')).render(<Panel tabs={<b>运行预览</b>} sessionId="s" files={[{path:"pages/home/index.tsx",kind:"source",revision:1}]} previewRevision={0} active onSceneDraft={s=>document.title=s}/>);`,
+ createRoot(document.querySelector('#root')).render(<div className="wb-detail"><Panel sessionId="s" refresh={0} onLottieDraft={s=>document.title=s}/></div>);`,
       },
+      plugins: [
+        {
+          name: 'isolate-editor',
+          setup(builder) {
+            builder.onResolve({ filter: /^\.\/(?:EditWorkspace|FilePreview)$/ }, (args) => ({
+              path: args.path,
+              namespace: 'fixture',
+            }));
+            builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+              contents: 'export default function Stub(){ return null; }',
+            }));
+          },
+        },
+      ],
       bundle: true,
       write: false,
       outfile: 'app.js',
@@ -115,6 +129,12 @@ test(
       const url = new URL(route.request().url());
       if (url.pathname.startsWith('/api/')) {
         let data: unknown = { current, lastReady: null, entries: [entryPath], fileRevision: 1 };
+        if (url.pathname.endsWith('/files'))
+          data = {
+            files: [{ path: entryPath, fileId: 'f', kind: 'source', revision: 1 }],
+            fileRevision: 1,
+          };
+        if (url.pathname.endsWith('/versions')) data = { rows: [], page: 1, total: 0 };
         if (url.pathname.endsWith('/ticket')) {
           tickets++;
           data = {
@@ -179,6 +199,15 @@ test(
     await frame.getByText('?count=3').waitFor();
     for (const width of [920, 650, 460, 360]) {
       await page.setViewportSize({ width, height: 850 });
+      const versions = page
+        .locator('.session-files-tabs')
+        .getByRole('button', { name: '查看会话版本' });
+      const trigger = await versions.boundingBox();
+      const saveScene = await button('保存场景').boundingBox();
+      assert.ok(trigger && saveScene && trigger.y + trigger.height <= saveScene.y);
+      await versions.click();
+      await button('暂存版本').waitFor();
+      await versions.click();
       const stage = await page.locator('.phone-preview-stage').boundingBox();
       const panel = await page.locator('.pp-scenes').boundingBox();
       assert.ok(stage.width > 0 && stage.x + stage.width <= panel.x + 1);
@@ -190,6 +219,10 @@ test(
         true,
       );
     }
+    await button('全屏预览').click();
+    await button('退出全屏').waitFor();
+    await button('恢复默认').click();
+    await button('退出全屏').click();
     await button('删除场景 新客已领取').click();
     assert.equal(await button('新客已领取').count(), 0);
     assert.equal(tickets, 1);

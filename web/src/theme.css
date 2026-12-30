@@ -707,8 +707,11 @@ body .create-button:active:not(:disabled) {
   padding-inline: 7px;
   font-size: 12px;
 }
-.wb-detail .session-files-tabs > .ant-btn {
-  margin-left: auto;
+.wb-detail .session-files-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
 }
 .wb-detail .session-files-tabs .session-preview-toolbar {
   gap: 2px;
@@ -723,7 +726,7 @@ body .create-button:active:not(:disabled) {
   padding: 0;
 }
 .wb-detail .session-preview-toolbar > .ant-btn:not(.ant-btn-icon-only),
-.wb-detail .session-files-tabs > .ant-btn {
+.wb-detail .session-files-actions > .ant-btn {
   font-size: 0;
   width: 29px;
   height: 30px;

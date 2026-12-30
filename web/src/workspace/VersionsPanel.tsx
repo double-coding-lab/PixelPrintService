@@ -407,122 +407,119 @@ export default function VersionsPanel({
 
   return (
     <>
-      <div className="versions-floating">
-        <Popover
-          trigger="click"
-          placement="topRight"
-          title={
-            <div className="versions-popover-heading">
-              <span>版本</span>
-              <div className="versions-actions">
-                <Button
-                  size="small"
-                  icon={<Icon name="refresh" />}
-                  aria-label="刷新版本列表"
-                  loading={loading}
-                  onClick={() => setReload((value) => value + 1)}
-                />
-                <Button size="small" type="primary" disabled={!!pending} onClick={openSave}>
-                  暂存版本
-                </Button>
-              </div>
+      <Popover
+        trigger="click"
+        placement="bottomRight"
+        title={
+          <div className="versions-popover-heading">
+            <span>版本</span>
+            <div className="versions-actions">
+              <Button
+                size="small"
+                icon={<Icon name="refresh" />}
+                aria-label="刷新版本列表"
+                loading={loading}
+                onClick={() => setReload((value) => value + 1)}
+              />
+              <Button size="small" type="primary" disabled={!!pending} onClick={openSave}>
+                暂存版本
+              </Button>
             </div>
-          }
-          content={
-            <section className="versions-panel" aria-label="暂存版本">
-              {readError && <Alert type="error" showIcon title={readError} />}
-              {(saveError || pending?.error) && (
-                <Alert type="error" showIcon title={saveError || pending?.error} />
-              )}
-              {pending && (
-                <div className="versions-pending" role="status">
-                  <span>
-                    {posting ? (
-                      <>
-                        <PandaLoading size={24} /> 正在提交后台暂存
-                      </>
-                    ) : (
-                      '暂存请求未确认'
-                    )}
-                    ：{pending.request.name.trim() || '自动命名'}（
-                    {pending.request.baseFileRevision === undefined
-                      ? '提交时已保存文件'
-                      : `文件修订 ${pending.request.baseFileRevision}`}
-                    ）
-                  </span>
-                  {!posting && (
-                    <Button size="small" disabled={posting} onClick={() => submit(pending.request)}>
-                      重试同一次暂存
-                    </Button>
+          </div>
+        }
+        content={
+          <section className="versions-panel" aria-label="暂存版本">
+            {readError && <Alert type="error" showIcon title={readError} />}
+            {(saveError || pending?.error) && (
+              <Alert type="error" showIcon title={saveError || pending?.error} />
+            )}
+            {pending && (
+              <div className="versions-pending" role="status">
+                <span>
+                  {posting ? (
+                    <>
+                      <PandaLoading size={24} /> 正在提交后台暂存
+                    </>
+                  ) : (
+                    '暂存请求未确认'
                   )}
-                </div>
-              )}
-              {notice && (
-                <Alert
-                  type={
-                    notice.status === 'failed'
-                      ? 'error'
-                      : notice.status === 'ready'
-                        ? 'success'
-                        : 'info'
-                  }
-                  showIcon
-                  title={`${notice.name}：${notice.status === 'ready' ? '已暂存' : notice.status === 'failed' ? '暂存失败' : '后台暂存中，可继续操作'}`}
-                  description={
-                    notice.error?.message || versionValidationLabel(notice.validationSummary)
-                  }
-                />
-              )}
-              <div className="versions-scroll" aria-busy={loading}>
-                {loading && !list && (
-                  <p className="versions-hint">
-                    <PandaLoading /> 正在加载版本…
-                  </p>
-                )}
-                {!loading && list?.rows.length === 0 && (
-                  <p className="versions-hint">
-                    暂无会话版本。首次完成 D2C 后会自动保存一版。后续修改请点击“暂存版本”保存。
-                  </p>
-                )}
-                {list && (
-                  <ul className="versions-list">
-                    {list.rows.map((version) => (
-                      <VersionEntry
-                        key={version.versionId}
-                        sessionId={sessionId}
-                        version={version}
-                        disabled={!!pending}
-                        retry={submit}
-                        onUsed={() => setReload((value) => value + 1)}
-                      />
-                    ))}
-                  </ul>
+                  ：{pending.request.name.trim() || '自动命名'}（
+                  {pending.request.baseFileRevision === undefined
+                    ? '提交时已保存文件'
+                    : `文件修订 ${pending.request.baseFileRevision}`}
+                  ）
+                </span>
+                {!posting && (
+                  <Button size="small" disabled={posting} onClick={() => submit(pending.request)}>
+                    重试同一次暂存
+                  </Button>
                 )}
               </div>
-              {!!list?.total && (
-                <Pagination
-                  size="small"
-                  current={list.page}
-                  pageSize={10}
-                  total={list.total}
-                  showSizeChanger={false}
-                  disabled={loading}
-                  onChange={setPage}
-                />
+            )}
+            {notice && (
+              <Alert
+                type={
+                  notice.status === 'failed'
+                    ? 'error'
+                    : notice.status === 'ready'
+                      ? 'success'
+                      : 'info'
+                }
+                showIcon
+                title={`${notice.name}：${notice.status === 'ready' ? '已暂存' : notice.status === 'failed' ? '暂存失败' : '后台暂存中，可继续操作'}`}
+                description={
+                  notice.error?.message || versionValidationLabel(notice.validationSummary)
+                }
+              />
+            )}
+            <div className="versions-scroll" aria-busy={loading}>
+              {loading && !list && (
+                <p className="versions-hint">
+                  <PandaLoading /> 正在加载版本…
+                </p>
               )}
-            </section>
-          }
-        >
-          <Button
-            type="primary"
-            shape="circle"
-            size="large"
-            aria-label="查看会话版本"
-            title="会话版本"
-            icon={<Icon name="history" />}
-          />
-        </Popover>
-      </div>
+              {!loading && list?.rows.length === 0 && (
+                <p className="versions-hint">
+                  暂无会话版本。首次完成 D2C 后会自动保存一版。后续修改请点击“暂存版本”保存。
+                </p>
+              )}
+              {list && (
+                <ul className="versions-list">
+                  {list.rows.map((version) => (
+                    <VersionEntry
+                      key={version.versionId}
+                      sessionId={sessionId}
+                      version={version}
+                      disabled={!!pending}
+                      retry={submit}
+                      onUsed={() => setReload((value) => value + 1)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
+            {!!list?.total && (
+              <Pagination
+                size="small"
+                current={list.page}
+                pageSize={10}
+                total={list.total}
+                showSizeChanger={false}
+                disabled={loading}
+                onChange={setPage}
+              />
+            )}
+          </section>
+        }
+      >
+        <Button
+          type="text"
+          size="small"
+          aria-label="查看会话版本"
+          title="会话版本"
+          icon={<Icon name="history" />}
+        />
+      </Popover>
       <Modal
         title="暂存版本"
         open={open}

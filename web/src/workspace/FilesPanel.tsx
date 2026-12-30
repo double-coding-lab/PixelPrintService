@@ -198,17 +198,24 @@ export default function FilesPanel({
                 ...(repository ? [] : [{ label: '设计稿截图', value: 'design' }]),
               ]}
             />
-            <EditWorkspace
-              compact
-              key={sessionId}
-              sessionId={sessionId}
-              initialPath={showFile && showFile.kind === 'source' ? showFile.path : undefined}
-              disabled={
-                listSessionId !== sessionId || !list?.files.some((file) => file.kind === 'source')
-              }
-              sourceSearch={sourceSearch}
-              onApplied={() => setReload((value) => value + 1)}
-            />
+            <div className="session-files-actions">
+              <EditWorkspace
+                compact
+                key={sessionId}
+                sessionId={sessionId}
+                initialPath={showFile && showFile.kind === 'source' ? showFile.path : undefined}
+                disabled={
+                  listSessionId !== sessionId || !list?.files.some((file) => file.kind === 'source')
+                }
+                sourceSearch={sourceSearch}
+                onApplied={() => setReload((value) => value + 1)}
+              />
+              <VersionsPanel
+                key={`versions:${sessionId}`}
+                sessionId={sessionId}
+                refresh={versionRefresh}
+              />
+            </div>
           </>
         }
         key={sessionId}
@@ -380,7 +387,6 @@ export default function FilesPanel({
           <div className="editor-empty">选择文件查看</div>
         )}
       </div>
-      <VersionsPanel key={`versions:${sessionId}`} sessionId={sessionId} refresh={versionRefresh} />
     </section>
   );
 }

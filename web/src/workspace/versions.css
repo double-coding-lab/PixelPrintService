@@ -1,15 +1,6 @@
 .files-panel {
   position: relative;
 }
-.versions-floating {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: 5;
-}
-.versions-floating > button {
-  box-shadow: 0 4px 16px rgb(37 43 55 / 18%);
-}
 .versions-popover-heading {
   display: flex;
   align-items: center;
