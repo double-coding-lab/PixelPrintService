@@ -27,7 +27,7 @@ test(
       stdin: {
         contents: `import React from 'react';import{createRoot}from'react-dom/client';import{App}from'antd';
         import SessionPanel from './web/src/workspace/SessionPanel';
-        import './web/src/styles.css';import './web/src/workspace/conversationRound.css';
+        import './web/src/styles.css';import './web/src/workspace/sessionFeedback.css';import './web/src/workspace/conversationRound.css';
         import './web/src/workspace/versions.css';import './web/src/workspace/messageQueue.css';
         function Fixture(){const [session,setSession]=React.useState(()=>new URL(location.href).searchParams.get('session')??'source');const [busy,setBusy]=React.useState(false);
           window.resetSession=()=>{history.replaceState(null,'','/');setSession('source')};
@@ -72,7 +72,7 @@ test(
       res.setHeader(
         'Content-Type',
         req.url === '/app.js'
-          ? 'text/javascript'
+          ? 'text/javascript; charset=utf-8'
           : req.url === '/app.css'
             ? 'text/css'
             : 'text/html',
@@ -86,7 +86,7 @@ test(
           ? js
           : req.url === '/app.css'
             ? css
-            : '<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+            : '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
       );
     });
     server.listen(0, '127.0.0.1');
@@ -156,7 +156,20 @@ test(
           status: 409,
           json: { success: false, resultMessage: message, data: { reason } },
         });
-      if (path.endsWith('/attachments') && request.method() === 'POST') uploadCalls++;
+      if (path.endsWith('/attachments') && request.method() === 'POST') {
+        uploadCalls++;
+        return ok({
+          attachmentId: 'dropped-image',
+          mimeType: 'image/png',
+          width: 1,
+          height: 1,
+          size: 68,
+          url: '/runtime.png',
+        });
+      }
+      if (path.endsWith('/files')) return ok({ fileRevision: 1, files: [] });
+      if (path.endsWith('/files/archive'))
+        return ok({ path: 'uploads/zip-1234', count: 3, ignored: 1, fileRevision: 2 });
       if (path.includes('/attachments/') && request.method() === 'GET')
         return route.fulfill({
           contentType: 'image/png',
@@ -658,6 +671,65 @@ test(
     await bubble.waitFor({ state: 'hidden', timeout: 4000 });
     assert.equal(deletedRounds, 1);
     assert.equal(await input.inputValue(), '保留草稿');
+    queueFailure = false;
+    await input.fill('保留草稿\n');
+    await input.evaluate((el: HTMLTextAreaElement) => {
+      const dataTransfer = new DataTransfer();
+      const canvas = document.createElement('canvas');
+      canvas.width = 96;
+      canvas.height = 96;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#edf4ff';
+      ctx.fillRect(0, 0, 96, 96);
+      ctx.fillStyle = '#4168e8';
+      ctx.fillRect(6, 6, 84, 40);
+      ctx.fillStyle = '#91b4ee';
+      ctx.fillRect(6, 54, 64, 7);
+      ctx.fillRect(6, 68, 81, 7);
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), (c) => c.charCodeAt(0));
+      dataTransfer.items.add(new File([bytes], '页面.png', { type: 'image/png' }));
+      dataTransfer.items.add(new File(['{"value":42}'], '数据.json', { type: 'application/json' }));
+      dataTransfer.items.add(new File(['archive'], '参考.zip', { type: 'application/zip' }));
+      for (const type of ['dragenter', 'dragover', 'drop'])
+        el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    const cards = page.locator('.composer .attachment-card');
+    await cards.nth(2).waitFor({ timeout: 5000 });
+    assert.equal(await input.inputValue(), '保留草稿\n');
+    assert.match(await cards.nth(2).innerText(), /已解压 3 项/);
+    const thumb = await cards.first().locator('img').boundingBox();
+    const close = await cards.first().locator('button.attachment-remove').boundingBox();
+    assert.ok(thumb.width === 44 && close.width <= 24 && close.x >= thumb.x + thumb.width);
+    assert.ok(
+      await page
+        .locator('.composer .upload-cards')
+        .evaluate(
+          (el: HTMLElement) =>
+            el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+        ),
+      '三种附件同时可见',
+    );
+    if (process.env.PP_UPLOAD_PREVIEW)
+      await page.locator('.composer').screenshot({ path: process.env.PP_UPLOAD_PREVIEW });
+    await page.getByRole('button', { name: '移除 数据.json' }).click();
+    assert.equal(await cards.count(), 2);
+    await input.fill('保留草稿，参考附件');
+    await page.locator('input[accept*=".json"][accept*=".zip"]').setInputFiles({
+      name: '新版.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{"sample":"never-in-chat"}'),
+    });
+    await page.getByRole('button', { name: '移除 新版.json' }).waitFor({ timeout: 5000 });
+    const posted = page.waitForRequest(
+      (request: any) =>
+        request.method() === 'POST' && /\/(?:messages|message-queue)$/.test(request.url()),
+    );
+    await page.getByRole('button', { name: '发送给 Agent', exact: true }).click();
+    const payload = (await posted).postDataJSON();
+    assert.deepEqual(payload.attachmentIds, ['dropped-image']);
+    assert.match(payload.content, /保留草稿[\s\S]*uploads\/zip-1234\//);
+    assert.match(payload.content, /uploads\/新版\.json/);
+    assert.doesNotMatch(payload.content, /数据\.json|base64|never-in-chat/);
     assert.deepEqual(errors, []);
   },
 );

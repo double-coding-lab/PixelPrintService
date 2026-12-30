@@ -3,6 +3,12 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "附件上传",
+    "拖动上传",
+    "拖放上传",
+    "JSON 上传",
+    "ZIP 解压",
+    "压缩包上传",
     "按轮删除",
     "删除聊天记录",
     "删除本轮",

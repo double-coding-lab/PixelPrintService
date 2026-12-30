@@ -42,7 +42,9 @@ import {
 } from './timeline';
 import FilesPanel from './FilesPanel';
 import ComposerJsonUpload from './ComposerJsonUpload';
-import { appendJsonReference } from './uploadSessionJson';
+import { splitUploads, withUploads } from './uploadSessionJson';
+import type { FileUploadHandle } from './ComposerJsonUpload';
+import { UploadCards, useComposerDrop } from './UploadCards';
 import MessageImages from './MessageImages';
 import { createImageDraft, imageTypes, messageInput, type DraftImage } from './attachments';
 import type { Session, TimelineEntry, TimelinePage } from './types';
@@ -86,15 +88,18 @@ export function TimelineEvent({
         )}
       </>
     );
-  if (entry.kind === 'message' && entry.data?.role === 'user')
+  if (entry.kind === 'message' && entry.data?.role === 'user') {
+    const { text, files } = splitUploads(
+      typeof entry.data.text === 'string' ? entry.data.text : '',
+    );
     return (
       <>
         <MessageImages attachments={entry.data.attachments} onLoad={onLayoutChange} />
-        {typeof entry.data.text === 'string' && entry.data.text && (
-          <MarkdownMessage text={entry.data.text} onLayoutChange={onLayoutChange} />
-        )}
+        <UploadCards files={files} />
+        {text && <MarkdownMessage text={text} onLayoutChange={onLayoutChange} />}
       </>
     );
+  }
   const failure = getEventFailure(entry);
   if (entry.kind === 'run_status' && entry.data.status === 'interrupted')
     return (
@@ -216,13 +221,30 @@ export default function SessionPanel({
   const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const imagePicker = useRef<HTMLInputElement | null>(null);
   const sendingLock = useRef(false);
-  const [uploadingJson, setUploadingJson] = useState(false);
-  const [jsonError, setJsonError] = useState('');
-  const attachmentsBlocked = uploadingJson || images.some((image) => image.status !== 'ready');
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [fileUploadError, setFileUploadError] = useState('');
+  const attachmentsBlocked = uploadingFiles || images.some((image) => image.status !== 'ready');
   const models = useModelChoice(workspaceId, sessionId, team, true, session?.lastModelId);
   const draft = useSessionDraft(workspaceId, sessionId);
-  const { text: prompt, setText: setPrompt } = draft;
-  const hasMessage = !!prompt.trim() || images.length > 0;
+  const { text: prompt, files: uploads } = splitUploads(draft.text);
+  const currentText = useRef(draft.text);
+  currentText.current = draft.text;
+  const filePicker = useRef<FileUploadHandle>(null);
+  function updateText(next: string) {
+    currentText.current = next;
+    draft.setText(next);
+  }
+  function setPrompt(value: string) {
+    updateText(withUploads(value, uploads));
+  }
+  const drop = useComposerDrop((files) => {
+    if (sending) return;
+    const pictures = files.filter((f) => imageTypes.includes(f.type));
+    const documents = files.filter((f) => !imageTypes.includes(f.type));
+    if (pictures.length) imageDraft.current?.add(pictures);
+    if (documents.length) filePicker.current?.add(documents);
+  });
+  const hasMessage = !!draft.text.trim() || images.length > 0;
   const [answerDirty, setAnswerDirty] = useState(false);
   const currentSessionId = useRef(sessionId);
   currentSessionId.current = sessionId;
@@ -339,7 +361,7 @@ export default function SessionPanel({
     setRepositoryMode('modify');
     setImages([]);
     setImageError('');
-    setJsonError('');
+    setFileUploadError('');
     sendingLock.current = false;
     setSending(false);
     setOutgoing(null);
@@ -380,7 +402,7 @@ export default function SessionPanel({
       }
     } else if (list && followLatest.current) list.scrollTop = list.scrollHeight;
   }, [entries, loadedSessionId, previewHost]);
-  const hasDraft = !!prompt || answerDirty || images.length > 0 || uploadingJson;
+  const hasDraft = !!draft.text || answerDirty || images.length > 0 || uploadingFiles;
   useEffect(() => {
     onDirty(hasDraft);
   }, [hasDraft, onDirty]);
@@ -392,11 +414,18 @@ export default function SessionPanel({
   }, []);
   /** 网络失败重试相同内容沿用请求 ID，避免重复排队；收到结果后才清空输入。 */
   async function send(mode?: 'queue') {
-    if (uploadingJson || sendingLock.current || sending || controlling || queue.pending || !session)
+    if (
+      uploadingFiles ||
+      sendingLock.current ||
+      sending ||
+      controlling ||
+      queue.pending ||
+      !session
+    )
       return;
     const request = repositoryRequest(
       session.repository ? repositoryMode : 'modify',
-      prompt,
+      draft.text,
       images.length > 0,
     );
     if (request.content === undefined) {
@@ -1053,7 +1082,7 @@ export default function SessionPanel({
               <Alert type="info" showIcon title="等待业务问题同步，请刷新会话" />
             )
           ) : (
-            <section className="composer" aria-label="Agent 对话">
+            <section className="composer" aria-label="Agent 对话" {...drop}>
               {session?.repository && (
                 <div className="repository-mode" role="group" aria-label="仓库修改方式">
                   <button
@@ -1158,46 +1187,24 @@ export default function SessionPanel({
                   event.target.value = '';
                 }}
               />
-              {!!images.length && (
-                <div className="draft-images" aria-label="待发送截图">
-                  {images.map((image) => (
-                    <div className="draft-image" key={image.key}>
-                      <img src={image.url} alt={image.file?.name ?? '分支截图'} />
-                      <button
-                        type="button"
-                        aria-label={`移除 ${image.file?.name ?? '分支截图'}`}
-                        disabled={sending}
-                        onClick={() => imageDraft.current?.remove(image.key)}
-                      >
-                        ×
-                      </button>
-                      <small role="status">
-                        {image.status === 'uploading' ? (
-                          <>
-                            <PandaLoading size={18} /> 上传中…
-                          </>
-                        ) : image.status === 'ready' ? (
-                          '已上传'
-                        ) : (
-                          '上传失败'
-                        )}
-                      </small>
-                      {image.status === 'failed' && (
-                        <Button
-                          size="small"
-                          onClick={() => void imageDraft.current?.retry(image.key)}
-                        >
-                          重试
-                        </Button>
-                      )}
-                      {image.error && <span className="draft-image-error">{image.error}</span>}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {jsonError && (
+              <UploadCards
+                files={uploads}
+                images={images}
+                disabled={sending}
+                removeFile={(index) =>
+                  updateText(
+                    withUploads(
+                      prompt,
+                      uploads.filter((_, i) => i !== index),
+                    ),
+                  )
+                }
+                removeImage={(key) => imageDraft.current?.remove(key)}
+                retry={(key) => void imageDraft.current?.retry(key)}
+              />
+              {fileUploadError && (
                 <div className="image-upload-error" role="alert">
-                  {jsonError}
+                  {fileUploadError}
                 </div>
               )}
               {imageError && (
@@ -1228,21 +1235,23 @@ export default function SessionPanel({
                   {session?.repository ? null : '添加截图'}
                 </Button>
                 <ComposerJsonUpload
+                  uploadRef={filePicker}
                   key={sessionId}
                   sessionId={sessionId}
                   disabled={
                     sending || controlling || queue.pending || !session || !!session.activeRunId
                   }
-                  uploading={uploadingJson}
-                  onUploading={setUploadingJson}
-                  onError={setJsonError}
+                  uploading={uploadingFiles}
+                  onUploading={setUploadingFiles}
+                  onError={setFileUploadError}
                   onSaved={(file) => {
                     setFileRefresh((v) => v + 1);
                     const { path } = file;
-                    const next = appendJsonReference(prompt, file);
+                    const latest = splitUploads(currentText.current);
+                    const next = withUploads(latest.text, [...latest.files, file]);
                     if (new TextEncoder().encode(next).length > 65536)
                       throw new Error('文件已保存至 ' + path + '。草稿已满，请缩短后引用该路径。');
-                    setPrompt(next);
+                    updateText(next);
                   }}
                 />
                 <ModelChoice choice={models} disabled={sending || queue.pending} />

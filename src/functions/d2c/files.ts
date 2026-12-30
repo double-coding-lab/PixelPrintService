@@ -1,3 +1,5 @@
+import type { AttachmentBinary } from './session/attachments';
+import { archiveBytes } from './files/archive';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import responseData from '@/common/response';
@@ -12,8 +14,42 @@ const revision = z.number().int().min(1).max(4294967294);
  * 新增传会话文件修订 baseFileRevision，编辑和删除传单文件 baseRevision；
  * 路径保护、文本限制、修订冲突和执行中写入限制交由服务处理。
  */
-export default async function fileRoutes(app: FastifyInstance, options: { service: FileService }) {
-  const { service } = options;
+export default async function fileRoutes(
+  app: FastifyInstance,
+  options: {
+    service: FileService;
+    archive?: { storage: () => AttachmentBinary; uploadLimit: () => number };
+  },
+) {
+  const { service, archive } = options;
+  if (archive)
+    app.post(
+      '/sessions/:id/files/archive',
+      { bodyLimit: 4 * Math.ceil(archiveBytes / 3) + 4096, config: { privatePayload: true } },
+      async (request) => {
+        const { id } = params.omit({ fileId: true }).parse(request.params);
+        const input = z
+          .object({
+            fileName: z.string().min(1).max(255),
+            base64: z
+              .string()
+              .min(1)
+              .max(4 * Math.ceil(archiveBytes / 3)),
+            baseFileRevision: z.number().int().min(0).max(4294967294),
+          })
+          .strict()
+          .parse(request.body);
+        return responseData.success({
+          data: await service.importArchive(
+            (await request.getUser()).userId,
+            id,
+            input,
+            archive.storage,
+            archive.uploadLimit(),
+          ),
+        });
+      },
+    );
   /**
    * GET /sessions/:id/files：列出当前用户会话的文件信息。
    * 仅接收 1～64 字符的会话 id，服务校验归属；此接口不读取单文件正文。

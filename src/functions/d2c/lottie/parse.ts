@@ -1,12 +1,10 @@
 import { nativeImageLoader } from './nativeLoader';
 import ts from 'typescript';
-import { Unzip, UnzipInflate, unzipSync, type UnzipFileInfo } from 'fflate';
-import { posix } from 'node:path';
+import { unpackZip } from '../utils/unpackZip';
 
 export class LottieInputError extends Error {}
 
 export const maxImportBytes = 16 * 1024 * 1024;
-const maxUnpackedBytes = 48 * 1024 * 1024;
 
 /** 只解释可序列化的字面量。模板仅接受参考模块的 WebP 分支，导入时读取原图。 */
 function literal(node: ts.Expression, file: ts.SourceFile, depth = 0): unknown {
@@ -58,74 +56,6 @@ function literal(node: ts.Expression, file: ts.SourceFile, depth = 0): unknown {
   );
 }
 
-/** 解析 ZIP 到内存，限制解压总量、文件数量与路径；忽略常见系统元数据。 */
-function unpack(bytes: Buffer) {
-  let count = 0;
-  let expanded = 0;
-  const entries = new Map<string, UnzipFileInfo>();
-  try {
-    // 先只读取目录。流式解压阶段再检查实际产出的字节，避免受伪造的声明大小影响。
-    unzipSync(bytes, {
-      filter(entry) {
-        if (
-          ++count > 512 ||
-          (expanded += entry.originalSize) > maxUnpackedBytes ||
-          entry.originalSize > maxImportBytes ||
-          (entry.compression === 0 && entry.size !== entry.originalSize)
-        )
-          throw new LottieInputError('动画压缩包超过解压大小或文件数限制');
-        const name = entry.name;
-        if (
-          !name ||
-          name.length > 1024 ||
-          /[:\\\x00-\x1f]/.test(name) ||
-          name.startsWith('/') ||
-          name.split('/').includes('..') ||
-          posix.normalize(name) !== name ||
-          ['__proto__', 'constructor', 'prototype'].includes(name) ||
-          entries.has(name)
-        )
-          throw new LottieInputError('动画压缩包含无效或重复路径');
-        entries.set(name, entry);
-        return false;
-      },
-    });
-    const files: Record<string, Uint8Array> = Object.create(null);
-    const reader = new Unzip((file) => {
-      const entry = entries.get(file.name);
-      if (!entry || file.compression !== entry.compression)
-        throw new LottieInputError('动画 ZIP 文件目录与内容不一致');
-      entries.delete(file.name);
-      if (
-        file.name.endsWith('/') ||
-        file.name.split('/').some((part) => part.startsWith('.') || part === '__MACOSX')
-      )
-        return;
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      file.ondata = (err, chunk, final) => {
-        if (err) throw err;
-        size += chunk.length;
-        if (size > entry.originalSize || (final && size !== entry.originalSize))
-          throw new LottieInputError('动画 ZIP 解压大小与文件声明不符');
-        chunks.push(chunk);
-        if (final) files[file.name] = Buffer.concat(chunks, size);
-      };
-      file.start();
-    });
-    reader.register(UnzipInflate);
-    for (let offset = 0; offset < bytes.length; offset += 8192) {
-      const end = Math.min(bytes.length, offset + 8192);
-      reader.push(bytes.subarray(offset, end), end === bytes.length);
-    }
-    if (entries.size) throw new LottieInputError('动画 ZIP 文件不完整');
-    return files;
-  } catch (error) {
-    if (error instanceof LottieInputError) throw error;
-    throw new LottieInputError('无法读取动画 ZIP，请重新打包 JSON 或 JS 及其图片目录');
-  }
-}
-
 /** 单文件和 ZIP 共用同一解析器。只允许一个动画入口，避免误选其他动画。 */
 export function readLottieDocument(bytes: Buffer, name: string) {
   if (!bytes.length || bytes.length > maxImportBytes)
@@ -133,7 +63,11 @@ export function readLottieDocument(bytes: Buffer, name: string) {
   let files: Record<string, Uint8Array> | undefined;
   let entry = name;
   if (/\.zip$/i.test(name) || bytes.subarray(0, 4).equals(Buffer.from([80, 75, 3, 4]))) {
-    files = unpack(bytes);
+    try {
+      files = unpackZip(bytes);
+    } catch (error) {
+      throw new LottieInputError(error instanceof Error ? error.message : '无法读取动画 ZIP');
+    }
     const candidates = Object.keys(files).filter((path) => /\.(json|js)$/i.test(path));
     if (candidates.length !== 1)
       throw new LottieInputError('ZIP 中请只保留一个动画 JSON 或 JS 入口及其图片目录');

@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 83
+revision: 84
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -278,7 +278,7 @@ H5 优先复用项目 LottieAsync 和 onShare，缺失时使用 lottie-web 和 W
 
 按会话 ID 搜索「D2C Lottie 下载」可定位远程资源失败。日志含下载阶段（动画源文件或关联图片）、目标主机、耗时、错误码及已收到的 HTTP 状态码。Agent 发起的请求还会记录运行 ID。
 
-在空闲会话输入区点击「Lottie」可选择本地 JSON 文件。动画 JSON 保存到 `lottie/`，其他 JSON 保存到 `uploads/`。动画草稿只追加文件路径，保留已输入的要求。发送后 Agent 识别路径，调用一次 `import_lottie` 或复用对应的本地 JS。回执含动画原始宽高、时长和当前平台的组件示例。沿用原容器布局，静态图只在加载失败时回退，默认自动循环，用户指定播放次数时按要求处理。
+在空闲会话中点击「JSON / ZIP」或直接拖入本地 JSON 文件。动画 JSON 保存到 `lottie/`，其他 JSON 保存到 `uploads/`。动画卡片引用本地文件路径，保留已输入的要求。发送后 Agent 识别路径，调用一次 `import_lottie` 或复用对应的本地 JS。回执含动画原始宽高、时长和当前平台的组件示例。沿用原容器布局，静态图只在加载失败时回退，默认自动循环，用户指定播放次数时按要求处理。
 
 在会话「源码与资源」导入 URL 或本地 JSON、静态 JS、ZIP。Agent 使用独立的 `import_lottie` 工具接收 URL 或会话文件路径。工具提取内嵌位图及关联图片，按内容去重，改写图片地址，将 JSON 存入文件服务，同时生成可随源码交付的 `lottie/<名称>.js`。页面本地引入动画数据；远程 JSON 链接可在源码预览中查看。导入本身不会创建首次 D2C 版本。
 
@@ -302,3 +302,13 @@ H5 与 RN 的浏览器预览支持本地动画数据。文件归档使用 `lotti
 - DELETE /api/d2c/sessions/:id/rounds/:seq 使用当前登录用户的 userId，在工作区和会话锁内校验权限。按提问序号查找 runId 并追溯 resumeFromRunId 关联的后续执行，一并移除本轮补充、回复和过程记录。保留其他轮次、文件修订、版本和用量，原分支独立保留。
 - 同一事务清理关联队列正文和私有模型路由，保留请求标识以拦截重复投递。会话旧摘要与检查点失效，续聊按剩余历史重建，检查点对象经 D2cProcessCleanup 分批回收。删除回执和 session_changed.removedRound 事件同步各窗口，保留输入草稿。
 - 实现见 src/functions/d2c/session/deleteRound.ts 和 web/src/workspace/DeleteRound.tsx。服务端与浏览器回归分别见 test/deleteRound.test.ts 和 test/sessionBranchesBrowser.test.ts。
+
+## 会话附件与拖放上传
+
+在会话输入区拖入图片、JSON 或 ZIP，可一次混合添加，也可使用「添加截图」和「JSON / ZIP」。图片支持 PNG、JPEG、WebP，每条消息最多 4 张。点击缩略图预览，失败时可重试。卡片单独显示文件名、大小和状态，移除只取消本条消息的引用，已经保存的会话文件仍然保留。
+
+在空闲会话中按顺序导入 JSON 与 ZIP，保留正在输入的文字。草稿和消息只携带文件引用与显示信息，图片沿用附件 ID。发送后 Agent 可按当前要求读取文件，不将压缩包或正文直接拼入消息。
+
+`POST /sessions/:id/files/archive` 按会话写权限、空闲状态和文件修订校验 ZIP。单包最大 10 MiB，受实际上传配置约束。目录最多 512 项，解压总量最多 48 MiB，单项最多 16 MiB，最多导入 128 个文件，文本、图片和会话文件数还受各自限额约束。拒绝越界路径、重名冲突、无效 JSON 和伪造图片。跳过隐藏文件、依赖目录和不支持的类型。
+
+每次导入使用独立的 `uploads/zip-<uuid>/` 目录，保留相对层级。JSON 保留原格式，图片作为资源保存，源码按 UTF-8 文本保存并补 `.txt` 后缀，避免执行或覆盖当前工程。所有导入文件在同一事务登记，文件修订只增加一次。Agent 可用 `list_files` 和 `read_file` 按需读取本轮参考资料。

@@ -141,44 +141,148 @@
   visibility: hidden;
   pointer-events: none;
 }
-.draft-images,
 .message-images {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   padding: 6px 0;
 }
-.draft-image {
+.composer[data-dragging='true'] {
   position: relative;
-  width: 92px;
-  padding: 4px;
-  border: 1px solid #dce5f2;
-  border-radius: 6px;
-  background: #f4f8ff;
 }
-.draft-image img {
-  width: 82px;
-  height: 64px;
-  object-fit: contain;
-}
-.draft-image > button {
+.composer[data-dragging='true']::after {
+  content: '松开上传图片、JSON 或 ZIP';
   position: absolute;
-  top: 0;
-  right: 0;
-  border: 0;
-  border-radius: 3px;
-  background: #edf3ff;
-  color: #3d608d;
-  cursor: pointer;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #4573ed;
+  border-radius: inherit;
+  background: rgba(242, 247, 255, 0.96);
+  color: #2358ce;
+  font-weight: 600;
+  pointer-events: none;
 }
-.draft-image small {
+.upload-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 6px 0;
+  max-height: min(210px, 34vh);
+  overflow: auto;
+}
+.composer:has(.upload-cards) .composer-toolbar {
+  container-type: inline-size;
+}
+@container (max-width: 410px) {
+  .composer .composer-toolbar .composer-shortcut {
+    display: none;
+  }
+}
+.composer .upload-cards {
+  grid-column: 1/-1;
+  width: 100%;
+}
+.from-user .upload-cards {
+  min-width: min(225px, 52vw);
+}
+.attachment-card {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #dfe6f0;
+  background: #fafbfe;
+  border-radius: 10px;
+  min-width: 0;
+}
+.attachment-card .ant-image,
+.attachment-card img,
+.attachment-type {
+  border-radius: 7px;
+  overflow: hidden;
+}
+.attachment-card img {
+  object-fit: contain;
+  background: #edf1f7;
+  cursor: zoom-in;
+}
+.attachment-type {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eceafe;
+  color: #5944b6;
+}
+.attachment-type[data-zip='true'] {
+  background: #fff1da;
+  color: #965400;
+}
+.attachment-info {
+  min-width: 0;
+  text-align: left;
+}
+.attachment-info strong,
+.attachment-info small {
   display: block;
-  color: #6b7e99;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+.attachment-info strong {
+  color: #1d2c49;
+  font-size: 13px;
+  font-weight: 600;
+}
+.attachment-info small {
+  color: #596d87;
   font-size: 11px;
 }
-.draft-image-error {
-  width: 100%;
-  color: #a04c51;
+.attachment-info small[data-state='failed'],
+.attachment-error {
+  color: #b7333d;
+}
+.attachment-error {
+  grid-column: 1/-1;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.composer .attachment-card .attachment-remove.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  box-shadow: none;
+  color: #60708b;
+  background: transparent;
+}
+.composer .attachment-card .attachment-remove.ant-btn:hover {
+  background: #e5ebf6;
+  color: #1d365e;
+}
+.attachment-remove svg {
+  width: 14px;
+  height: 14px;
+}
+.composer .attachment-info .ant-btn-link {
+  background: transparent;
+  color: #305ec1;
+  padding: 0 2px;
+  height: 20px;
+  min-width: 0;
   font-size: 12px;
 }
 .message-images .ant-image {

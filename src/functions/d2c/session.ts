@@ -275,7 +275,13 @@ export default async function sessionRoutes(
     );
   });
   registerRepository(app, service, readConfig);
-  app.register(fileRoutes, { service: files });
+  app.register(fileRoutes, {
+    service: files,
+    archive: {
+      storage: () => createImageFileClient(app, readConfig, 'pro'),
+      uploadLimit: () => readConfig().d2c.limits.uploadBytes,
+    },
+  });
   app.register(lottieRoutes, {
     proxyUrl: async () => {
       const { getProxyUrl } = await import('@/config');

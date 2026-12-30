@@ -1,3 +1,6 @@
+import { parseArchive } from './archive';
+import type { AttachmentBinary } from '../session/attachments';
+import { taskImageDirectory } from '../utils/imageObjectName';
 import { binaryMimeType } from '../utils/binaryMimeType';
 import type { ImageVariants } from '../images/variants';
 import { findOrderedRows } from '../utils/orderedRead';
@@ -270,6 +273,129 @@ export function createFileService(
   }
 
   return {
+    /** 整包校验后再上传对象，文件列表和修订一次提交，避免部分内容进入会话。 */
+    async importArchive(
+      actor: string,
+      sessionId: string,
+      input: { fileName: string; base64: string; baseFileRevision: number },
+      storage: () => AttachmentBinary,
+      uploadLimit: number,
+    ) {
+      const settings = limits();
+      requireRevision(input.baseFileRevision);
+      const { session: original } = await ownedSession(mysql, actor, sessionId);
+      if (original.activeRunId)
+        throw new SessionError(409, 'SESSION_BUSY', '请先结束当前任务，再上传 ZIP');
+      if (original.fileRevision !== input.baseFileRevision)
+        throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请重新上传');
+      const { folder, entries, ignored } = parseArchive(input, settings.textFileBytes, uploadLimit);
+      if ((await files.count({ where: { sessionId } })) + entries.length > settings.filesPerSession)
+        throw new SessionError(422, 'FILE_LIMIT', '解压后文件数超过会话上限');
+      const rows: Array<
+        import('sequelize').CreationAttributes<D2cFile> & {
+          fileId: string;
+          path: string;
+          pathHash: string;
+          revision: number;
+        }
+      > = [];
+      let client: AttachmentBinary | undefined;
+      for (const entry of entries) {
+        const common = {
+          fileId: randomUUID(),
+          sessionId,
+          path: entry.path,
+          pathHash: hash(entry.path),
+          revision: 1,
+        };
+        if ('content' in entry) {
+          const data = text(entry.content, settings.textFileBytes);
+          rows.push({
+            ...common,
+            kind: 'source' as const,
+            ...data,
+            ...(await prepareTextContent(mysql, `session:${sessionId}`, data.content)),
+            objectLocator: null,
+            mimeType: 'text/plain',
+          });
+        } else {
+          try {
+            client ??= storage();
+            const fileName =
+              taskImageDirectory(original) +
+              '/uploads/' +
+              randomUUID() +
+              '.' +
+              entry.path.split('.').pop()!.toLowerCase();
+            const objectLocator = await client.uploadFile({
+              fileName,
+              content: entry.bytes,
+              contentType: entry.mimeType,
+            });
+            if (!objectLocator.sha256 || !objectLocator.size || objectLocator.size > uploadLimit)
+              throw Error();
+            rows.push({
+              ...common,
+              kind: 'asset' as const,
+              content: null,
+              objectLocator,
+              mimeType: binaryMimeType(objectLocator, entry.mimeType),
+              sha256: objectLocator.sha256,
+              size: objectLocator.size,
+            });
+          } catch (error) {
+            throw new SessionError(
+              503,
+              'ATTACHMENT_STORAGE_UNAVAILABLE',
+              'ZIP 图片上传失败，请重试',
+              error,
+            );
+          }
+        }
+      }
+      return mysql.transaction(async (transaction) => {
+        const { session } = await ownedSession(mysql, actor, sessionId, transaction);
+        await editable(session, transaction);
+        if (session.fileRevision !== input.baseFileRevision)
+          throw new SessionError(409, 'FILES_CONFLICT', '会话文件已更新，请重新上传');
+        const current = await files.findAll({
+          where: { sessionId },
+          attributes: ['pathHash'],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (current.length + rows.length > settings.filesPerSession)
+          throw new SessionError(422, 'FILE_LIMIT', '解压后文件数超过会话上限');
+        const existing = new Set(current.map((row) => row.pathHash));
+        if (rows.some((row) => existing.has(row.pathHash)))
+          throw new SessionError(409, 'PATH_EXISTS', '导入目录已存在，请重试');
+        const fileRevision = session.fileRevision + 1;
+        requireRevision(fileRevision);
+        await files.bulkCreate(rows, { transaction });
+        await session.update(
+          { fileRevision, validationState: { status: 'stale', fileRevision } },
+          { transaction },
+        );
+        for (const row of rows)
+          await appendFileEvent(mysql, session, transaction, {
+            action: 'created',
+            fileId: row.fileId,
+            path: row.path,
+            revision: 1,
+            fileRevision,
+          });
+        const seq = session.timelineSeq;
+        if (notify)
+          transaction.afterCommit(() => {
+            try {
+              notify(sessionId, seq);
+            } catch {
+              /* 文件已提交，可按游标补读。 */
+            }
+          });
+        return { path: folder, count: rows.length, ignored, fileRevision };
+      });
+    },
     /** 导入外部资源前先核对写权、活动轮次和修订；网络请求不持有数据库锁。 */
     async prepareImport(actor: string, sessionId: string, path: string, expectedRevision: number) {
       requireRevision(expectedRevision);

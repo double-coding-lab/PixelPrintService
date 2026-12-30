@@ -78,7 +78,7 @@ test(
     const name = '活动.json';
     async function select(content: string) {
       const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: 'Lottie', exact: true }).click();
+      await page.getByRole('button', { name: 'JSON / ZIP', exact: true }).click();
       await (
         await chooser
       ).setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) });
