@@ -581,10 +581,14 @@ async function runCapture(
         }
       }
     }
+    // 旧版截图服务可能只回传 PNG。保留有效截图，缺失采样不能作为播放证据。
+    if (inspection.data.animation && !result.animation)
+      result.animation = { status: 'unavailable' };
+    if (!inspection.data.animation && result.animation)
+      throw new PreviewCaptureError('PREVIEW_CAPTURE_INVALID_OUTPUT');
     if (input.inspection !== undefined) {
       const actions = inspection.data.actions ?? [];
       if (
-        Boolean(result.animation) !== Boolean(inspection.data.animation) ||
         !result.interaction ||
         !result.coverage ||
         result.interaction.steps.length !== actions.length ||

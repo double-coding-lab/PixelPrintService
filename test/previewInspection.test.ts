@@ -33,7 +33,7 @@ function service(status = 'ready') {
   } as unknown as PreviewService;
 }
 
-test('animation inspection retries inconclusive samples and reuses only matching successful captures', async (t) => {
+test('animation samples share screenshots without turning inconclusive results into passing evidence', async (t) => {
   let attempts = 0;
   const inspection = createPreviewInspection({
     service: service(),
@@ -52,7 +52,9 @@ test('animation inspection retries inconclusive samples and reuses only matching
         errors: [],
         missingAssets: [],
         truncated: false,
-        animation: { status: attempts === 1 ? 'unchanged' : 'changed' },
+        animation: {
+          status: attempts === 1 ? 'unchanged' : attempts === 2 ? 'unavailable' : 'changed',
+        },
         coverage: {
           mode: 'page',
           documentHeight: 900,
@@ -68,21 +70,38 @@ test('animation inspection retries inconclusive samples and reuses only matching
   });
   t.after(() => inspection.close());
   inspection.changed();
-  const inspect = async (atMs = 600) =>
+  const inspect = async (atMs?: number) =>
     JSON.parse(
       await inspection.tools.inspect(undefined, { animation: { selector: '#player', atMs } }),
     );
   const still = await inspect();
   assert.equal(still.animation.status, 'unchanged');
   assert.equal(inspection.tools.latestPassingCapture(), undefined);
-  const motion = await inspect();
+  const plain = async () => JSON.parse(await inspection.tools.inspect());
+  assert.equal((await inspect(650)).imageRef, still.imageRef);
+  assert.equal((await plain()).imageRef, still.imageRef);
+  assert.equal(inspection.tools.latestPassingCapture(), undefined);
+  assert.equal(attempts, 1);
+  const missing = await inspect(900);
+  assert.equal(missing.animation.status, 'unavailable');
+  assert.equal((await plain()).animation.status, 'unavailable');
+  assert.equal(inspection.tools.latestPassingCapture(), undefined);
+  assert.equal((await inspect(900)).imageRef, missing.imageRef);
+  assert.equal(attempts, 2);
+  const motion = await inspect(1200);
   assert.equal(motion.animation.status, 'changed');
   assert.notEqual(still.imageRef, motion.imageRef);
   assert.ok(inspection.tools.latestPassingCapture());
-  assert.equal((await inspect()).imageRef, motion.imageRef);
-  assert.equal(attempts, 2);
-  await inspect(1200);
+  assert.equal((await inspect(1200)).imageRef, motion.imageRef);
+  assert.equal((await plain()).imageRef, motion.imageRef);
+  assert.ok(inspection.tools.latestPassingCapture());
   assert.equal(attempts, 3);
+  await inspection.tools.inspect(
+    undefined,
+    { animation: { selector: '#player', atMs: 1200 } },
+    { force: true },
+  );
+  assert.equal(attempts, 4);
 });
 
 test('自动编译失败只读、按修订去重反馈；未改源码时不查库，不创建额外构建', async () => {

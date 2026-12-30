@@ -387,12 +387,14 @@ export function createPreviewInspection(input: {
         });
         if (!inspection.actions?.length) delete inspection.actions;
         if (!inspection.layoutChecks?.length) delete inspection.layoutChecks;
+        // 显式传入默认窗口和省略窗口应命中同一次采样。
+        if (inspection.animation) inspection.animation.atMs ??= 650;
         const revision = await previewCaptureRevision();
         async function readInputs(mode: 'files' | 'manifest') {
           const bundle = await input.service.captureInputs(input.userId, preview.previewId, mode);
           await input.assertLease();
           input.signal.throwIfAborted();
-          const inspectionKey = previewCaptureFingerprint({
+          const fingerprintInput = {
             records: bundle.records,
             target: bundle.target,
             width: 375,
@@ -421,8 +423,25 @@ export function createPreviewInspection(input: {
                 : focus
                   ? JSON.stringify([revision, focus])
                   : revision,
-          });
-          return { bundle, inspectionKey, captureKey: `${preview.previewId}:${inspectionKey}` };
+          };
+          const inspectionKey = previewCaptureFingerprint(fingerprintInput);
+          // 动画采样本身已生成截图，只能单向复用到同范围、同操作的普通截图。
+          const stillKey =
+            mode === 'files' &&
+            inspection.animation &&
+            !inspection.actions?.length &&
+            !inspection.focusSelector
+              ? previewCaptureFingerprint({
+                  ...fingerprintInput,
+                  inspection: { ...inspection, animation: undefined },
+                })
+              : undefined;
+          return {
+            bundle,
+            inspectionKey,
+            captureKey: `${preview.previewId}:${inspectionKey}`,
+            stillCaptureKey: stillKey && `${preview.previewId}:${stillKey}`,
+          };
         }
         function recordPassingCapture(value: {
           truncated?: boolean;
@@ -436,7 +455,7 @@ export function createPreviewInspection(input: {
           if (
             !generation ||
             generation !== changeCount ||
-            (inspection.animation && value.animation?.status !== 'changed') ||
+            ((inspection.animation || value.animation) && value.animation?.status !== 'changed') ||
             value.errors.length ||
             value.missingAssets.length ||
             !value.coverage ||
@@ -487,7 +506,12 @@ export function createPreviewInspection(input: {
           }
         }
         // A rebuild between the probe and read must publish under the bytes actually captured.
-        const { bundle: files, inspectionKey, captureKey } = await readInputs('files');
+        const {
+          bundle: files,
+          inspectionKey,
+          captureKey,
+          stillCaptureKey,
+        } = await readInputs('files');
         // Explicit reinspection also gets a fresh publication identity, preserving historic attachments.
         const requestedKey = control.force
           ? createHash('sha256')
@@ -517,7 +541,7 @@ export function createPreviewInspection(input: {
           const incomplete =
             capture.missingAssets.length > 0 ||
             capture.errors.some(({ code }) => /^(CDN_|FONT_ASSET_|NETWORK_BLOCKED)/.test(code));
-          // 缺图或未观察到运动的附件只作诊断，恢复后不能按旧键读回失败截图。
+          // 诊断附件按图片内容区分，避免覆盖后续验收截图。
           const motionUnconfirmed =
             !!inspection.animation && capture.animation?.status !== 'changed';
           const publicationKey =
@@ -600,8 +624,8 @@ export function createPreviewInspection(input: {
               ? '截图资源不完整，无法验收视觉效果。可直接重试截图，持续缺失时请报告缺少的资源。'
               : motionUnconfirmed
                 ? capture.animation?.status === 'unchanged'
-                  ? '采样期间画面未变化，检查播放时机、遮挡或加载状态。不要修改源码定格取样。'
-                  : '无法定位唯一可见的 SVG 或 Canvas 播放器，请检查选择器和容器尺寸。'
+                  ? '采样期间画面未变化。检查播放时机、遮挡或加载状态，有依据时调整采样窗口。无需补拍普通截图。'
+                  : '已保留截图，未取得动画采样。请确认预览环境支持采样且选择器对应一个可见的 SVG 或 Canvas。无需补拍普通截图。'
                 : capture.sliceAudit?.failures
                   ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
                   : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
@@ -610,7 +634,15 @@ export function createPreviewInspection(input: {
                       ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
                       : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
-          if (!incomplete && !motionUnconfirmed) checked.set(captureKey, output);
+          // 未证实播放的截图也能复用作诊断。更换选择器、采样窗口或显式强制检查才重新采样。
+          if (stillCaptureKey && generation === changeCount) {
+            if (incomplete) checked.delete(stillCaptureKey);
+            else {
+              checked.set(stillCaptureKey, output);
+              checked.set(captureKey, output);
+            }
+          } else if (!incomplete && !motionUnconfirmed && generation === changeCount)
+            checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);
           return output;
         } catch (error) {
