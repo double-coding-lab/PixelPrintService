@@ -517,3 +517,89 @@ test(
     );
   },
 );
+
+/** Reconstruct the rightmost pixel of a PNG scanline, defaulting to the last row. */
+function lastPixel(image: Buffer, rowIndex = image.readUInt32BE(20) - 1) {
+  const width = image.readUInt32BE(16);
+  const height = image.readUInt32BE(20);
+  assert.ok(rowIndex >= 0 && rowIndex < height);
+  assert.equal(image[24], 8);
+  const channels = image[25] === 6 ? 4 : 3;
+  assert.ok(image[25] === 2 || image[25] === 6);
+  const chunks: Buffer[] = [];
+  for (let offset = 8; offset < image.length; ) {
+    const length = image.readUInt32BE(offset);
+    if (image.toString('ascii', offset + 4, offset + 8) === 'IDAT')
+      chunks.push(image.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  const raw = inflateSync(Buffer.concat(chunks));
+  let previous = Buffer.alloc(width * channels);
+  let offset = 0;
+  for (let y = 0; y <= rowIndex; y++) {
+    const filter = raw[offset++];
+    const row = Buffer.alloc(width * channels);
+    for (let x = 0; x < row.length; x++) {
+      const a = x >= channels ? row[x - channels] : 0;
+      const b = previous[x];
+      const c = x >= channels ? previous[x - channels] : 0;
+      const p = a + b - c;
+      const pa = Math.abs(p - a),
+        pb = Math.abs(p - b),
+        pc = Math.abs(p - c);
+      const predictor =
+        filter === 1
+          ? a
+          : filter === 2
+            ? b
+            : filter === 3
+              ? Math.floor((a + b) / 2)
+              : filter === 4
+                ? pa <= pb && pa <= pc
+                  ? a
+                  : pb <= pc
+                    ? b
+                    : c
+                : 0;
+      row[x] = (raw[offset++] + predictor) & 255;
+    }
+    previous = row;
+  }
+  return [...previous.subarray(previous.length - channels, previous.length - channels + 3)];
+}
+
+test(
+  'real local Chromium: whole-page footer follows the document end, focused capture keeps the viewport',
+  { skip: !browser, timeout: 45000 },
+  async () => {
+    const script = `
+      document.body.style.cssText='margin:0;height:1754px;background:white';
+      document.body.innerHTML = '<header></header><section><aside></aside></section><footer></footer>';
+      const style=document.createElement('style');
+      style.textContent = 'header,aside,footer{position:fixed;inset:auto 0 0;height:60px;background:red}' +
+        'header{top:0;bottom:auto;background:blue}section{height:400px;transform:translateZ(0)}' +
+        'aside{background:lime}footer{bottom:8px;transform:translateX(0)}';
+      document.head.append(style);
+    `;
+    const page = await runLocalPreviewCapture(fixture(script));
+    assert.equal(page.height, 1754);
+    assert.deepEqual(lastPixel(page.image, 20), [0, 0, 255], 'fixed header');
+    assert.deepEqual(lastPixel(page.image, 390), [0, 255, 0], 'local containing block');
+    assert.deepEqual(lastPixel(page.image, 860), [255, 255, 255], 'no footer over content');
+    assert.deepEqual(lastPixel(page.image, 1745), [255, 0, 0], 'footer ends 8px above page end');
+    assert.deepEqual(lastPixel(page.image, 1746), [255, 255, 255]);
+    const scrolled = await runLocalPreviewCapture({
+      ...fixture(script),
+      inspection: { actions: [{ type: 'scroll', x: 0, y: 260 }] },
+    });
+    assert.equal(scrolled.interaction?.passed, true);
+    assert.deepEqual(lastPixel(scrolled.image, 1120), [255, 255, 255]);
+    assert.deepEqual(lastPixel(scrolled.image, 1745), [255, 0, 0]);
+    const focused = await runLocalPreviewCapture({
+      ...fixture(script),
+      inspection: { focusSelector: 'header' },
+    });
+    assert.equal(focused.height, 900);
+    assert.deepEqual(lastPixel(focused.image, 860), [255, 0, 0]);
+  },
+);

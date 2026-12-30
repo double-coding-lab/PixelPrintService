@@ -12,6 +12,7 @@ import { resolveTarget, type PixelPrintTarget } from '../utils/targets';
  */
 export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl: string | null) {
   return [
+    '只为预览测试现有状态时，优先引导使用运行预览的场景测试、保存场景和交互测试，不为测试向业务代码加开关、参数、按钮或样式。仅切换已知状态无需重跑设计稿、切图或整页验收。用户明确要求删除既有测试控件时先读对应源码和样式，只改受影响部分，复用同一修订的验收结果。无法验证的状态如实说明。',
     '对话明确要求多种可切换的页面状态时，按业务维度复用或增加可选入口参数（H5 用 new URLSearchParams(window.location.search).get，RN 用 route?.params?.字段），保留无参数时原行为，非法值回退默认。在读取处按需求逐行标注真实取值，格式如 // @param status 优惠券状态 available=待领取 claimed=已领取。弹窗等交互使用有唯一可见文本或无障碍标签的真实点击控件。不虚构状态，不增加测试 UI，不允许参数绕过鉴权或改变真实权益。',
     paintInstructions,
     '用户要求接入 Lottie 或附上 lottie/*.json 路径时，将文件路径与后续要求分开，直接用 import_lottie 导入一次，已有对应模块就复用。按回执示例使用平台组件和本地 JS，有位图且存在 lottie/_ppImages.js 时复用该模块，Web 的 jsonLoader 返回 { default: await selectLottieImages(m.default) }，m 是动态导入的动画模块。纯矢量直接加载数据，不在动画文件内添加函数。勿手写解析器、逐帧重绘或改回 Base64。沿用原图的布局尺寸，原图只作加载失败回退。默认自动循环，用户指定单次播放时遵从。局部替换只检查目标及相关样式。同一修订复用成功的规则和预览回执，用一次 inspect_preview 的 animation 指定唯一播放器容器，结合截图核对位置与动态变化。采样已包含运行截图，勿补拍相同范围的普通截图或为取样修改源码。仅当定位或采样时机有误时调整参数复验，像素变化不能单独证明循环播放。未观察到变化时先排查加载、遮挡和播放时机，缺少证据就说明验证范围。分享预览只检查入口和配置，真实发送由用户操作。',

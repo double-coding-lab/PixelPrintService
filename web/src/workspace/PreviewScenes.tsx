@@ -1,19 +1,71 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sceneQuery, type PreviewScenesData } from '../../../src/shared/previewScenes';
 import { data, errorMessage, id } from './api';
-import { runSceneAction } from './previewSceneAction';
+import { applyScene, runSceneAction } from './previewSceneAction';
 
 type Preset = { name: string; query: string };
-export type AppliedScene = { entryPath: string; query: string; revision: number };
+type AppliedScene = {
+  scope: string;
+  entryPath: string;
+  query: string;
+  url: string;
+  revision: number;
+};
 
-/** 场景面板只操作当前会话的显示帧。 */
-export function sceneUrl(
-  frame: { url: string; preview: { entryPath: string } },
-  scene?: AppliedScene,
+/** 独立于场景面板的生命周期。换票或变更代码后只向已交接的新窗口重放成功的参数。 */
+export function usePreviewScene(
+  scope: string,
+  shown: { url: string; preview: { entryPath: string } } | null,
+  frameRoot: React.RefObject<HTMLElement | null>,
+  active: boolean,
 ) {
-  return scene && scene.entryPath === frame.preview.entryPath && scene.query
-    ? frame.url + '?' + scene.query
-    : frame.url;
+  const [applied, setApplied] = useState<AppliedScene>();
+  const [failure, setFailure] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  const url = shown?.url;
+  const entryPath = shown?.preview.entryPath;
+  const scene = applied?.scope === scope && applied.entryPath === entryPath ? applied : undefined;
+  useEffect(() => {
+    setApplied(undefined);
+    setFailure('');
+  }, [scope]);
+  async function apply(query: string) {
+    const frame = frameRoot.current?.querySelector<HTMLIFrameElement>(
+      'iframe[title="当前会话浏览器预览"]',
+    );
+    if (!frame || !url || !entryPath || frame.getAttribute('src') !== url)
+      throw new Error('请等待预览就绪');
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    await applyScene(frame, query, controller.signal);
+    if (controller.signal.aborted || !frame.isConnected) return;
+    setFailure('');
+    setApplied({ scope, entryPath, url, query, revision: (scene?.revision ?? 0) + 1 });
+  }
+  useEffect(() => {
+    if (active && url && scene?.query && scene.url !== url) {
+      const replay = apply(scene.query);
+      const request = pending.current;
+      void replay.catch((error) => {
+        if (request === pending.current && !request?.signal.aborted) {
+          setFailure(errorMessage(error));
+          setApplied(undefined);
+        }
+      });
+    }
+    return () => pending.current?.abort();
+  }, [scope, url, active]);
+  return {
+    scene,
+    apply,
+    failure,
+    clear: () => {
+      pending.current?.abort();
+      setFailure('');
+      setApplied(undefined);
+    },
+  };
 }
 
 function loadPresets(key: string): Preset[] {
@@ -48,7 +100,7 @@ export default function PreviewScenes({
   query: string;
   frameRoot: React.RefObject<HTMLElement | null>;
   onClose: () => void;
-  onApply: (query: string) => void;
+  onApply: (query: string) => Promise<void>;
   onDraft?: (instruction: string) => void;
 }) {
   const [draft, setDraft] = useState(query);
@@ -94,10 +146,18 @@ export default function PreviewScenes({
     setDraft(value);
     setNotice('');
   }
-  function apply(value: string) {
+  async function apply(value: string) {
+    if (running) return;
     edit(value);
     setName(null);
-    onApply(value);
+    setRunning(true);
+    try {
+      await onApply(value);
+    } catch (e) {
+      setNotice(errorMessage(e));
+    } finally {
+      setRunning(false);
+    }
   }
   function persist(items: Preset[]) {
     try {
@@ -229,7 +289,7 @@ export default function PreviewScenes({
             onChange={(e) => edit(e.target.value)}
             placeholder="status=claimed&user=new"
           />
-          <p>仅用于当前预览，请勿填写敏感信息。</p>
+          <p>仅在预览中切换，不修改源码，不调用模型。请勿填写敏感信息。</p>
         </details>
         {onDraft && query && (
           <button

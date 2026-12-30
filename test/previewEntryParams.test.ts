@@ -4,11 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { injectPreviewInspector } from '../src/functions/d2c/preview/inspector';
 import { injectEditRefresh } from '../src/functions/d2c/preview/editRefresh';
 
 const pages = {
-  h5: `export default function Page(props) {
-    return <div>{Object.keys(props).length + ':' + new URLSearchParams(location.search).get('id')}</div>;
+  h5: `import {useState} from 'react';
+  export default function Page(props) {
+    const [id]=useState(()=>new URLSearchParams(window.location.search).get('id'));
+    return <div>{Object.keys(props).length + ':' + id}</div>;
   }`,
   rn: `import {Text} from 'react-native';
     export default function Page({route, navigation, params}) {
@@ -79,7 +82,11 @@ test(
             if (url.pathname === base + 'index.html')
               return route.fulfill({
                 contentType: 'text/html',
-                body: injectEditRefresh(html, 'fixture', url.href),
+                body: injectPreviewInspector(
+                  Buffer.from(injectEditRefresh(html, 'fixture', url.href)),
+                  origin,
+                  'fixture',
+                ),
               });
             if (!url.pathname.startsWith(base)) return route.abort();
             return route.fulfill({
@@ -96,6 +103,55 @@ test(
               await frame.textContent(),
               withQuery ? expected : target === 'h5' ? '0:null' : 'default',
             );
+            if (!hot && !withQuery) {
+              const child = page.frames()[1];
+              const initial = await child.evaluate(() => performance.timeOrigin);
+              for (const value of ['id=live&empty=&key=K&ref=R', '']) {
+                const result = await page.evaluate(
+                  (q: string) =>
+                    new Promise<string>((resolve) => {
+                      const target = document.querySelector('iframe')!.contentWindow!;
+                      const channel = crypto.randomUUID?.() ?? 'abcdefgh123456789';
+                      const controller = new AbortController();
+                      addEventListener(
+                        'message',
+                        (e: MessageEvent) => {
+                          if (e.source !== target || e.data?.channel !== channel) return;
+                          if (e.data.type === 'pixelprint:scene-ready')
+                            target.postMessage(
+                              { type: 'pixelprint:scene-apply', query: q, channel },
+                              '*',
+                            );
+                          else if (e.data.type === 'pixelprint:scene-result') {
+                            controller.abort();
+                            resolve(e.data.result);
+                          }
+                        },
+                        { signal: controller.signal },
+                      );
+                      target.postMessage({ type: 'pixelprint:scene-prepare', channel }, '*');
+                      setTimeout(() => resolve('timeout'), 3000);
+                    }),
+                  value,
+                );
+                assert.equal(result, 'applied');
+                const text = value
+                  ? target === 'h5'
+                    ? '0:live'
+                    : target === 'rn'
+                      ? 'live||K|fallback|||R'
+                      : 'live|K|R'
+                  : target === 'h5'
+                    ? '0:null'
+                    : 'default';
+                await child.waitForFunction(
+                  (text: string) => document.querySelector('#root')?.textContent === text,
+                  text,
+                );
+                assert.equal(await child.evaluate(() => performance.timeOrigin), initial);
+                assert.equal(await readFile(path.join(root, 'input/page.tsx'), 'utf8'), code);
+              }
+            }
           }
         });
       }

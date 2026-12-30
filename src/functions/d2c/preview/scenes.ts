@@ -83,6 +83,42 @@ function inspectSource(file: ts.SourceFile, groups: Map<string, SceneGroup>, act
       group.options.push({ value, label: value });
   }
   function visit(n: ts.Node) {
+    // useState(() => { try { return ...get(key) } catch { return null } }) 只认静态读取。
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isArrayBindingPattern(n.name) &&
+      n.initializer &&
+      ts.isCallExpression(n.initializer) &&
+      /^(?:React\.)?useState$/.test(n.initializer.expression.getText(file))
+    ) {
+      const first = n.name.elements[0];
+      const arg = n.initializer.arguments[0];
+      if (first && ts.isBindingElement(first) && ts.isIdentifier(first.name) && arg) {
+        const keys = new Set<string>();
+        const collect = (node: ts.Node) => {
+          if (ts.isFunctionLike(node)) return;
+          if (ts.isReturnStatement(node) && node.expression) {
+            const key = read(node.expression);
+            if (key) keys.add(key);
+          } else ts.forEachChild(node, collect);
+        };
+        if (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) {
+          if (ts.isBlock(arg.body)) collect(arg.body);
+          else {
+            const key = read(arg.body);
+            if (key) keys.add(key);
+          }
+        } else {
+          const key = read(arg);
+          if (key) keys.add(key);
+        }
+        if (keys.size === 1) {
+          const [key] = keys;
+          bindings.set(first.name.text, key);
+          add(key);
+        }
+      }
+    }
     if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name)) {
       const init = unwrap(n.initializer);
       if (container(init)) params.add(n.name.text);

@@ -1,4 +1,4 @@
-import PreviewScenes, { sceneUrl, type AppliedScene } from './PreviewScenes';
+import PreviewScenes, { usePreviewScene } from './PreviewScenes';
 import {
   canRetryPreview,
   PREVIEW_RETRIES,
@@ -44,14 +44,12 @@ export function SessionPreviewFrames({
   onReady,
   inspectorRef,
   incomingRef,
-  scene,
 }: {
   shown: Frame | null;
   incoming: Frame | null;
   width: string | number;
   onReady: (frame: Frame) => void;
   inspectorRef?: React.Ref<HTMLIFrameElement>;
-  scene?: AppliedScene;
   incomingRef?: React.Ref<HTMLIFrameElement>;
 }) {
   return (
@@ -63,17 +61,13 @@ export function SessionPreviewFrames({
         )
         .map((frame) => (
           <iframe
-            key={
-              frame.url +
-              ':' +
-              (scene && frame.preview.entryPath === scene.entryPath ? scene.revision : 0)
-            }
+            key={frame.url}
             ref={frame.url === shown?.url ? inspectorRef : incomingRef}
             title={frame.url === shown?.url ? '当前会话浏览器预览' : '正在加载新版预览'}
             className={frame.url === shown?.url ? '' : 'session-preview-incoming'}
             aria-hidden={frame.url !== shown?.url}
             tabIndex={frame.url === shown?.url ? 0 : -1}
-            src={sceneUrl(frame, scene)}
+            src={frame.url}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             style={{ width: width === 'auto' ? '100%' : width }}
@@ -136,8 +130,6 @@ export default function SessionPreviewPanel({
   useEffect(() => {
     setSceneOpen(!repositoryMode);
   }, [sessionId, repositoryMode]);
-  const [applied, setApplied] = useState<AppliedScene & { scope: string }>();
-  const scene = applied?.scope === scope ? applied : undefined;
   const width = 'auto';
   const phone = usePhonePreview(active && !!shown);
   const [chatOpen, setChatOpen] = useState(false);
@@ -145,6 +137,12 @@ export default function SessionPreviewPanel({
   useEffect(() => {
     if (!phone.fullscreen) setChatOpen(false);
   }, [phone.fullscreen]);
+  const {
+    scene,
+    apply,
+    clear,
+    failure: sceneError,
+  } = usePreviewScene(scope, shown, phone.root, active);
   const watcher = useRef<ReturnType<typeof watchSessionPreview> | null>(null);
   const currentState = observedEntry === scope ? state : null;
   const candidate =
@@ -240,7 +238,7 @@ export default function SessionPreviewPanel({
   }, [frameKey]);
 
   const handoff = usePreviewHandoff(
-    incoming ? sceneUrl(incoming, scene) : undefined,
+    incoming?.url,
     () => {
       if (!incoming || incoming !== latestFrame.current.incoming) return;
       frameFailures.current = 0;
@@ -330,7 +328,7 @@ export default function SessionPreviewPanel({
         value={selectedEntry || state.current?.entryPath || ''}
         onChange={(event) => {
           setError('');
-          setApplied(undefined);
+          clear();
           setEntryPath(event.target.value);
         }}
       >
@@ -403,6 +401,7 @@ export default function SessionPreviewPanel({
       </div>
       <section className="session-preview" aria-label="当前会话运行预览" hidden={!active}>
         <div className="session-preview-body" aria-busy={loading}>
+          {sceneError && <Alert type="warning" title={sceneError} />}
           {error && <Alert type="error" showIcon title={error} />}
           {waiting && (
             <Alert
@@ -484,14 +483,7 @@ export default function SessionPreviewPanel({
                   frameRoot={phone.root}
                   onClose={() => setSceneOpen(false)}
                   onDraft={onSceneDraft}
-                  onApply={(query) =>
-                    setApplied({
-                      scope,
-                      entryPath: shown.preview.entryPath,
-                      query,
-                      revision: (scene?.revision ?? 0) + 1,
-                    })
-                  }
+                  onApply={apply}
                 />
               )
             }
@@ -533,7 +525,6 @@ export default function SessionPreviewPanel({
             }
           >
             <SessionPreviewFrames
-              scene={scene}
               inspectorRef={inspector.frameRef}
               shown={shown}
               incoming={incoming}

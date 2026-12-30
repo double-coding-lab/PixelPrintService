@@ -7,7 +7,6 @@ import { build } from 'esbuild';
 import { discoverPreviewScenes } from '../src/functions/d2c/preview/scenes';
 import { injectPreviewInspector } from '../src/functions/d2c/preview/inspector';
 import { sceneQuery } from '../src/shared/previewScenes';
-import { sceneUrl } from '../web/src/workspace/PreviewScenes';
 
 const entryPath = 'pages/home/index.tsx';
 const files = {
@@ -68,9 +67,28 @@ test('只追加合法参数，保留中文、同名键、编码和空值，禁�
     'a=' + '中'.repeat(300),
   ])
     assert.throws(() => sceneQuery(invalid));
-  const frame = { url: '/H5_Preview/p/t/index.html', preview: { entryPath } };
-  assert.equal(sceneUrl(frame, { entryPath, query, revision: 1 }), frame.url + '?' + query);
-  assert.equal(sceneUrl(frame, { entryPath: 'other', query, revision: 1 }), frame.url);
+});
+test('从惰性初始化参数中识别测试选项，保留默认行为，无需测试按钮或源码标注', async () => {
+  const code = `export default function Page(){
+    const [mode]=React.useState(()=>{try{return new URLSearchParams(window.location.search).get('mode')}catch{return null}});
+    const locked=mode!=='open';return <div>{locked}</div>;}`;
+  const info = await discoverPreviewScenes(
+    entryPath,
+    [
+      {
+        path: entryPath,
+        kind: 'source',
+        content: code,
+        objectLocator: null,
+        sha256: '',
+        size: code.length,
+      },
+    ],
+    async () => code,
+  );
+  assert.deepEqual(info.groups, [
+    { key: 'mode', label: 'mode', options: [{ value: 'open', label: 'open' }] },
+  ]);
 });
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const playwright = resolve('preview-browser/node_modules/playwright-core/index.mjs');
@@ -121,7 +139,8 @@ test(
     const page = await browser.newPage({ viewport: { width: 920, height: 850 } });
     page.setDefaultTimeout(6000);
     const origin = 'http://127.0.0.1:8080';
-    let tickets = 0,
+    let documents = 0,
+      tickets = 0,
       loads = 0;
     const info = await discover();
     const current = { previewId: 'p', entryPath, fileRevision: 1, status: 'ready', target: 'h5' };
@@ -148,17 +167,19 @@ test(
         }
         return route.fulfill({ json: { success: true, data } });
       }
-      if (url.pathname.startsWith('/H5_Preview/'))
+      if (url.pathname.startsWith('/H5_Preview/')) {
+        documents++;
         return route.fulfill({
           contentType: 'text/html; charset=utf-8',
           body: injectPreviewInspector(
             Buffer.from(
-              `<html><head></head><body><button onclick="this.textContent='已打开'">活动规则</button><output></output><script>document.querySelector('output').textContent=location.search||'默认'</script></body></html>`,
+              `<html><head></head><body><button onclick="this.textContent='已打开'">活动规则</button><output></output><script>window.__ppApplyScene=q=>{document.querySelector('output').textContent=q?'?'+q:'默认'};window.__ppApplyScene('')</script></body></html>`,
             ),
             origin,
             'fixture',
           ),
         });
+      }
       if (url.pathname === '/app.js' || url.pathname === '/app.css')
         return route.fulfill({
           contentType: url.pathname.endsWith('js') ? 'text/javascript' : 'text/css',
@@ -228,5 +249,6 @@ test(
     await button('删除场景 新客已领取').click();
     assert.equal(await button('新客已领取').count(), 0);
     assert.equal(tickets, 1);
+    assert.equal(documents, 1, '切换、重置、重放均不得导航');
   },
 );

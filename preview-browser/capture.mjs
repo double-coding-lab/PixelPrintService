@@ -25,6 +25,28 @@ async function readInput() {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
+/** Map viewport-bottom controls onto the full page without resizing 100vh or editing inline CSS. */
+function placePageFooters(pageHeight) {
+  const shift = pageHeight - window.scrollY - innerHeight;
+  if (shift <= 0) return [];
+  const targets = [];
+  for (const node of document.querySelectorAll('*')) {
+    const style = getComputedStyle(node);
+    // A transformed ancestor can make a fixed child local to a card.
+    if (style.position !== 'fixed' || node.offsetParent !== null) continue;
+    // Unlike resolved pixel positions, typed insets distinguish auto from a bottom anchor.
+    const insets = node.computedStyleMap();
+    if (String(insets.get('top')) !== 'auto' || String(insets.get('bottom')) === 'auto') continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.top < innerHeight / 2 || rect.top >= innerHeight || !rect.height) continue;
+    targets.push({ node, bottom: `${parseFloat(style.bottom) - shift}px` });
+  }
+  // Apply after all layout reads. Cancel before collecting DOM probes or retrying a smaller clip.
+  return targets.map(({ node, bottom }) =>
+    node.animate([{ bottom }, { bottom }], { duration: 1, fill: 'both' }),
+  );
+}
+
 /** Validate the standalone process protocol too; never accept executable operations. */
 function validInspection(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) return false;
@@ -757,18 +779,33 @@ try {
   for (const url of broken) asset(url);
   const layout = await collectLayout(frame, input.inspection?.layoutChecks ?? []);
   let image = pair ? Buffer.from(pair.image, 'base64') : undefined;
+  /** Only the full raster needs a different bottom edge. Keep all checks in the real viewport. */
+  async function capturePage() {
+    const footers =
+      !focused && height > 900 && height === Math.ceil(dimensions.height)
+        ? await frame.evaluateHandle(placePageFooters, height)
+        : undefined;
+    try {
+      return await cdp.send('Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true,
+        captureBeyondViewport: true,
+        clip: { x: originPoint.x, y: originPoint.y, width: input.width, height, scale: 1 },
+      });
+    } finally {
+      if (footers) {
+        await footers.evaluate((effects) => effects.forEach((effect) => effect.cancel()));
+        await footers.dispose();
+      }
+    }
+  }
   /** Crop height instead of recompressing/rescaling PNGs that exceed the byte budget. */
   while (!image) {
     /**
      * Capture beyond the viewport without Emulation.setDeviceMetricsOverride or layout
      * resizing. Clip bounds limit raster size while CSS vh retains its 900px reference.
      */
-    const result = await cdp.send('Page.captureScreenshot', {
-      format: 'png',
-      fromSurface: true,
-      captureBeyondViewport: true,
-      clip: { x: originPoint.x, y: originPoint.y, width: input.width, height, scale: 1 },
-    });
+    const result = await capturePage();
     image = Buffer.from(result.data, 'base64');
     if (image.length <= 10 * 1024 * 1024) break;
     image = undefined;

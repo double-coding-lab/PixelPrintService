@@ -210,6 +210,35 @@ function installInspector() {
       );
       return;
     }
+    if (value.type === 'pixelprint:scene-apply') {
+      if (
+        !event.isTrusted ||
+        value.channel !== sceneChannel ||
+        Date.now() >= sceneExpires ||
+        Object.keys(value).length !== 3 ||
+        typeof value.query !== 'string' ||
+        value.query.length > 2048 ||
+        new URLSearchParams(value.query).toString() !== value.query
+      )
+        return;
+      sceneChannel = '';
+      const apply = (window as Window & { __ppApplyScene?: (query: string) => void })
+        .__ppApplyScene;
+      let result = 'unsupported';
+      if (typeof apply === 'function') {
+        try {
+          apply(value.query);
+          result = 'applied';
+        } catch {
+          result = 'scene-error';
+        }
+      }
+      window.parent.postMessage(
+        { type: 'pixelprint:scene-result', channel: value.channel, result },
+        parentOrigin,
+      );
+      return;
+    }
     if (value.type === 'pixelprint:scene-click') {
       if (
         !event.isTrusted ||
