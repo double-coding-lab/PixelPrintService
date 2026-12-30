@@ -173,8 +173,9 @@ test(
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const frame = page.frameLocator('iframe[title="当前会话浏览器预览"]');
     await frame.getByText('默认').waitFor();
-    assert.equal(loads, 0);
-    await button('场景测试').click();
+    await button('新用户').waitFor();
+    assert.equal(loads, 1);
+    assert.equal(await button('场景测试').getAttribute('aria-expanded'), 'true');
     await button('新用户').click();
     await button('已领取').click();
     await frame.getByText('默认').waitFor();
@@ -190,6 +191,7 @@ test(
     await button('恢复默认').click();
     await frame.getByText('默认').waitFor();
     await button('关闭场景测试').click();
+    assert.equal(await button('场景测试').getAttribute('aria-expanded'), 'false');
     await button('场景测试').click();
     await button('新客已领取').click();
     await frame.getByText('?user=new&status=claimed').waitFor();

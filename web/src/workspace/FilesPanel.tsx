@@ -183,6 +183,7 @@ export default function FilesPanel({
         renderDiagnostics={(frame) => (
           <PreviewDiagnostics frame={frame} onAttach={onAttachDiagnostics} />
         )}
+        repositoryMode={!!repository}
         repositoryChat={repositoryChat}
         tabs={
           <>

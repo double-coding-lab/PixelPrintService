@@ -100,6 +100,7 @@ export default function SessionPreviewPanel({
   onLocateSource,
   renderDiagnostics,
   repositoryChat,
+  repositoryMode = !!repositoryChat,
 }: {
   sessionId: string;
   files?: FileInfo[];
@@ -110,6 +111,7 @@ export default function SessionPreviewPanel({
   renderDiagnostics?: PreviewDiagnosticsRenderer;
   onSceneDraft?: (text: string) => void;
   onLocateSource?: (request: InspectorSourceRequest) => void;
+  repositoryMode?: boolean;
   repositoryChat?: {
     mount: (host: HTMLDivElement | null) => void;
     reference?: (selector: string) => boolean;
@@ -130,7 +132,10 @@ export default function SessionPreviewPanel({
   const [incomingFrame, setIncoming] = useState<SessionFrame | null>(null);
   const shown = shownFrame?.sessionId === sessionId ? shownFrame : null;
   const scope = JSON.stringify([sessionId, selectedEntry]);
-  const [sceneOpen, setSceneOpen] = useState(false);
+  const [sceneOpen, setSceneOpen] = useState(!repositoryMode);
+  useEffect(() => {
+    setSceneOpen(!repositoryMode);
+  }, [sessionId, repositoryMode]);
   const [applied, setApplied] = useState<AppliedScene & { scope: string }>();
   const scene = applied?.scope === scope ? applied : undefined;
   const width = 'auto';
@@ -169,7 +174,7 @@ export default function SessionPreviewPanel({
       className="pp-scene-toggle"
       aria-label="场景测试"
       title="场景测试"
-      aria-expanded={sceneOpen}
+      aria-expanded={sceneOpen && !!shown}
       disabled={!shown}
       onClick={() => {
         if (inspector.enabled) inspector.toggle();

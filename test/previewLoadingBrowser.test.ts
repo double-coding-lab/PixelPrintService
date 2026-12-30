@@ -169,7 +169,9 @@ test(
         });
         return;
       }
-      if (url.pathname.endsWith('/ticket')) {
+      if (url.pathname.endsWith('/scenes')) {
+        value = { scope: 'source', groups: [], actions: [] };
+      } else if (url.pathname.endsWith('/ticket')) {
         if (url.pathname.includes('/pB/')) await phase.ticket.wait();
         value = {
           url: `/H5_Preview/${url.pathname.includes('/pB/') ? 'pB' : 'pA'}/token/index.html`,

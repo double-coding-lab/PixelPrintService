@@ -1,3 +1,4 @@
+import { splitElements, withElements } from './elementReference';
 import { PreviewSpaceContext, usePreviewSplit } from './previewSplit';
 import { BrowserAdvice } from './BrowserAdvice';
 import { hasDesignLink, repositoryRequest, type RepositoryMode } from './repositoryRequest';
@@ -27,7 +28,7 @@ import React, {
   useState,
   type CSSProperties,
 } from 'react';
-import { Alert, Button, Input, Skeleton } from 'antd';
+import { Alert, Button, Input, Skeleton, Tag } from 'antd';
 import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import {
   applySessionEvent,
@@ -90,13 +91,15 @@ export function TimelineEvent({
       </>
     );
   if (entry.kind === 'message' && entry.data?.role === 'user') {
-    const { text, files } = splitUploads(
+    const { text: rawMessage, files } = splitUploads(
       typeof entry.data.text === 'string' ? entry.data.text : '',
     );
+    const { text, elements } = splitElements(rawMessage);
     return (
       <>
         <MessageImages attachments={entry.data.attachments} onLoad={onLayoutChange} />
         <UploadCards files={files} />
+        <ElementTags elements={elements} />
         {text && <MarkdownMessage text={text} onLayoutChange={onLayoutChange} />}
       </>
     );
@@ -227,7 +230,8 @@ export default function SessionPanel({
   const attachmentsBlocked = uploadingFiles || images.some((image) => image.status !== 'ready');
   const models = useModelChoice(workspaceId, sessionId, team, true, session?.lastModelId);
   const draft = useSessionDraft(workspaceId, sessionId);
-  const { text: prompt, files: uploads } = splitUploads(draft.text);
+  const { text: draftPrompt, files: uploads } = splitUploads(draft.text);
+  const { text: prompt, elements } = splitElements(draftPrompt);
   const currentText = useRef(draft.text);
   currentText.current = draft.text;
   const filePicker = useRef<FileUploadHandle>(null);
@@ -236,7 +240,7 @@ export default function SessionPanel({
     draft.setText(next);
   }
   function setPrompt(value: string) {
-    updateText(withUploads(value, uploads));
+    updateText(withUploads(withElements(value, elements), uploads));
   }
   const drop = useComposerDrop((files) => {
     if (sending) return;
@@ -258,7 +262,7 @@ export default function SessionPanel({
   const [focused, setFocused] = useState(false);
   const [repositoryMode, setRepositoryMode] = useState<RepositoryMode>('modify');
   const restoring = !!session?.repository && repositoryMode !== 'modify';
-  const split = usePreviewSplit(sessionId, 18);
+  const split = usePreviewSplit(sessionId, 18, session?.repository ? 'repository' : 'design');
   const pending = useRef<{
     content: string;
     attachmentIds?: string[];
@@ -1172,6 +1176,25 @@ export default function SessionPanel({
                   event.target.value = '';
                 }}
               />
+              {(!outgoing || outgoing.edited) && (
+                <ElementTags
+                  elements={elements}
+                  onRemove={
+                    sending
+                      ? undefined
+                      : (index) =>
+                          updateText(
+                            withUploads(
+                              withElements(
+                                prompt,
+                                elements.filter((_, i) => i !== index),
+                              ),
+                              uploads,
+                            ),
+                          )
+                  }
+                />
+              )}
               <UploadCards
                 files={uploads}
                 images={images}
@@ -1179,7 +1202,7 @@ export default function SessionPanel({
                 removeFile={(index) =>
                   updateText(
                     withUploads(
-                      prompt,
+                      draftPrompt,
                       uploads.filter((_, i) => i !== index),
                     ),
                   )
@@ -1398,14 +1421,12 @@ export default function SessionPanel({
                           reference:
                             !waiting && !sending
                               ? (selector: string) => {
-                                  const text =
-                                    prompt +
-                                    (prompt ? '\n' : '') +
-                                    '预览元素 ' +
-                                    JSON.stringify(selector) +
-                                    ' ';
-                                  if (text.length > 65536) return false;
-                                  setPrompt(text);
+                                  const text = withUploads(
+                                    withElements(prompt, elements, selector),
+                                    uploads,
+                                  );
+                                  if (new TextEncoder().encode(text).length > 65536) return false;
+                                  updateText(text);
                                   requestAnimationFrame(() =>
                                     composer.current?.focus({ cursor: 'end' }),
                                   );
@@ -1437,5 +1458,35 @@ export default function SessionPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** 输入区和已发送消息共用短标签，只有草稿允许移除。 */
+function ElementTags({
+  elements,
+  onRemove,
+}: {
+  elements: ReturnType<typeof splitElements>['elements'];
+  onRemove?: (index: number) => void;
+}) {
+  if (!elements.length) return null;
+  return (
+    <div className="composer-elements">
+      {elements.map((element, index) => (
+        <Tag
+          key={element.block}
+          title={element.title}
+          closable={!!onRemove}
+          onClose={(event) => {
+            event.preventDefault();
+            onRemove?.(index);
+          }}
+          color="blue"
+        >
+          <Icon name="pointer" />
+          <span>{element.label}</span>
+        </Tag>
+      ))}
+    </div>
   );
 }

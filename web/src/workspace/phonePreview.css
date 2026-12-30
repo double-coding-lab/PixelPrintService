@@ -259,3 +259,21 @@
     box-shadow: 4px 0 16px #2031591a;
   }
 }
+
+.composer-elements {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.composer-elements .ant-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(100%, 280px);
+  gap: 4px;
+}
+.composer-elements .ant-tag span:not(.ant-tag-close-icon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -39,7 +39,11 @@ export function previewColumns(
 }
 
 /** 工具展开期间的拖动独立于日常分栏。关闭或切换会话后不保留临时宽度。 */
-export function usePreviewSplit(scope: string | undefined, divider: number) {
+export function usePreviewSplit(
+  scope: string | undefined,
+  divider: number,
+  mode: 'design' | 'repository' = 'repository',
+) {
   const [container, ref] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState(0);
   const [space, report] = useState<PreviewSpace | null>(null);
@@ -67,6 +71,11 @@ export function usePreviewSplit(scope: string | undefined, divider: number) {
     return () => observer.disconnect();
   }, [container]);
   useLayoutEffect(() => {
+    if (mode === 'design') {
+      setManual(undefined);
+      setExpanded(undefined);
+      return;
+    }
     try {
       const width = Number(localStorage.getItem(storageKey));
       // 旧版会把默认 55% 也写入存储，这种情况恢复为自动分栏。
@@ -79,10 +88,21 @@ export function usePreviewSplit(scope: string | undefined, divider: number) {
       setManual(undefined);
     }
     setExpanded(undefined);
-  }, [scope]);
+  }, [scope, mode]);
   useLayoutEffect(() => {
     if (!space?.tools) setExpanded(undefined);
   }, [space?.tools]);
+  // UI 还原在同一右栏内切换场景与审查，保持加载时的分栏比例和用户拖动结果。
+  if (mode === 'design')
+    return {
+      ref: null,
+      report: null,
+      percent: manual ?? defaultChatWidth,
+      pixels: undefined,
+      maximum: 75,
+      change: setManual,
+      reset: () => setManual(undefined),
+    };
   const available = Math.max(0, size - divider);
   const layout = previewColumns(available, space, manual, expanded);
   return {
