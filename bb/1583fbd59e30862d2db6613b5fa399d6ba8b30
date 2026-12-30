@@ -1,0 +1,53 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_53e483596f09cd 2-3
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_cf05011a651109::t_c104285f3b8157 3,268-271
+image-compression/thumbnail.py
+  s_cf05011a651109::t_d9e73ba9c6710e 16,36-39,52-54
+src/functions/d2c/images/variants.ts
+  s_cf05011a651109::t_fef85ab0db21a3 3,368-369
+src/functions/d2c/lottie/agent.ts
+  s_cf05011a651109::t_bd20728b7d8acc 1,21-26,28-45,48,89,93-97,106-107
+src/functions/d2c/lottie/convert.ts
+  s_cf05011a651109::t_1a8d0eb10dd17b 12,150-153,197-198,202-207,220-221
+src/functions/d2c/lottie/import.ts
+  s_cf05011a651109::t_afa8a74066e10b 8-9,72-73,162-171,173,175-184,193
+src/functions/d2c/lottie/nativeLoader.ts
+  s_cf05011a651109::t_cc9da7ed3537d4 1-5,8-13,43-81,84-98
+src/functions/d2c/lottie/routes.ts
+  s_cf05011a651109::t_1e62f917f40316 6,27-33,43,52,54-63
+src/functions/d2c/run/instructions.ts
+  s_cf05011a651109::t_63094f15decace 16,19
+src/functions/d2c/run/rulesWorkspace.ts
+  s_cf05011a651109::t_d066777f87dcb8 126,141-144
+src/functions/d2c/run/tools.ts
+  s_cf05011a651109::t_a53b650fd30cee 48,3054-3059
+src/functions/d2c/utils/webpThumbnail.ts
+  s_cf05011a651109::t_9b2fa8062acfe7 19-28,32,44-48,82-86
+test/lottieAgent.test.ts
+  s_cf05011a651109::t_efaad751f247a8 21-23,43,66,288-310
+test/lottieConvert.test.ts
+  s_cf05011a651109::t_ed6b92b67f8d1e 3,80,89-93,108
+test/lottieImportBrowser.test.ts
+  s_cf05011a651109::t_7813d891acbfff 1,201-262
+test/lottieImportRoute.test.ts
+  s_cf05011a651109::t_68aaf0225afb1e 8,92,131,139-221
+test/rulesWorkspace.test.ts
+  s_cf05011a651109::t_d8c1c71affb6e8 57,62-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "bb1583fbd59e30862d2db6613b5fa399d6ba8b30",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
