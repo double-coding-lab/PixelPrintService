@@ -81,6 +81,26 @@ async function fixture(t: test.TestContext) {
   };
 }
 
+test('预览场景使用冻结快照和原会话读权限，不触发构建或签发新票据', async (t) => {
+  const f = await fixture(t);
+  const api = f.instance();
+  f.save(
+    "const status=new URLSearchParams(location.search).get('status')||'ready';export default ()=><button onClick={open}>活动规则</button>",
+  );
+  const preview = (await api.createSession('employee-a', f.id)).current!;
+  await assert.rejects(api.scenes('employee-a', preview.previewId), {
+    reason: 'PREVIEW_NOT_READY',
+  });
+  await api.work(new AbortController().signal);
+  f.save('export default ()=>null');
+  await assert.rejects(api.scenes('employee-b', preview.previewId));
+  const info = await api.scenes('employee-a', preview.previewId);
+  assert.equal(info.groups[0].key, 'status');
+  assert.deepEqual(info.actions, ['活动规则']);
+  assert.equal(f.builds(), 1);
+  assert.deepEqual(f.tables.D2cPreview[0].buildManifest.tickets, []);
+});
+
 test('builds survive service recreation; each inspection instance captures once across unchanged inputs', async (t) => {
   const f = await fixture(t);
   let api = f.instance();

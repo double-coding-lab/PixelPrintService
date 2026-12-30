@@ -62,8 +62,17 @@ export function editRefresh(root, files, options) {
           code: `
           import {createRoot} from 'react-dom/client';
           import Page from '@preview-entry';
-          if (window.__ppEdit) window.__ppEdit.mount(Page, import.meta.url);
-          else createRoot(document.getElementById('root')).render(<Page />);
+          import {pageProps} from 'pixelprint:entry-params';
+          if (!window.__ppEdit) {
+            createRoot(document.getElementById('root')).render(<Page {...pageProps} />);
+          } else if (pageProps.route) {
+            // Keep the original component family stable even for anonymous default exports.
+            if (typeof Page === 'function' && !Page.prototype?.isReactComponent)
+              window.__ppEdit.register(Page, 'preview:entry', import.meta.url);
+            window.__ppEdit.mount(() => <Page {...pageProps} />, import.meta.url);
+          } else {
+            window.__ppEdit.mount(Page, import.meta.url);
+          }
         `,
           map: null,
         };

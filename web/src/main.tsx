@@ -46,6 +46,7 @@ import './workspace/conversationRound.css';
 import './workspace/previewPanel.css';
 import './workspace/failureNotice.css';
 import './workspace/phonePreview.css';
+import './workspace/previewScenes.css';
 import './workspace/previewInspector.css';
 import './workspace/subagents.css';
 import './workspace/team.css';

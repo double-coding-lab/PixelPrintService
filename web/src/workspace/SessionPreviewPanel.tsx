@@ -1,3 +1,4 @@
+import PreviewScenes, { sceneUrl, type AppliedScene } from './PreviewScenes';
 import {
   canRetryPreview,
   PREVIEW_RETRIES,
@@ -43,12 +44,14 @@ export function SessionPreviewFrames({
   onReady,
   inspectorRef,
   incomingRef,
+  scene,
 }: {
   shown: Frame | null;
   incoming: Frame | null;
   width: string | number;
   onReady: (frame: Frame) => void;
   inspectorRef?: React.Ref<HTMLIFrameElement>;
+  scene?: AppliedScene;
   incomingRef?: React.Ref<HTMLIFrameElement>;
 }) {
   return (
@@ -60,13 +63,15 @@ export function SessionPreviewFrames({
         )
         .map((frame) => (
           <iframe
-            key={frame.url}
+            key={
+              frame.url + ':' + (frame.preview.entryPath === scene?.entryPath ? scene.revision : 0)
+            }
             ref={frame.url === shown?.url ? inspectorRef : incomingRef}
             title={frame.url === shown?.url ? '当前会话浏览器预览' : '正在加载新版预览'}
             className={frame.url === shown?.url ? '' : 'session-preview-incoming'}
             aria-hidden={frame.url !== shown?.url}
             tabIndex={frame.url === shown?.url ? 0 : -1}
-            src={frame.url}
+            src={sceneUrl(frame, scene)}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             style={{ width: width === 'auto' ? '100%' : width }}
@@ -89,6 +94,7 @@ export default function SessionPreviewPanel({
   busy = false,
   active,
   tabs,
+  onSceneDraft,
   onLocateSource,
   renderDiagnostics,
   repositoryChat,
@@ -100,6 +106,7 @@ export default function SessionPreviewPanel({
   active: boolean;
   tabs?: React.ReactNode;
   renderDiagnostics?: PreviewDiagnosticsRenderer;
+  onSceneDraft?: (text: string) => void;
   onLocateSource?: (request: InspectorSourceRequest) => void;
   repositoryChat?: {
     mount: (host: HTMLDivElement | null) => void;
@@ -121,6 +128,9 @@ export default function SessionPreviewPanel({
   const [incomingFrame, setIncoming] = useState<SessionFrame | null>(null);
   const shown = shownFrame?.sessionId === sessionId ? shownFrame : null;
   const scope = JSON.stringify([sessionId, selectedEntry]);
+  const [sceneOpen, setSceneOpen] = useState(false);
+  const [applied, setApplied] = useState<AppliedScene & { scope: string }>();
+  const scene = applied?.scope === scope ? applied : undefined;
   const width = 'auto';
   const phone = usePhonePreview(active && !!shown);
   const [chatOpen, setChatOpen] = useState(false);
@@ -150,8 +160,35 @@ export default function SessionPreviewPanel({
       building ||
       !!incoming ||
       (!!ready && ready.previewId !== shown?.preview.previewId));
+  const sceneButton = (
+    <button
+      type="button"
+      className="pp-scene-toggle"
+      aria-label="场景测试"
+      title="场景测试"
+      aria-expanded={sceneOpen}
+      disabled={!shown}
+      onClick={() => setSceneOpen((open) => !open)}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="17"
+        height="17"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M9 3h6M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3M7 14h10" />
+      </svg>
+      <span>场景测试</span>
+      {!!scene?.query && <i />}
+    </button>
+  );
   const inspector = usePreviewInspector(
-    `${sessionId}:${selectedEntry}:${shown?.url ?? ''}:${width}`,
+    `${sessionId}:${selectedEntry}:${shown?.url ?? ''}:${width}:${scene?.revision ?? 0}`,
     active,
     !shown || (loading && !waiting),
   );
@@ -188,7 +225,7 @@ export default function SessionPreviewPanel({
   }, [frameKey]);
 
   const handoff = usePreviewHandoff(
-    incoming?.url,
+    incoming ? sceneUrl(incoming, scene) : undefined,
     () => {
       if (!incoming || incoming !== latestFrame.current.incoming) return;
       frameFailures.current = 0;
@@ -268,6 +305,7 @@ export default function SessionPreviewPanel({
         value={selectedEntry || state.current?.entryPath || ''}
         onChange={(event) => {
           setError('');
+          setApplied(undefined);
           setEntryPath(event.target.value);
         }}
       >
@@ -322,6 +360,7 @@ export default function SessionPreviewPanel({
               刷新
             </Button>
             <PreviewInspectorButton inspector={inspector} renderDiagnostics={renderDiagnostics} />
+            {!phone.fullscreen && sceneButton}
             <PhonePreviewSettingsButton preview={phone} />
             <PhonePreviewButton preview={phone} />
           </div>
@@ -398,6 +437,28 @@ export default function SessionPreviewPanel({
           <PhonePreview
             preview={phone}
             settingsMode="popover"
+            scenePanel={
+              sceneOpen &&
+              shown && (
+                <PreviewScenes
+                  key={shown.preview.previewId}
+                  previewId={shown.preview.previewId}
+                  entryPath={shown.preview.entryPath}
+                  query={scene?.entryPath === shown.preview.entryPath ? scene.query : ''}
+                  frameRoot={phone.root}
+                  onClose={() => setSceneOpen(false)}
+                  onDraft={onSceneDraft}
+                  onApply={(query) =>
+                    setApplied({
+                      scope,
+                      entryPath: shown.preview.entryPath,
+                      query,
+                      revision: (scene?.revision ?? 0) + 1,
+                    })
+                  }
+                />
+              )
+            }
             onResetFrame={
               shown && ready?.previewId === shown.preview.previewId && !loading && !error
                 ? resetFrame
@@ -417,6 +478,7 @@ export default function SessionPreviewPanel({
                     </Button>
                   )}
                   {entrySelector}
+                  {sceneButton}
                   <PreviewInspectorToggle inspector={inspector} />
                 </>
               )
@@ -435,6 +497,7 @@ export default function SessionPreviewPanel({
             }
           >
             <SessionPreviewFrames
+              scene={scene}
               inspectorRef={inspector.frameRef}
               shown={shown}
               incoming={incoming}

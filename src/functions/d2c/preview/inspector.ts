@@ -2,7 +2,7 @@ import { injectEditRefresh } from './editRefresh';
 import { previewDiagnosticsScript } from './browserDiagnostics';
 import { previewDebuggerScript } from './debugger';
 
-/** 注入在预览页面内执行的只读点选器；不访问主站DOM、不请求接口、不修改生成源码。 */
+/** 注入预览点选器和单次场景点击桥，不访问主站 DOM、不修改生成源码。 */
 function installInspector() {
   if (window.parent === window) return;
   /** 预览由同源主站嵌入；使用浏览器地址，避免 HTTPS 网关后的内部 HTTP 地址导致握手失败。 */
@@ -128,18 +128,113 @@ function installInspector() {
     };
   }
 
+  /** 只计算当前视口内实际可点的区域，排除透明祖先、隐藏节点和遮挡。 */
+  function sceneVisible(node: HTMLElement) {
+    if (document.hidden || node.closest('[hidden],[aria-hidden="true" i]')) return false;
+    for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) === 0)
+        return false;
+    }
+    const rect = node.getBoundingClientRect();
+    const left = Math.max(rect.left, 0);
+    const top = Math.max(rect.top, 0);
+    const right = Math.min(rect.right, innerWidth);
+    const bottom = Math.min(rect.bottom, innerHeight);
+    if (right <= left || bottom <= top) return false;
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    return node.contains(hit);
+  }
+
+  /** 标签只参与精确比较，绝不拼接选择器。React 的非原生点击控件也可能只有 onclick 属性。 */
+  function clickScene(label: string) {
+    if (enabled) return 'inspecting';
+    let target: HTMLElement | undefined;
+    const disabled = ':disabled,[disabled],[aria-disabled="true" i],[inert]';
+    let foundDisabled = false;
+    for (const node of document.querySelectorAll('body *')) {
+      if (!(node instanceof HTMLElement)) continue;
+      if (
+        typeof node.onclick !== 'function' &&
+        !node.matches(
+          'button,a[href],summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"]',
+        )
+      )
+        continue;
+      if (node.getAttribute('aria-label')?.trim() !== label && node.innerText.trim() !== label)
+        continue;
+      // 可见的禁用项也参与重名判断，避免误点另一个同名控件。
+      if (node.closest(disabled)) foundDisabled = true;
+      if (!sceneVisible(node) || getComputedStyle(node).pointerEvents === 'none') continue;
+      if (target) return 'ambiguous';
+      target = node;
+    }
+    if (!target) return foundDisabled ? 'disabled' : 'unavailable';
+    if (target.closest(disabled)) return 'disabled';
+
+    // 仅放行当前文档的锚点。覆盖包裹控件的链接、表单外关联按钮和可转发点击的 label。
+    const link = target.closest('a');
+    const controls = 'form,label,input,select,textarea,[form],[formaction],[contenteditable]';
+    if (
+      target.closest(controls) ||
+      target.querySelector(controls + ',a,button') ||
+      (link &&
+        (link.matches('[target],[download],[ping]') ||
+          (link.hasAttribute('href') && !link.getAttribute('href')?.startsWith('#'))))
+    )
+      return 'blocked';
+    HTMLElement.prototype.click.call(target);
+    return 'clicked';
+  }
+
+  // 独立握手不改变审查频道。命令只能在同一文档中消费一次，过期或重载后失效。
+  let sceneChannel = '';
+  let sceneExpires = 0;
   /** 只接受主窗口、主站origin及固定消息形状，opaque iframe通过显式握手频道隔离实例。 */
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent || event.origin !== parentOrigin) return;
     const value = event.data;
     if (
       !value ||
-      value.type !== 'pixelprint:inspect-command' ||
       typeof value.channel !== 'string' ||
-      !/^[a-zA-Z0-9_-]{16,100}$/.test(value.channel) ||
-      typeof value.enabled !== 'boolean'
+      !/^[a-zA-Z0-9_-]{16,100}$/.test(value.channel)
     )
       return;
+    if (value.type === 'pixelprint:scene-prepare') {
+      if (!event.isTrusted || Object.keys(value).length !== 2) return;
+      sceneChannel = value.channel;
+      sceneExpires = Date.now() + 3000;
+      window.parent.postMessage(
+        { type: 'pixelprint:scene-ready', channel: sceneChannel },
+        parentOrigin,
+      );
+      return;
+    }
+    if (value.type === 'pixelprint:scene-click') {
+      if (
+        !event.isTrusted ||
+        value.channel !== sceneChannel ||
+        Date.now() >= sceneExpires ||
+        Object.keys(value).length !== 3 ||
+        typeof value.label !== 'string' ||
+        !value.label.trim() ||
+        value.label.length > 256
+      )
+        return;
+      sceneChannel = '';
+      let result = 'failed';
+      try {
+        result = clickScene(value.label.trim());
+      } catch {
+        // 不向主站返回页面异常、控件内容或其他任意字符串。
+      }
+      window.parent.postMessage(
+        { type: 'pixelprint:scene-result', channel: value.channel, result },
+        parentOrigin,
+      );
+      return;
+    }
+    if (value.type !== 'pixelprint:inspect-command' || typeof value.enabled !== 'boolean') return;
     if (channel !== value.channel || !value.enabled || value.clearSelection === true) pinned = null;
     channel = value.channel;
     enabled = value.enabled;

@@ -1,4 +1,5 @@
 import { previewLottie } from './lottie.mjs';
+import { previewEntryParams } from './entry-params.mjs';
 import { previewLinearGradient } from './linear-gradient.mjs';
 import { editRefresh } from './edit-refresh.mjs';
 import { reactRuntime } from './reactRuntime.mjs';
@@ -230,6 +231,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
         },
       },
       previewLottie(target),
+      previewEntryParams(target),
       previewLinearGradient(target),
       renderer,
       renderer && editRefresh(root, previousFiles, { target, entry, unit, rawBase }),

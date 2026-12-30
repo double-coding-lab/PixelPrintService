@@ -172,6 +172,7 @@ export function PhonePreviewButton({ preview }: { preview: PhonePreviewState }) 
 export default function PhonePreview({
   preview,
   children,
+  scenePanel,
   toolbarStart,
   sidebar,
   onResetFrame,
@@ -180,6 +181,7 @@ export default function PhonePreview({
 }: {
   preview: PhonePreviewState;
   children: ReactNode;
+  scenePanel?: ReactNode;
   toolbarStart?: ReactNode;
   sidebar?: ReactNode;
   onResetFrame?: () => void;
@@ -444,6 +446,7 @@ export default function PhonePreview({
             <PreviewLoading {...loading} />
           </div>
         )}
+        {scenePanel}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { previewLottie } from './container/lottie.mjs';
+import { previewEntryParams } from './container/entry-params.mjs';
 import { fileURLToPath } from 'node:url';
 import { statSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
@@ -23,6 +24,7 @@ export default defineConfig({
   base: './',
   plugins: [
     previewLottie(previewConfig.target),
+    previewEntryParams(previewConfig.target),
     createPreviewRnAssets(previewConfig.target, root, aliasRoot),
     rpx.plugin,
     react(),

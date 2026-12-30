@@ -221,7 +221,8 @@ export function missingPreviewFile(diagnostic: PreviewDiagnostic, snapshot: Prev
 }
 
 /** 同时排除 Vite 的 JS→TS 替代、目录入口及 RN web 入口；多候选时不猜解析优先级。 */
-function dependencyCandidates(candidate: string) {
+/** 按预览编译顺序列出模块候选路径。 */
+export function dependencyCandidates(candidate: string) {
   const extensions = ['.ts', '.tsx', '.js', '.jsx', '.json'];
   const scripts = ['.web.tsx', '.web.ts', '.web.jsx', '.web.js', ...extensions];
   return [

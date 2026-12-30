@@ -179,6 +179,7 @@ export default function FilesPanel({
       )}
       {error && <Alert type="error" showIcon title={error} className="feedback-alert" />}
       <SessionPreviewPanel
+        onSceneDraft={onLottieDraft}
         renderDiagnostics={(frame) => (
           <PreviewDiagnostics frame={frame} onAttach={onAttachDiagnostics} />
         )}

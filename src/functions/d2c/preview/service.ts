@@ -1,3 +1,4 @@
+import { discoverPreviewScenes } from './scenes';
 import { preferWebpInputs, type WebpLookup } from '../preview/webpInputs';
 import { automaticVersion, authorizeVersion } from '../version/galleryAccess';
 import { hydrateVersionFiles } from '../version/fileSnapshots';
@@ -17,7 +18,12 @@ import {
   type CachedPreviewFile,
   type PreviewArtifactRecord,
 } from './cache';
-import { sessionPreviewInput, validateSessionEntry, type PreviewSnapshotFile } from './session';
+import {
+  hydratePreviewSnapshot,
+  sessionPreviewInput,
+  validateSessionEntry,
+  type PreviewSnapshotFile,
+} from './session';
 import type { D2cPreview } from '@/models/D2cPreview';
 import type { D2cWorkspace } from '@/models/D2cWorkspace';
 import type { D2cFile } from '@/models/D2cFile';
@@ -1103,6 +1109,23 @@ export function createPreviewService(
         !(await cacheAvailable(row)) &&
         !!rebuild(row, 'recover');
       return { current: await visible(row), localRebuild };
+    },
+    /** 仅按用户显式请求解析当前会话的冻结预览，不申请新票据或触发编译。 */
+    async scenes(actor: string, previewId: string) {
+      requireIdentifier(actor);
+      const row = await find(previewId);
+      await authorize(actor, row);
+      if (!row.sessionId || row.status !== 'ready')
+        throw new SessionError(409, 'PREVIEW_NOT_READY', '会话预览尚未就绪');
+      const { entryPath, snapshot } = row.buildManifest as Manifest;
+      const scope = sha(JSON.stringify([actor, row.sessionId, entryPath]));
+      const scenes = await discoverPreviewScenes(
+        entryPath,
+        snapshot ?? [],
+        async (file) =>
+          (await hydratePreviewSnapshot(mysql, [file], `session:${row.sessionId}`))[0].content,
+      );
+      return { scope, ...scenes };
     },
     /** 作品链接持久复用；私有短票据保存摘要并绑定用户，读取时重新验证访问权。 */
     async ticket(userId: string, previewId: string) {
