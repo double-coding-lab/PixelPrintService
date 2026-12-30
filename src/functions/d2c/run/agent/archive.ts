@@ -1,3 +1,4 @@
+import { checkpointMaximumBytes } from '../../content/checkpointStore';
 import { maxReadCharacters } from './context';
 import { createHash } from 'node:crypto';
 import { emptyCheckpoint } from '@langchain/langgraph-checkpoint';
@@ -6,14 +7,21 @@ import type { D2cMySQLCheckpointSaver } from './checkpoint';
 
 export const archivePrefix = '/history/';
 const namespace = '__pixelprint_internal_history';
-const maxBytes = 8 * 1024 * 1024;
+const singleItemBytes = 8 * 1024 * 1024;
+
+/** 重建历史时完整快照和 SDK 会话原文可能跨多轮，由检查点存储按序列化后的实际大小分块和限额。 */
+function archiveLimit(path: string) {
+  return /^\/history\/(?:snapshot_[a-f0-9]{64}\.json|session_[a-zA-Z0-9_-]+\.md)$/.test(path)
+    ? checkpointMaximumBytes
+    : singleItemBytes;
+}
 
 /** 内部历史只写检查点表的独立 namespace；工具得到读取能力，不能改写或作为产物列出。 */
 export function createHistoryArchive(input: {
   checkpoint: Pick<D2cMySQLCheckpointSaver, 'config' | 'getTuple' | 'put'>;
   guard: () => Promise<void>;
 }) {
-  let failure: unknown;
+  let failure: Error | undefined;
   /** 允许 SDK 生成的历史文件和平台生成的工具归档，拒绝目录穿越与其他虚拟根。 */
   function location(path: string) {
     if (!/^\/history\/(?:tools\/)?[A-Za-z0-9_-]+\.(?:md|json)$/.test(path))
@@ -23,14 +31,14 @@ export function createHistoryArchive(input: {
   /** 每次操作检查取消和租约；存储失败锁住本轮后续摘要，SDK 的容错不能吞掉失败。 */
   async function operation<T>(action: () => Promise<T>): Promise<T> {
     await input.guard();
-    if (failure) throw new Error('DEEP_ARCHIVE_FAILED');
+    if (failure) throw failure;
     try {
       const result = await action();
       await input.guard();
       return result;
     } catch (error) {
-      failure = error;
-      throw new Error('DEEP_ARCHIVE_FAILED');
+      failure ??= new Error('DEEP_ARCHIVE_FAILED', { cause: error });
+      throw failure;
     }
   }
   /** hash 命中继续核对原路径，内部载荷也检查大小和正文类型。 */
@@ -43,7 +51,7 @@ export function createHistoryArchive(input: {
     if (
       file?.path !== path ||
       typeof file.content !== 'string' ||
-      Buffer.byteLength(file.content) > maxBytes
+      Buffer.byteLength(file.content) > archiveLimit(path)
     )
       throw new Error('DEEP_ARCHIVE_INVALID');
     return file.content;
@@ -52,7 +60,7 @@ export function createHistoryArchive(input: {
   async function save(path: string, content: string, createOnly = false) {
     return operation(async () => {
       const id = location(path);
-      if (Buffer.byteLength(content) > maxBytes) throw new Error('DEEP_ARCHIVE_LIMIT');
+      if (Buffer.byteLength(content) > archiveLimit(path)) throw new Error('DEEP_ARCHIVE_LIMIT');
       if (createOnly && (await load(path)) !== undefined) throw new Error('DEEP_ARCHIVE_EXISTS');
       const checkpoint = emptyCheckpoint();
       checkpoint.id = id;
@@ -82,38 +90,49 @@ export function createHistoryArchive(input: {
           };
     return new StateBackend({ state: { files } });
   }
+  /** SDK 会直接打印捕获的异常，原始 cause 仅供平台 assertHealthy 和脱敏诊断使用。 */
+  async function sdk<T>(result: Promise<T>): Promise<T> {
+    try {
+      return await result;
+    } catch (error) {
+      if (failure && error === failure) throw new Error('DEEP_ARCHIVE_FAILED');
+      throw error;
+    }
+  }
   const backend: BackendProtocolV2 = {
     ls: async () => ({ files: [], error: '内部历史按已知路径读取' }),
     glob: async () => ({ files: [], error: '内部历史按已知路径读取' }),
     grep: async () => ({ matches: [], error: '内部历史按已知路径读取' }),
     read: (path, offset, limit) =>
-      operation(async () => (await source(path)).read(path, offset, limit)),
-    readRaw: (path) => operation(async () => (await source(path)).readRaw(path)),
-    write: (path, content) => save(path, content, true),
+      sdk(operation(async () => (await source(path)).read(path, offset, limit))),
+    readRaw: (path) => sdk(operation(async () => (await source(path)).readRaw(path))),
+    write: (path, content) => sdk(save(path, content, true)),
     edit: async () => ({ error: '内部历史仅允许平台保存' }),
     delete: async () => ({ error: '内部历史仅允许平台保存' }),
     uploadFiles: async (files) => {
       const result = [];
       for (const [path, bytes] of files) {
         const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        await save(path, content);
+        await sdk(save(path, content));
         result.push({ path, error: null });
       }
       return result;
     },
     downloadFiles: (paths) =>
-      operation(async () => {
-        const result = [];
-        for (const path of paths) {
-          const content = await load(path);
-          result.push(
-            content === undefined
-              ? { path, content: null, error: 'file_not_found' as const }
-              : { path, content: new TextEncoder().encode(content), error: null },
-          );
-        }
-        return result;
-      }),
+      sdk(
+        operation(async () => {
+          const result = [];
+          for (const path of paths) {
+            const content = await load(path);
+            result.push(
+              content === undefined
+                ? { path, content: null, error: 'file_not_found' as const }
+                : { path, content: new TextEncoder().encode(content), error: null },
+            );
+          }
+          return result;
+        }),
+      ),
   };
   return {
     backend,
@@ -122,7 +141,7 @@ export function createHistoryArchive(input: {
     load: (path: string) => operation(() => load(path)),
     /** 中间件可能捕获后端异常；进入下一次模型请求前必须再次检查。 */
     assertHealthy() {
-      if (failure) throw new Error('DEEP_ARCHIVE_FAILED');
+      if (failure) throw failure;
     },
     /** 保持平台 read_file 的字符分页协议；目录不出现在用户文件列表。 */
     async readText(path: string, offset: number, length: number) {

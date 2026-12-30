@@ -3,6 +3,8 @@ import { APIConnectionTimeoutError, APIConnectionError } from 'openai';
 import assert from 'node:assert/strict';
 import { DatabaseError } from 'sequelize';
 import test from 'node:test';
+import { TextContentError } from '../src/functions/d2c/content/store';
+import { createHistoryArchive } from '../src/functions/d2c/run/agent/archive';
 import { deepGenerationFailure } from '../src/functions/d2c/run/agent/run';
 import {
   diagnoseRunFailure,
@@ -109,4 +111,58 @@ test('子模型故障不被子任务边界覆盖，SDK超时保留安全类型�
     ).code,
     'STORAGE_FAILED',
   );
+});
+
+test('普通工具结果仍限 8 MiB，归档失败保留具体诊断并阻止残缺历史进入模型', async () => {
+  const archive = createHistoryArchive({
+    checkpoint: {
+      config: () => ({}),
+      getTuple: async () => undefined,
+      put: async () => assert.fail('超限不可写入'),
+    },
+    guard: async () => {},
+  });
+  await assert.rejects(
+    archive.save('/history/tools/tool.json', 'a'.repeat(8 * 1024 * 1024 + 1)),
+    /DEEP_ARCHIVE_FAILED/,
+  );
+  assert.throws(
+    () => archive.assertHealthy(),
+    (error) => {
+      const failure = deepGenerationFailure(error, signal);
+      assert.equal(failure.code, 'STORAGE_FAILED');
+      assert.equal(diagnoseRunFailure(failure).diagnostics.frameworkCode, 'DEEP_ARCHIVE_LIMIT');
+      return true;
+    },
+  );
+});
+
+test('SDK 只能看到固定报错，平台可从首个归档失败定位存储原因', async () => {
+  const cause = new TextContentError('UPLOAD_FAILED');
+  Object.assign(cause, { cause: new Error('private detail') });
+  const archive = createHistoryArchive({
+    checkpoint: {
+      config: () => ({}),
+      getTuple: async () => undefined,
+      put: async () => {
+        throw cause;
+      },
+    },
+    guard: async () => {},
+  });
+  await assert.rejects(
+    async () => archive.backend.write('/history/session_abcd.md', '原文'),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, 'DEEP_ARCHIVE_FAILED');
+      assert.equal(error.cause, undefined);
+      return true;
+    },
+  );
+  await assert.rejects(archive.load('/history/summary.json'), (error) => {
+    const report = diagnoseRunFailure(deepGenerationFailure(error, signal));
+    assert.equal(report.diagnostics.contentCode, 'UPLOAD_FAILED');
+    assert.ok(!JSON.stringify(report).includes('private detail'));
+    return true;
+  });
 });

@@ -622,3 +622,64 @@ test('几十批旧失败在后续成功批次完成后释放，恢复摘要仍�
     ),
   );
 });
+
+/** 删除轮次后仅用保留的历史重建，真实摘要中间件必须能保存并回读两种大归档。 */
+test('重建超过 8 MiB 的历史后可继续生成并复用完整摘要回执', async (t) => {
+  const checkpoint = Object.assign(new MemorySaver(), {
+    config: (namespace = '', id?: string) => ({
+      configurable: { thread_id: 'rebuilt', checkpoint_ns: namespace, checkpoint_id: id },
+    }),
+  });
+  const open = () => createHistoryArchive({ checkpoint, guard: async () => {} });
+  const old = open();
+  await old.save('/history/session_old.md', '已删除的提问');
+  await checkpoint.deleteThread('rebuilt');
+  const archive = open();
+  assert.equal(await archive.load('/history/session_old.md'), undefined);
+  const writes = t.mock.method(archive.backend, 'write');
+  const { model, inputs } = summaryModel();
+  const current = new HumanMessage({ id: 'current', content: '继续修改按钮' });
+  const messages = [
+    new HumanMessage('保留页面交互'),
+    ...Array.from({ length: 32 }, (_, i) => new AIMessage('已确认约束。'.repeat(15000) + i)),
+    current,
+  ];
+  const original = JSON.stringify(messages.map((m) => m.toDict()));
+  const snapshot =
+    '/history/snapshot_' + createHash('sha256').update(original).digest('hex') + '.json';
+  assert.ok(Buffer.byteLength(original) > 8 * 1024 * 1024);
+  const middleware = createContextSummary({
+    archive,
+    model,
+    budget: 100000,
+    overhead: () => 2000,
+    signal: new AbortController().signal,
+    beforeRequest: async () => {},
+    recordUsage: () => {},
+    historicalSourceInputId: current.id,
+  });
+  let generated = false;
+  await middleware.wrapModelCall!(
+    {
+      model,
+      messages,
+      systemMessage: new SystemMessage('保留要求'),
+      tools: [],
+      state: {},
+    } as never,
+    (async (request: { messages: BaseMessage[] }) => {
+      generated = true;
+      assert.ok(request.messages.some((m) => m.text === current.text));
+      return new AIMessage('已完成');
+    }) as never,
+  );
+  assert.ok(generated && inputs.length > 0);
+  const rebuilt = open();
+  assert.ok((await rebuilt.load(snapshot)) === original);
+  assert.equal((await loadSummaryReceipt(rebuilt, messages))?.filePath, snapshot);
+  const markdown = writes.mock.calls.find(({ arguments: [path] }) => path.endsWith('.md'));
+  assert.ok(markdown);
+  const [path, content] = markdown.arguments;
+  assert.ok(Buffer.byteLength(content) > 8 * 1024 * 1024);
+  assert.ok((await rebuilt.load(path)) === content);
+});

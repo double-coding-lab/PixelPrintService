@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "DEEP_ARCHIVE_FAILED",
+    "DEEP_ARCHIVE_LIMIT",
+    "删除后长历史重建",
     "浏览器诊断工具",
     "建议点击",
     "read_browser_diagnostics",

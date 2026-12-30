@@ -1,6 +1,6 @@
 ---
 id: deep-agents-execution
-revision: 95
+revision: 96
 summary: "模型循环、检查点和过程数据回收、摘要、子Agent、预算和诊断、规则中心"
 primary: module
 confidence: inferred
@@ -44,7 +44,7 @@ confidence: inferred
 ## 检查点与历史归档占用
 
 - `d2c_agent_checkpoint.checkpointPayload/metadataPayload` 与 `d2c_agent_write.writePayload` 保留LONGBLOB兼容读取，合格大载荷可独立切换加密外置引用；模型属性分别为 `checkpoint/metadata/value`。图状态及中间写可能包含消息、工具结果或代码片段。
-- `run/agent/archive.ts` 将 `/history/` 原文及工具归档保存到检查点表的独立namespace，正文位于 `channel_values.archive.content`，单归档正文上限8MiB。上下文摘要减少模型输入时，完整历史仍保存在数据库，Token量与存储占用分别计量。
+- `run/agent/archive.ts` 将 `/history/` 正文存入独立检查点命名空间 `__pixelprint_internal_history`。按轮删除后，从保留的历史重建摘要。完整 JSON 快照 `snapshot_<sha256>.json` 和 SDK 会话原文 `session_*.md` 复用检查点文件分块，序列化后单条上限 128 MiB。普通工具归档和缓存仍限 8 MiB。归档失败阻断本轮摘要，服务端保留首个原因供脱敏诊断，SDK 日志只显示固定错误码。
 - `d2c_run.checkpoint` 保存文件修订与恢复控制等元数据。跨表占用以[存储字段说明](../stock-docs/d2c-workspace-foundation.md#数据库大字段与增长来源)为入口，单条最大字节、总字节和记录数分别核定，实际排名须查询目标库。
 
 ## 执行过程回收
