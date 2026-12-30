@@ -1,0 +1,29 @@
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_f084de538b079d::t_9eda1bd5f6d143 138
+.Knowledge/topics/d2c-preview-editing.md
+  s_f084de538b079d::t_b6fa38edbc36bb 3,231
+preview-template/container/build.mjs
+  s_f084de538b079d::t_dfd91b40c318bc 176,298-302
+preview-template/container/localAnimationImports.mjs
+  s_f084de538b079d::t_9b24fa711ac434 1-107
+preview-template/container/reactRuntime.mjs
+  s_f084de538b079d::t_f13d6fdab15e96 1-6,50,52-53,58-63,74-77,102,179-180,189,196,198-204,207
+preview-template/test/local-animation-preview.test.mjs
+  s_f084de538b079d::t_29b509d98569e6 1-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "7c6c26e0cc651c5ca3e3cbce468075a6c726de41",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
