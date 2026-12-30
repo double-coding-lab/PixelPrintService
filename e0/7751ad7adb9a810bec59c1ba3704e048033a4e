@@ -1,0 +1,71 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_e7d434e64e7a76 2-3
+.Knowledge/index.md
+  s_cf05011a651109::t_73bf3eed9cf3c9 46,48
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_cf05011a651109::t_b6b00846b3f180 6-7
+.Knowledge/matchers/m-d2c-workspace-foundation.json
+  s_cf05011a651109::t_2e1cfaf36250aa 6-7
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_cf05011a651109::t_db08c0d1537152 5-6
+.Knowledge/stock-docs/d2c-workspace-foundation.md
+  s_cf05011a651109::t_ccbb6ebe77265a 233-234
+.Knowledge/topics/d2c-preview-editing.md
+  s_e16f52fd1de115::t_e36ed9e61b6499 3,39-44
+.Knowledge/topics/d2c-workspace-foundation.md
+  s_e16f52fd1de115::t_fe14854d0a4837 3,287-292
+src/functions/d2c/preview/runtime.ts
+  s_cf05011a651109::t_b05b5ec3d29e73 159,185-186,213-221
+src/functions/d2c/repository/git.ts
+  s_cf05011a651109::t_26beb2ca1bf305 220,304,320-321
+src/functions/d2c/repository/routes.ts
+  s_cf05011a651109::t_5ede35f9000db5 50,80,99,117,216,234-241
+src/functions/d2c/repository/snapshot.ts
+  s_e16f52fd1de115::t_1c6ce8b4eedbb4 2,57,69,74-79,96-97
+src/functions/d2c/session/service.ts
+  s_cf05011a651109::t_efc8edf1f16635 291-301
+src/models/D2cSession.ts
+  s_cf05011a651109::t_f804ec4fcf0098 30-31
+test/helpers/sessionStore.ts
+  s_e16f52fd1de115::t_8f35c7ed85f042 100-101,339-340
+test/previewLocalRecovery.test.ts
+  s_cf05011a651109::t_d9bf719f74f36a 2,111-139
+test/publicPreview.test.ts
+  s_cf05011a651109::t_55c035bb324331 344,348,385-394
+test/repositorySession.test.ts
+  s_cf05011a651109::t_29517f4eaedfa0 84,91-94
+test/repositorySnapshot.test.ts
+  s_e16f52fd1de115::t_acfd262b416e53 8,84-85,176-206
+test/sessionPreviewLoadingBrowser.test.ts
+  s_cf05011a651109::t_d666858015eb7c 82,118,135-142,285-295
+web/src/workspace/Repository.tsx
+  s_cf05011a651109::t_3f781b52d23c2a 165-168
+web/src/workspace/SessionPreviewPanel.tsx
+  s_cf05011a651109::t_dd86848966d6ed 240-245,285-289
+web/src/workspace/previewRecovery.ts
+  s_cf05011a651109::t_42f8d1d46d5b34 36,39-40,62-63,66-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "e07751ad7adb9a810bec59c1ba3704e048033a4e",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
