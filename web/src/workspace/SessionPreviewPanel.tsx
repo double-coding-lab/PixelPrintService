@@ -64,7 +64,9 @@ export function SessionPreviewFrames({
         .map((frame) => (
           <iframe
             key={
-              frame.url + ':' + (frame.preview.entryPath === scene?.entryPath ? scene.revision : 0)
+              frame.url +
+              ':' +
+              (scene && frame.preview.entryPath === scene.entryPath ? scene.revision : 0)
             }
             ref={frame.url === shown?.url ? inspectorRef : incomingRef}
             title={frame.url === shown?.url ? '当前会话浏览器预览' : '正在加载新版预览'}
@@ -160,6 +162,7 @@ export default function SessionPreviewPanel({
       building ||
       !!incoming ||
       (!!ready && ready.previewId !== shown?.preview.previewId));
+  const [awaitingPick, setAwaitingPick] = useState(false);
   const sceneButton = (
     <button
       type="button"
@@ -168,7 +171,10 @@ export default function SessionPreviewPanel({
       title="场景测试"
       aria-expanded={sceneOpen}
       disabled={!shown}
-      onClick={() => setSceneOpen((open) => !open)}
+      onClick={() => {
+        if (inspector.enabled) inspector.toggle();
+        setSceneOpen((open) => !open);
+      }}
     >
       <svg
         viewBox="0 0 24 24"
@@ -193,6 +199,10 @@ export default function SessionPreviewPanel({
     !shown || (loading && !waiting),
   );
 
+  // 首次点选先预留审查宽度，关闭浮窗后保留连续点选能力。
+  useEffect(() => {
+    if (!inspector.enabled || inspector.mode === 'pinned') setAwaitingPick(false);
+  }, [inspector.enabled, inspector.mode]);
   useEffect(() => {
     const watch = watchSessionPreview({
       sessionId,
@@ -369,7 +379,17 @@ export default function SessionPreviewPanel({
             >
               刷新
             </Button>
-            <PreviewInspectorButton inspector={inspector} renderDiagnostics={renderDiagnostics} />
+            <PreviewInspectorButton
+              inspector={{
+                ...inspector,
+                toggle: () => {
+                  setSceneOpen(false);
+                  setAwaitingPick(!inspector.enabled);
+                  inspector.toggle();
+                },
+              }}
+              renderDiagnostics={renderDiagnostics}
+            />
             {!phone.fullscreen && sceneButton}
             <PhonePreviewSettingsButton preview={phone} />
             <PhonePreviewButton preview={phone} />
@@ -446,6 +466,7 @@ export default function SessionPreviewPanel({
           />
           <PhonePreview
             preview={phone}
+            inspecting={inspector.enabled && (awaitingPick || inspector.mode === 'pinned')}
             settingsMode="popover"
             scenePanel={
               sceneOpen &&
@@ -454,7 +475,7 @@ export default function SessionPreviewPanel({
                   key={shown.preview.previewId}
                   previewId={shown.preview.previewId}
                   entryPath={shown.preview.entryPath}
-                  query={scene?.entryPath === shown.preview.entryPath ? scene.query : ''}
+                  query={scene && scene.entryPath === shown.preview.entryPath ? scene.query : ''}
                   frameRoot={phone.root}
                   onClose={() => setSceneOpen(false)}
                   onDraft={onSceneDraft}

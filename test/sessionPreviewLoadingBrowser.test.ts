@@ -31,6 +31,7 @@ test(
         contents: `
       import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
       import SessionPreviewPanel from './web/src/workspace/SessionPreviewPanel';
+      import {PreviewSpaceContext,usePreviewSplit} from './web/src/workspace/previewSplit';
       import ConversationView from './web/src/workspace/ConversationView';
       import './web/src/workspace/previewInspector.css';
       import './web/src/workspace/phonePreview.css';import './web/src/workspace/sessionFeedback.css';
@@ -39,10 +40,11 @@ test(
       function Fixture(){
         const[host,mount]=React.useState(null);
         const[text,setText]=React.useState('草稿');
-        return <><ConversationView previewHost={host} focused={false} onFocusChange={()=>{}} onLayoutChange={()=>{}}>
+        const split=usePreviewSplit('source',18);
+        return <PreviewSpaceContext.Provider value={split.report}><div ref={split.ref} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) '+(split.pixels??540)+'px'}}><ConversationView previewHost={host} focused={false} onFocusChange={()=>{}} onLayoutChange={()=>{}}>
           <textarea aria-label="对话草稿" value={text} onChange={e=>setText(e.target.value)}/>
-        </ConversationView><SessionPreviewPanel repositoryChat={{mount,reference:selector=>{setText(selector);return true}}} sessionId="source" active busy={revision===7}
-        files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/></>}
+        </ConversationView><div style={{minWidth:0}} id="preview-column"><SessionPreviewPanel repositoryChat={{mount,reference:selector=>{setText(selector);return true}}} sessionId="source" active busy={revision===7}
+        files={[{fileId:'app',path:'App.tsx',kind:'source',revision,size:1}]} previewRevision={notice}/></div></div></PreviewSpaceContext.Provider>}
       function render(){flushSync(()=>root.render(<Fixture/>))}
       render();`,
       },
@@ -106,7 +108,9 @@ test(
         return route.abort();
       }
       let value: unknown;
-      if (url.pathname.endsWith('/ticket')) {
+      if (url.pathname.endsWith('/scenes')) {
+        value = { scope: 'source', groups: [], actions: [] };
+      } else if (url.pathname.endsWith('/ticket')) {
         const previewId = url.pathname.split('/').at(-2);
         if (previewId === 'p6' && ++ticketAttempts === 1) {
           await route.fulfill({
@@ -185,6 +189,20 @@ test(
     assert.equal(posts, 1, '通知只读，不重复构建');
 
     const originalFrame = await page.locator('iframe').elementHandle();
+    const width = () =>
+      page.locator('#preview-column').evaluate((el: HTMLElement) => el.clientWidth);
+    const normal = await width();
+    assert.ok(normal >= 404 && normal < 500);
+    await page.getByRole('button', { name: '场景测试', exact: true }).click();
+    assert.ok((await width()) >= normal + 240);
+    await page.getByRole('button', { name: '关闭场景测试', exact: true }).click();
+    assert.equal(await width(), normal);
+    await page.getByRole('button', { name: '审查元素' }).click();
+    assert.ok((await width()) >= normal + 240);
+    await page.frameLocator('iframe').locator('h1').click();
+    await page.getByRole('button', { name: '关闭审查浮窗' }).click({ timeout: 5000 });
+    assert.equal(await width(), normal);
+    await page.getByRole('button', { name: '退出审查' }).click();
     await page.getByRole('button', { name: '全屏预览' }).click();
     const full = page.getByRole('dialog', { name: '全屏手机预览' });
     await full.getByRole('button', { name: '对话', exact: true }).click();

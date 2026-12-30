@@ -1,3 +1,4 @@
+import { PreviewSpaceContext, usePreviewSplit } from './previewSplit';
 import { BrowserAdvice } from './BrowserAdvice';
 import { hasDesignLink, repositoryRequest, type RepositoryMode } from './repositoryRequest';
 import { useModelChoice, ModelChoice } from './ModelChoice';
@@ -257,25 +258,7 @@ export default function SessionPanel({
   const [focused, setFocused] = useState(false);
   const [repositoryMode, setRepositoryMode] = useState<RepositoryMode>('modify');
   const restoring = !!session?.repository && repositoryMode !== 'modify';
-  const [conversationWidth, setConversationWidth] = useState(() => {
-    try {
-      const width = Number(localStorage.getItem('pixelprint:conversation-width'));
-      if (Number.isInteger(width) && width >= 30 && width <= 75) return width;
-    } catch {
-      // 浏览器禁用存储时仅保留本页布局。
-    }
-    return 55;
-  });
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('pixelprint:conversation-width', String(conversationWidth));
-      } catch {
-        /* 当前浏览器没有持久化权限。 */
-      }
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [conversationWidth]);
+  const split = usePreviewSplit(sessionId, 18);
   const pending = useRef<{
     content: string;
     attachmentIds?: string[];
@@ -936,11 +919,13 @@ export default function SessionPanel({
       </div>
       {error && <Alert type="error" showIcon title={error.message} className="feedback-alert" />}
       <div
+        ref={split.ref}
         className={`session-content${session ? ' resizable-content' : ''}${focused ? ' conversation-focused' : ''}`}
         style={
           {
-            '--conversation-left': `${conversationWidth}fr`,
-            '--conversation-right': `${100 - conversationWidth}fr`,
+            '--conversation-left': split.pixels === undefined ? `${split.percent}fr` : '1fr',
+            '--conversation-right':
+              split.pixels === undefined ? `${100 - split.percent}fr` : `${split.pixels}px`,
           } as CSSProperties
         }
       >
@@ -1342,9 +1327,14 @@ export default function SessionPanel({
         </ConversationView>
         {session && (
           <ConversationDivider
-            value={conversationWidth}
+            value={split.percent}
+            maximum={split.maximum}
+            onReset={() => {
+              split.reset();
+              followLayout();
+            }}
             onChange={(value) => {
-              setConversationWidth(value);
+              split.change(value);
               followLayout();
             }}
           />
@@ -1372,74 +1362,76 @@ export default function SessionPanel({
                   ?.data.detail
               }
             >
-              <FilesPanel
-                onLottieImported={() => setPreviewRevision((v) => v + 1)}
-                onLottieDraft={
-                  !waiting && !sending && !controlling && !queue.pending
-                    ? (instruction) => {
-                        const next = [prompt, instruction].filter(Boolean).join('\n\n');
-                        if (new TextEncoder().encode(next).length > 65536) {
-                          throw new Error('加入使用位置后将超过 64 KiB，请先缩短对话草稿。');
+              <PreviewSpaceContext.Provider value={split.report}>
+                <FilesPanel
+                  onLottieImported={() => setPreviewRevision((v) => v + 1)}
+                  onLottieDraft={
+                    !waiting && !sending && !controlling && !queue.pending
+                      ? (instruction) => {
+                          const next = [prompt, instruction].filter(Boolean).join('\n\n');
+                          if (new TextEncoder().encode(next).length > 65536) {
+                            throw new Error('加入使用位置后将超过 64 KiB，请先缩短对话草稿。');
+                          }
+                          setPrompt(next);
                         }
-                        setPrompt(next);
-                      }
-                    : undefined
-                }
-                onAttachDiagnostics={
-                  !waiting && !sending && !controlling && !queue.pending
-                    ? (report) => {
-                        const next = [prompt, report].filter(Boolean).join('\n\n');
-                        if (new TextEncoder().encode(next).length > 65536) {
-                          setSendError({ message: '加入诊断后将超过 64 KiB，请先缩短草稿。' });
-                          return;
+                      : undefined
+                  }
+                  onAttachDiagnostics={
+                    !waiting && !sending && !controlling && !queue.pending
+                      ? (report) => {
+                          const next = [prompt, report].filter(Boolean).join('\n\n');
+                          if (new TextEncoder().encode(next).length > 65536) {
+                            setSendError({ message: '加入诊断后将超过 64 KiB，请先缩短草稿。' });
+                            return;
+                          }
+                          setPrompt(next);
+                          setSendError(undefined);
+                          requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
                         }
-                        setPrompt(next);
-                        setSendError(undefined);
-                        requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
-                      }
-                    : undefined
-                }
-                repository={session.repository}
-                repositoryChat={
-                  session.repository
-                    ? {
-                        mount: setPreviewHost,
-                        reference:
-                          !waiting && !sending
-                            ? (selector: string) => {
-                                const text =
-                                  prompt +
-                                  (prompt ? '\n' : '') +
-                                  '预览元素 ' +
-                                  JSON.stringify(selector) +
-                                  ' ';
-                                if (text.length > 65536) return false;
-                                setPrompt(text);
-                                requestAnimationFrame(() =>
-                                  composer.current?.focus({ cursor: 'end' }),
-                                );
-                                return true;
-                              }
-                            : undefined,
-                      }
-                    : undefined
-                }
-                onReference={
-                  session.repository && !waiting && !sending
-                    ? (path) => {
-                        setPrompt(prompt + (prompt ? ' ' : '') + '@' + path + ' ');
-                        requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
-                      }
-                    : undefined
-                }
-                key={sessionId}
-                sessionId={sessionId}
-                refresh={fileRefresh}
-                versionRefresh={versionRefresh}
-                previewRevision={previewRevision}
-                validationState={!session.activeRunId ? session.validationState : null}
-                busy={!!session.activeRunId && session.activeRunStatus !== 'interrupted'}
-              />
+                      : undefined
+                  }
+                  repository={session.repository}
+                  repositoryChat={
+                    session.repository
+                      ? {
+                          mount: setPreviewHost,
+                          reference:
+                            !waiting && !sending
+                              ? (selector: string) => {
+                                  const text =
+                                    prompt +
+                                    (prompt ? '\n' : '') +
+                                    '预览元素 ' +
+                                    JSON.stringify(selector) +
+                                    ' ';
+                                  if (text.length > 65536) return false;
+                                  setPrompt(text);
+                                  requestAnimationFrame(() =>
+                                    composer.current?.focus({ cursor: 'end' }),
+                                  );
+                                  return true;
+                                }
+                              : undefined,
+                        }
+                      : undefined
+                  }
+                  onReference={
+                    session.repository && !waiting && !sending
+                      ? (path) => {
+                          setPrompt(prompt + (prompt ? ' ' : '') + '@' + path + ' ');
+                          requestAnimationFrame(() => composer.current?.focus({ cursor: 'end' }));
+                        }
+                      : undefined
+                  }
+                  key={sessionId}
+                  sessionId={sessionId}
+                  refresh={fileRefresh}
+                  versionRefresh={versionRefresh}
+                  previewRevision={previewRevision}
+                  validationState={!session.activeRunId ? session.validationState : null}
+                  busy={!!session.activeRunId && session.activeRunStatus !== 'interrupted'}
+                />
+              </PreviewSpaceContext.Provider>
             </BrowserAdvice.Provider>
           </SessionBranchContext.Provider>
         )}

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "预览自适应分栏",
     "会话预览授权",
     "预览链接失效",
     "场景测试",

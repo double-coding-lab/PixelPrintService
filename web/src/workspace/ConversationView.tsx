@@ -176,9 +176,13 @@ export default function ConversationView({
 /** 鼠标/触摸拖动或方向键调整双栏比例；指针捕获只在本元素生命周期内生效。 */
 export function ConversationDivider({
   value,
+  maximum = 75,
+  onReset,
   onChange,
 }: {
   value: number;
+  maximum?: number;
+  onReset?: () => void;
   onChange: (value: number) => void;
 }) {
   return (
@@ -189,11 +193,11 @@ export function ConversationDivider({
       aria-label="调整对话与产物宽度"
       aria-orientation="vertical"
       aria-valuemin={30}
-      aria-valuemax={75}
+      aria-valuemax={maximum}
       aria-valuenow={value}
       aria-valuetext={`对话区域 ${value}%`}
       title="拖动调整宽度，方向键微调，双击复原"
-      onDoubleClick={() => onChange(55)}
+      onDoubleClick={onReset ?? (() => onChange(55))}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -208,7 +212,7 @@ export function ConversationDivider({
             clampViewValue(
               Math.round(((event.clientX - bounds.left) / bounds.width) * 100),
               30,
-              75,
+              maximum,
             ),
           );
       }}
@@ -224,10 +228,10 @@ export function ConversationDivider({
             event.key === 'Home'
               ? 30
               : event.key === 'End'
-                ? 75
+                ? maximum
                 : value + (event.key === 'ArrowRight' ? 2 : -2),
             30,
-            75,
+            maximum,
           ),
         );
       }}

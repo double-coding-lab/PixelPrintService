@@ -11,7 +11,7 @@ export function sceneUrl(
   frame: { url: string; preview: { entryPath: string } },
   scene?: AppliedScene,
 ) {
-  return scene?.entryPath === frame.preview.entryPath && scene.query
+  return scene && scene.entryPath === frame.preview.entryPath && scene.query
     ? frame.url + '?' + scene.query
     : frame.url;
 }

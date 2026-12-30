@@ -1,3 +1,4 @@
+import { usePreviewSpace } from './previewSplit';
 import PandaLoading from '../components/PandaLoading';
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -173,6 +174,7 @@ export default function PhonePreview({
   preview,
   children,
   scenePanel,
+  inspecting = false,
   toolbarStart,
   sidebar,
   onResetFrame,
@@ -182,6 +184,7 @@ export default function PhonePreview({
   preview: PhonePreviewState;
   children: ReactNode;
   scenePanel?: ReactNode;
+  inspecting?: boolean;
   toolbarStart?: ReactNode;
   sidebar?: ReactNode;
   onResetFrame?: () => void;
@@ -229,6 +232,11 @@ export default function PhonePreview({
   const { scale } = layout;
   const width = rotated ? layout.height : layout.width;
   const height = rotated ? layout.width : layout.height;
+  usePreviewSpace(
+    preview.available && !preview.fullscreen,
+    preset === 'responsive' ? null : width * (zoom === 'fit' ? 1 : zoom),
+    inspecting || !!scenePanel,
+  );
   const fittedScale = zoom === 'fit' ? scale : layoutAt('fit').scale;
   const floatingSettings = settingsMode === 'popover' && !preview.fullscreen;
   useEffect(() => {
