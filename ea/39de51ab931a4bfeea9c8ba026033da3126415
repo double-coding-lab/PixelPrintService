@@ -1,0 +1,19 @@
+.Knowledge/.last-sync.json
+  s_f084de538b079d::t_629bcf1684cbcb 2-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "ea39de51ab931a4bfeea9c8ba026033da3126415",
+  "prompts": {},
+  "sessions": {
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
