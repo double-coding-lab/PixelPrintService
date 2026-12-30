@@ -1,3 +1,4 @@
+import frontendErrorRoutes from './frontendErrors';
 import ruleRoutes from './rules/routes';
 import { installContentStorage } from './content/install';
 import sharingRoutes from './sharing/routes';
@@ -18,6 +19,7 @@ export default async function d2cRoutes(
 ) {
   /** 本模块及下属接口统一要求用户登录。 */
   registerAuthGuard(app);
+  app.register(frontendErrorRoutes);
   installContentStorage(app);
   /** 团队及成员管理沿用当前用户登录，权限在服务端复查。 */
   app.register(teamRoutes);

@@ -347,3 +347,18 @@ test(
     );
   },
 );
+
+test('工作台 HTML 不缓存，版本切换后失效的静态资源返回 404，不能回退 HTML', async (t) => {
+  const { app } = await makeApp(t);
+  for (const url of ['/workbench', '/?workspace=w', '/index.html', '/workbench/w/sessions/s']) {
+    const response = await app.inject(url);
+    assert.equal(response.headers['cache-control'], 'no-store', url);
+    assert.equal(response.body, spa);
+  }
+  for (const url of ['/assets/index-old.js?x=y', '/assets/index-old.css']) {
+    const response = await app.inject(url);
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.doesNotMatch(response.body, /<html/i);
+  }
+});

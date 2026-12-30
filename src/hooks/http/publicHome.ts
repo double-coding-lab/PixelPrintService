@@ -36,13 +36,27 @@ export async function registerPublicHome(app: FastifyInstance, root: string): Pr
         }
       },
     },
-    async (_request, reply) => reply.sendFile('index.html'),
+    async (_request, reply) => reply.header('Cache-Control', 'no-store').sendFile('index.html'),
   );
-  await app.register(fastifyStatic, { root, prefix: '/', wildcard: true });
+  await app.register(fastifyStatic, {
+    root,
+    prefix: '/',
+    wildcard: true,
+    setHeaders(response, file) {
+      if (path.basename(file) === 'index.html') response.header('Cache-Control', 'no-store');
+    },
+  });
   app.setNotFoundHandler((request, reply) => {
     const pathname = request.url.split('?')[0];
+    if (pathname.startsWith('/assets/')) {
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .code(404)
+        .send({ error: 'Asset not found' });
+    }
     if (/^\/(?:api|auth|files|H5_Preview|RN_Preview)(?:\/|$)/.test(pathname))
       return reply.code(404).send({ error: 'Not found' });
-    return reply.sendFile('index.html');
+    return reply.header('Cache-Control', 'no-store').sendFile('index.html');
   });
 }

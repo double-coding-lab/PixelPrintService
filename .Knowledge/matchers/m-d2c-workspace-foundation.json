@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "白屏",
+    "前端异常上报",
+    "PixelPrint.FrontendError",
     "远端刷新",
     "仓库切换分支",
     "用量趋势",

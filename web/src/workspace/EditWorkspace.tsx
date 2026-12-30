@@ -1,3 +1,4 @@
+import PageBoundary from '../components/PageBoundary';
 import { updateEditFrame } from './editRefresh';
 import { usePreviewHandoff } from './previewRecovery';
 import PandaLoading from '../components/PandaLoading';
@@ -633,23 +634,43 @@ export function EditWorkspaceSurface({
           </aside>
           <section className="edit-workspace-editor" aria-label="副本源码编辑">
             {selected ? (
-              <Suspense
+              <PageBoundary
+                scope="editor"
                 fallback={
-                  <p className="edit-workspace-empty">
-                    <PandaLoading size={64} /> 正在加载编辑器…
-                  </p>
+                  <textarea
+                    aria-label="简易源码编辑器"
+                    value={selected.content}
+                    readOnly={readOnly}
+                    onChange={(event) => controller.changeFile(selected.path, event.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      minHeight: 240,
+                      resize: 'none',
+                      fontFamily: 'monospace',
+                      padding: 12,
+                    }}
+                  />
                 }
               >
-                <CodeEditor
-                  scope={`${sessionId}-${copy.editId}`}
-                  files={editable}
-                  path={selected.path}
-                  reveal={reveal}
-                  readOnly={readOnly}
-                  onChange={(path, value) => controller.changeFile(path, value)}
-                  onSave={() => void controller.save()}
-                />
-              </Suspense>
+                <Suspense
+                  fallback={
+                    <p className="edit-workspace-empty">
+                      <PandaLoading size={64} /> 正在加载编辑器…
+                    </p>
+                  }
+                >
+                  <CodeEditor
+                    scope={`${sessionId}-${copy.editId}`}
+                    files={editable}
+                    path={selected.path}
+                    reveal={reveal}
+                    readOnly={readOnly}
+                    onChange={(path, value) => controller.changeFile(path, value)}
+                    onSave={() => void controller.save()}
+                  />
+                </Suspense>
+              </PageBoundary>
             ) : (
               <p className="edit-workspace-empty">没有可编辑的源文件</p>
             )}

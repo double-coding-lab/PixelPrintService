@@ -1,3 +1,4 @@
+import PageBoundary from '../components/PageBoundary';
 import { lottieArchiveLink } from '../../../src/shared/lottieModule';
 import PandaLoading from '../components/PandaLoading';
 import { useDisplayImage } from './displayImage';
@@ -105,9 +106,15 @@ export default function FilePreview({
           </p>
         )}
         {file && (
-          <Suspense fallback={<FileContent content={file.content} />}>
-            <CodePreview content={file.content} path={current?.path ?? file.path} />
-          </Suspense>
+          <PageBoundary
+            scope="file"
+            resetKey={fileId}
+            fallback={<FileContent content={file.content} />}
+          >
+            <Suspense fallback={<FileContent content={file.content} />}>
+              <CodePreview content={file.content} path={current?.path ?? file.path} />
+            </Suspense>
+          </PageBoundary>
         )}
         {image && (
           <div className="image-preview-canvas">

@@ -12,6 +12,7 @@ import CommunityPanel from './workspace/CommunityPanel';
 import './components/fileTypeIcon.css';
 import './workspace/editorSearch.css';
 import './workspace/editableFileTree.css';
+import PageBoundary from './components/PageBoundary';
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App as AntApp, ConfigProvider } from 'antd';
@@ -316,82 +317,89 @@ function App() {
             </div>
           </header>
           <div className="app-layout">
-            {works.active ? (
-              works.view === 'rules' ? (
-                <RuleCenter
-                  query={works.query}
-                  navigate={(query, replace) =>
-                    void navigation.current?.navigate({ view: 'rules', query }, replace)
-                  }
-                />
-              ) : works.view === 'plaza' || works.view === 'my-works' ? (
-                <div className="plaza-layout">
-                  <CommunityPanel
-                    key={works.view}
-                    kind={works.view}
-                    plazaScope={plazaScope}
-                    onScopeChange={setPlazaScope}
-                    onKindChange={(kind) => void openWorks('', kind)}
-                    navigationDisabled={busy}
-                    resourceId={works.resourceId}
-                    onDirty={setDirty}
-                    onBusy={changeBusy}
-                    onSelect={(value) => void openWorks('', works.view, value)}
-                    onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
-                    onDeleted={
-                      works.view === 'my-works'
-                        ? () => void navigation.current?.navigate({ view: 'my-works' }, true, true)
-                        : undefined
+            <PageBoundary scope="workspace" resetKey={JSON.stringify([works, selection])}>
+              {works.active ? (
+                works.view === 'rules' ? (
+                  <RuleCenter
+                    query={works.query}
+                    navigate={(query, replace) =>
+                      void navigation.current?.navigate({ view: 'rules', query }, replace)
                     }
                   />
-                </div>
+                ) : works.view === 'plaza' || works.view === 'my-works' ? (
+                  <div className="plaza-layout">
+                    <CommunityPanel
+                      key={works.view}
+                      kind={works.view}
+                      plazaScope={plazaScope}
+                      onScopeChange={setPlazaScope}
+                      onKindChange={(kind) => void openWorks('', kind)}
+                      navigationDisabled={busy}
+                      resourceId={works.resourceId}
+                      onDirty={setDirty}
+                      onBusy={changeBusy}
+                      onSelect={(value) => void openWorks('', works.view, value)}
+                      onOpenSession={(workspaceId, sessionId) =>
+                        void select(workspaceId, sessionId)
+                      }
+                      onDeleted={
+                        works.view === 'my-works'
+                          ? () =>
+                              void navigation.current?.navigate({ view: 'my-works' }, true, true)
+                          : undefined
+                      }
+                    />
+                  </div>
+                ) : (
+                  <div className="library-layout">
+                    <WorksPanel
+                      versionId={works.versionId}
+                      onSelect={(value) => void openWorks(value)}
+                      onOpenSession={(workspaceId, sessionId) =>
+                        void select(workspaceId, sessionId)
+                      }
+                    />
+                  </div>
+                )
               ) : (
-                <div className="library-layout">
-                  <WorksPanel
-                    versionId={works.versionId}
-                    onSelect={(value) => void openWorks(value)}
-                    onOpenSession={(workspaceId, sessionId) => void select(workspaceId, sessionId)}
-                  />
-                </div>
-              )
-            ) : (
-              <SessionMigrationNavigation.Provider
-                value={{
-                  prepare: prepareSessionMigration,
-                  follow: (session) =>
-                    setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId }),
-                  complete: (session) => {
-                    void navigation.current?.navigate(
-                      {
-                        view: 'workbench',
-                        workspaceId: session.workspaceId,
-                        sessionId: session.sessionId,
-                      },
-                      true,
-                      true,
-                    );
-                  },
-                }}
-              >
-                <WorkspacePanel
-                  key={selection.workspaceId}
-                  initialCreate={createIn === selection.workspaceId}
-                  workspaceId={selection.workspaceId}
-                  sessionId={selection.sessionId}
-                  onSelect={(sessionId, replace) =>
-                    select(selection.workspaceId, sessionId, replace)
-                  }
-                  onOpenSession={select}
-                  onBack={() => void select('')}
-                  onDirty={setDirty}
-                  onBusy={changeBusy}
-                  blocked={busy}
-                  onDeleted={(sessionId) => {
-                    if (selection.sessionId === sessionId) navigate(selection.workspaceId);
+                <SessionMigrationNavigation.Provider
+                  value={{
+                    prepare: prepareSessionMigration,
+                    follow: (session) =>
+                      setRelocatedSession({ session, fromWorkspaceId: selection.workspaceId }),
+                    complete: (session) => {
+                      void navigation.current?.navigate(
+                        {
+                          view: 'workbench',
+                          workspaceId: session.workspaceId,
+                          sessionId: session.sessionId,
+                        },
+                        true,
+                        true,
+                      );
+                    },
                   }}
-                />
-              </SessionMigrationNavigation.Provider>
-            )}
+                >
+                  <WorkspacePanel
+                    key={selection.workspaceId}
+                    initialCreate={createIn === selection.workspaceId}
+                    workspaceId={selection.workspaceId}
+                    sessionId={selection.sessionId}
+                    onSelect={(sessionId, replace) =>
+                      select(selection.workspaceId, sessionId, replace)
+                    }
+                    onOpenSession={select}
+                    onBack={() => void select('')}
+                    onDirty={setDirty}
+                    onBusy={changeBusy}
+                    blocked={busy}
+                    onDeleted={(sessionId) => {
+                      if (selection.sessionId === sessionId) navigate(selection.workspaceId);
+                    }}
+                  />
+                </SessionMigrationNavigation.Provider>
+              )}
+            </PageBoundary>
           </div>
         </div>
       )}
@@ -399,64 +407,70 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
+createRoot(document.getElementById('root')!, {
+  onRecoverableError(error, info) {
+    window.pixelPrintGuard?.report('recoverable', 'root', error, info.componentStack);
+  },
+}).render(
   <StrictMode>
-    <ConfigProvider
-      locale={zhCN}
-      button={{ autoInsertSpace: false, loadingIcon: <PandaLoading size={24} /> }}
-      select={{ loadingIcon: <PandaLoading size={20} /> }}
-      alert={{ errorIcon: <PandaErrorIcon /> }}
-      spin={{ indicator: <PandaLoading /> }}
-      theme={{
-        components: {
-          Button: {
-            primaryShadow: 'none',
-            defaultShadow: 'none',
-            dangerShadow: 'none',
-            fontWeight: 500,
+    <PageBoundary scope="root">
+      <ConfigProvider
+        locale={zhCN}
+        button={{ autoInsertSpace: false, loadingIcon: <PandaLoading size={24} /> }}
+        select={{ loadingIcon: <PandaLoading size={20} /> }}
+        alert={{ errorIcon: <PandaErrorIcon /> }}
+        spin={{ indicator: <PandaLoading /> }}
+        theme={{
+          components: {
+            Button: {
+              primaryShadow: 'none',
+              defaultShadow: 'none',
+              dangerShadow: 'none',
+              fontWeight: 500,
+            },
+            Modal: { titleFontSize: 18, headerBg: '#fff' },
+            Segmented: { trackBg: '#f1f4fa', itemSelectedColor: '#124fff', itemSelectedBg: '#fff' },
+            Select: { optionSelectedBg: '#e9f0ff', optionActiveBg: '#f4f7ff' },
+            Menu: { itemSelectedBg: '#e7efff', itemHoverBg: '#f3f6fd' },
+            Tabs: { horizontalItemGutter: 24, titleFontSize: 14 },
+            Tooltip: { borderRadius: 8 },
+            Table: { headerBg: '#f6f8fc', rowHoverBg: '#f2f6ff' },
+            Tree: {
+              directoryNodeSelectedBg: '#edf2fc',
+              directoryNodeSelectedColor: '#365b9d',
+              nodeSelectedBg: '#edf2fc',
+            },
           },
-          Modal: { titleFontSize: 18, headerBg: '#fff' },
-          Segmented: { trackBg: '#f1f4fa', itemSelectedColor: '#124fff', itemSelectedBg: '#fff' },
-          Select: { optionSelectedBg: '#e9f0ff', optionActiveBg: '#f4f7ff' },
-          Menu: { itemSelectedBg: '#e7efff', itemHoverBg: '#f3f6fd' },
-          Tabs: { horizontalItemGutter: 24, titleFontSize: 14 },
-          Tooltip: { borderRadius: 8 },
-          Table: { headerBg: '#f6f8fc', rowHoverBg: '#f2f6ff' },
-          Tree: {
-            directoryNodeSelectedBg: '#edf2fc',
-            directoryNodeSelectedColor: '#365b9d',
-            nodeSelectedBg: '#edf2fc',
+          token: {
+            colorPrimary: '#124fff',
+            colorInfo: '#124fff',
+            colorLink: '#164ee8',
+            colorTextSecondary: '#56647c',
+            colorTextTertiary: '#67738b',
+            colorBorderSecondary: '#e6eaf2',
+            colorBgMask: 'rgba(16, 28, 56, .34)',
+            borderRadiusLG: 12,
+            borderRadiusSM: 7,
+            boxShadowSecondary: '0 12px 44px #162b581a, 0 2px 8px #162b580a',
+            colorText: '#141d31',
+            borderRadius: 8,
+            colorBorder: '#d6ddec',
+            colorBgLayout: '#f6f8fc',
+            controlHeight: 32,
+            fontSize: 13,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
           },
-        },
-        token: {
-          colorPrimary: '#124fff',
-          colorInfo: '#124fff',
-          colorLink: '#164ee8',
-          colorTextSecondary: '#56647c',
-          colorTextTertiary: '#67738b',
-          colorBorderSecondary: '#e6eaf2',
-          colorBgMask: 'rgba(16, 28, 56, .34)',
-          borderRadiusLG: 12,
-          borderRadiusSM: 7,
-          boxShadowSecondary: '0 12px 44px #162b581a, 0 2px 8px #162b580a',
-          colorText: '#141d31',
-          borderRadius: 8,
-          colorBorder: '#d6ddec',
-          colorBgLayout: '#f6f8fc',
-          controlHeight: 32,
-          fontSize: 13,
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        },
-      }}
-    >
-      <AntApp message={nonBlockingMessages}>
-        <HeaderPanelsProvider>
-          <TeamProvider>
-            <App />
-          </TeamProvider>
-        </HeaderPanelsProvider>
-      </AntApp>
-    </ConfigProvider>
+        }}
+      >
+        <AntApp message={nonBlockingMessages}>
+          <HeaderPanelsProvider>
+            <TeamProvider>
+              <App />
+            </TeamProvider>
+          </HeaderPanelsProvider>
+        </AntApp>
+      </ConfigProvider>
+    </PageBoundary>
   </StrictMode>,
 );
 import './workspace/editWorkspace.css';
