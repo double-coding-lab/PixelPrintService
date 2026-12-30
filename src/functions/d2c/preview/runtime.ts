@@ -156,6 +156,7 @@ export function installPreview(
           .header('Referrer-Policy', 'no-referrer')
           .header('Access-Control-Allow-Origin', '*')
           .header('Cross-Origin-Resource-Policy', 'cross-origin');
+        let entryNonce: string | undefined;
         try {
           const {
             previewId,
@@ -181,6 +182,8 @@ export function installPreview(
             'Content-Security-Policy',
             `sandbox allow-scripts; default-src 'none'; script-src ${base}${nonce ? ` 'nonce-${nonce}'` : ''}; style-src 'unsafe-inline' ${base}; img-src ${base} data: blob: ${previewAssetBase()}; font-src ${base} data: ${fontFaceSources((app.runtimeConfig?.get() as { d2c?: { fontFaces?: unknown } } | undefined)?.d2c?.fontFaces ?? defaultFontFaces)}; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
           );
+          if (path === 'index.html' && request.headers['sec-fetch-dest'] === 'iframe')
+            entryNonce = nonce;
           const debuggerAsset = path === previewDebuggerAsset;
           const asset = await (
             previewId.startsWith('plazaedit-')
@@ -207,6 +210,15 @@ export function installPreview(
                 : asset.content,
             );
         } catch (error) {
+          // 过期入口仅通知父窗口重新验权，沿用原 CSP，不回传票据、资源或异常内容。
+          if (entryNonce && error instanceof SessionError && error.reason === 'PREVIEW_NOT_FOUND') {
+            return reply
+              .code(error.statusCode)
+              .type('text/html; charset=utf-8')
+              .send(
+                `<!doctype html>预览链接已失效，请刷新预览<script nonce="${entryNonce}">parent.postMessage({type:'pixelprint:preview-link-invalid'},'*')</script>`,
+              );
+          }
           return reply
             .code(error instanceof SessionError ? error.statusCode : 503)
             .type('text/plain; charset=utf-8')

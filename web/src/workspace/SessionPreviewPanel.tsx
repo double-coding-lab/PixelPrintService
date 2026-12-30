@@ -237,6 +237,12 @@ export default function SessionPreviewPanel({
       if (++frameFailures.current <= PREVIEW_RETRIES) setTicketRetry((value) => value + 1);
       else setFrameError('预览页面加载超时，请点击刷新重试');
     },
+    () => {
+      if (!incoming || incoming !== latestFrame.current.incoming) return;
+      setIncoming(null);
+      if (++frameFailures.current === 1) setTicketRetry((value) => value + 1);
+      else setFrameError('预览链接已失效，请刷新预览或检查会话权限');
+    },
   );
 
   useEffect(() => {
@@ -276,7 +282,11 @@ export default function SessionPreviewPanel({
         if (failures < PREVIEW_RETRIES && (miss || canRetryPreview(reason))) {
           if (miss) watcher.current?.refresh();
           renewal = setTimeout(issue, 1000 * 2 ** failures++);
-        } else setFrameError(errorMessage(reason));
+        } else {
+          if ([401, 403, 404].includes((reason as { status?: number })?.status ?? 0))
+            setShown(null);
+          setFrameError(errorMessage(reason));
+        }
       }
     };
     void issue();

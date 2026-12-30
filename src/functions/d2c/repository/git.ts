@@ -217,6 +217,7 @@ export async function repository(
   delivery?: {
     files: Map<string, Buffer>;
     plan?: string;
+    reviewScope?: [string, string, number];
     beforePush: () => Promise<void>;
     expected?: string;
     message: string;
@@ -300,7 +301,7 @@ export async function repository(
       await git(['update-index', '-z', '--index-info'], Buffer.from(index.join('')));
     const next = (await git(['write-tree'])).toString().trim();
     const plan = createHash('sha256')
-      .update(JSON.stringify([binding, target, next, delivery.message]))
+      .update(JSON.stringify([binding, target, next, delivery.message, delivery.reviewScope]))
       .digest('hex');
     if (!delivery.plan) {
       const diff = (
@@ -316,7 +317,8 @@ export async function repository(
         diff: diff.length === 80000 ? diff + '\n差异预览已截断，请核对上方完整路径列表。' : diff,
       };
     }
-    if (!changes.length || delivery.plan !== plan) throw fail('文件或分支已变化，请重新审阅', 409);
+    if (!changes.length || delivery.plan !== plan)
+      throw fail('审阅人、会话或代码已变化，请重新审阅', 409);
     const commit = (
       await git(
         ['commit-tree', next, ...(empty ? [] : ['-p', sha]), '-F', '-'],

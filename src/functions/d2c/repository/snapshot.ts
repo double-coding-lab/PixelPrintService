@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { Op, type Transaction } from 'sequelize';
+import { literal, Op, type Transaction } from 'sequelize';
 import { z } from 'zod';
 import type { D2cSession } from '@/models/D2cSession';
 import { createRedisEditStore } from '../edit/store';
@@ -54,7 +54,7 @@ export async function snapshotSource(
   return session.repository;
 }
 
-/** Never replace files. Reopen only the caller's matching snapshot in this workspace. */
+/** 新导入按同一仓库会话组复用，旧快照继续按创建人隔离。只打开已有会话，不覆盖编辑。 */
 export async function existingSnapshot(
   app: FastifyInstance,
   userId: string,
@@ -66,11 +66,17 @@ export async function existingSnapshot(
 ) {
   const current = await snapshotSource(app, userId, id, input, transaction);
   if (matches(current, binding)) return id;
+  const group = current.collaborationId;
   const prior = await (app.mysql.models.D2cSession as typeof D2cSession).findOne({
     attributes: ['sessionId', 'repository', 'createdUserId', 'workspaceId'],
     where: {
       workspaceId: input.workspaceId,
-      createdUserId: userId,
+      ...(group
+        ? { 'repository.collaborationId': group }
+        : {
+            createdUserId: userId,
+            [Op.and]: [literal("JSON_EXTRACT(repository, '$.collaborationId') IS NULL")],
+          }),
       target: 'h5',
       'repository.url': binding.url,
       'repository.root': binding.root,
@@ -87,7 +93,8 @@ export async function existingSnapshot(
     lock: transaction.LOCK.UPDATE,
   });
   return prior?.workspaceId === input.workspaceId &&
-    prior.createdUserId === userId &&
+    prior.repository?.collaborationId === group &&
+    (group || prior.createdUserId === userId) &&
     matches(prior.repository, binding)
     ? prior.sessionId
     : null;

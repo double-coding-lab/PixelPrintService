@@ -47,6 +47,7 @@ export function registerRepository(
     const result = await repository(remote);
     const data = await importSnapshot(user.userId, user.name, id, name, result, {
       ...result.binding,
+      collaborationId: randomUUID(),
       ...(remote.newBranch ? { newBranch: remote.newBranch } : {}),
     });
     return responseData.success({ data });
@@ -76,6 +77,7 @@ export function registerRepository(
       ...result.binding,
       ...(refreshing && source.newBranch ? { newBranch: source.newBranch } : {}),
     };
+    const group = source.collaborationId ? { collaborationId: source.collaborationId } : {};
     const find = (transaction: Transaction, insertingId?: string) =>
       existingSnapshot(app, user.userId, id, input, binding, transaction, insertingId);
     const existing = await mysql.transaction((transaction) => find(transaction));
@@ -94,7 +96,7 @@ export function registerRepository(
       workspaceId,
       name,
       result,
-      binding,
+      { ...binding, ...group },
       async (transaction, sessionId) => {
         if (await find(transaction, sessionId))
           throw conflict('此版本已在其他窗口导入，请重试以打开已有会话');
@@ -112,7 +114,7 @@ export function registerRepository(
     id: string,
     name: string,
     result: Awaited<ReturnType<typeof repository>>,
-    binding: Binding & { newBranch?: string },
+    binding: Binding & { newBranch?: string; collaborationId?: string },
     beforeInsert?: (transaction: Transaction, sessionId: string) => Promise<void>,
   ) {
     if (!result.files) throw reject('没有源码');
@@ -211,6 +213,7 @@ export function registerRepository(
     if (!files.size) throw reject('没有可推送的源码或资源');
     const data = await repository(remote, {
       files,
+      reviewScope: [userId, id, session.fileRevision],
       plan,
       message,
       expected: prior?.sha,
@@ -228,7 +231,14 @@ export function registerRepository(
           throw reject('文件版本已变化，请重新审阅');
       },
     });
-    if (data.commit && prior) await session.update({ repository: data.binding });
+    if (data.commit && prior) {
+      await session.update({
+        repository: {
+          ...data.binding,
+          ...(prior.collaborationId ? { collaborationId: prior.collaborationId } : {}),
+        },
+      });
+    }
     return responseData.success({ data });
   });
 }

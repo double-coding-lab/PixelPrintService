@@ -162,7 +162,10 @@ export function RepositoryPicker({
       </div>
       <RepositoryAccess disabled={disabled} onChange={reset} />
       {!level && (
-        <small>支持 GitHub、GitLab.com 和 Gitee。导入的源码和资源对工作区成员可见。</small>
+        <small>
+          支持 GitHub、GitLab.com 和
+          Gitee。有会话权限的成员可共同编辑和预览。访问私有远端时需使用本人的 Git 凭据。
+        </small>
       )}
       {error && <Alert showIcon type="error" title={error} />}
       {level && (

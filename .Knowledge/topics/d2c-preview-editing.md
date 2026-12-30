@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 62
+revision: 63
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -35,6 +35,12 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 - H5 的 CSS/SCSS 编译产物始终执行 px→vw，与源码 `outputUnit` 无关；基准取生成配置快照的 `unit.outputBase`，默认 750。已有 vw、字符串、URL 和依赖 CSS 不重复转换，React 内联 style 与 JavaScript 数值不由 PostCSS 改写。
 - RN 使用 React Native Web、StyleSheet、rpx 与静态图片兼容，不套用 H5 的 px→vw 插件。RN Web 效果须另做原生设备验收。
 - [inspection.ts](../../src/functions/d2c/preview/inspection.ts) 为 `inspect_preview` 提供真实截图与诊断，并通过接线保存聊天附件。结合图片、运行错误、缺图与截断标记判断效果；`capture_unavailable` 只能说明编译完成而截图不可用，不能宣称视觉验收通过，也不应为浏览器环境问题修改页面源码。
+
+## 会话预览授权
+
+- 有会话权限的成员复用同一份已就绪的构建结果，各自申请短期票据。读取资源时复查票据持有者的访问权。成员失去权限后，旧票据不再可用，其他成员仍可正常预览。
+- 内嵌入口链接失效时，网关沿用沙箱和 CSP，通过带 nonce 的脚本发送固定通知，不携带票据或正文。工作台只响应当前候选 iframe 的隔离来源消息，重新验权换票一次，不重建。再次失败显示刷新和权限提示。签票接口拒绝访问时移除旧帧。
+- 实现见 src/functions/d2c/preview/runtime.ts、web/src/workspace/previewRecovery.ts 和 SessionPreviewPanel.tsx。回归见 test/previewLocalRecovery.test.ts、test/publicPreview.test.ts 和 test/sessionPreviewLoadingBrowser.test.ts。
 
 ## 缓存、等待文件与在线编辑
 

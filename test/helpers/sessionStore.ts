@@ -97,6 +97,8 @@ export function sessionStore() {
       return tables.D2cWorkspace.some(
         (w) => w.workspaceId === row.workspaceId && w.teamId === replacements.galleryTeam,
       );
+    if (where.val === "JSON_EXTRACT(repository, '$.collaborationId') IS NULL")
+      return row.repository?.collaborationId == null;
     const expression = matchesSqlExpression(row, where);
     if (expression !== undefined) return expression;
     return Reflect.ownKeys(where).every((key) => {
@@ -334,7 +336,8 @@ export function sessionStore() {
             ...clone(values),
           };
           tables[table].push(row);
-          if (['D2cTeam', 'D2cVersion'].includes(table)) locks.push(table);
+          // 新会话在插入事务内已被锁定，可在同一事务初始化导入的文件。
+          if (['D2cTeam', 'D2cVersion', 'D2cSession'].includes(table)) locks.push(table);
           return instance(table, row);
         },
         async findOne(options: Row) {

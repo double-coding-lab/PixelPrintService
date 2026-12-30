@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 84
+revision: 85
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -283,6 +283,12 @@ H5 优先复用项目 LottieAsync 和 onShare，缺失时使用 lottie-web 和 W
 在会话「源码与资源」导入 URL 或本地 JSON、静态 JS、ZIP。Agent 使用独立的 `import_lottie` 工具接收 URL 或会话文件路径。工具提取内嵌位图及关联图片，按内容去重，改写图片地址，将 JSON 存入文件服务，同时生成可随源码交付的 `lottie/<名称>.js`。页面本地引入动画数据；远程 JSON 链接可在源码预览中查看。导入本身不会创建首次 D2C 版本。
 
 H5 与 RN 的浏览器预览支持本地动画数据。文件归档使用 `lottie-permanent/`，与会话、历史版本及预览缓存的回收分离；部署时应为归档及其图片配置无到期时间的存储策略。
+
+## 仓库会话共享与按需授权
+
+- 新导入的仓库在会话的 repository JSON 中保存服务端生成的 collaborationId。切换分支、刷新远端和提交后保留该标识。同一工作区内有会话权限的成员可复用同一次导入下相同仓库、目录、分支和提交的快照，共享已保存的源码与对话。独立导入分开，旧快照按创建人查找，既有会话权限不变。
+- 查看、编辑及预览已导入内容不要求 Git 或 npm 授权。访问私有远端时使用操作者本次提供的 Git 凭据。推送审阅绑定用户、会话、文件修订和目标内容。变更后须重新审阅。工作区成员权限和未应用编辑仍在操作时复查。
+- 分支快照与推送见 src/functions/d2c/repository/ 的 routes.ts、snapshot.ts、git.ts。回归见 test/repositorySnapshot.test.ts 和 test/repositorySession.test.ts。预览换票见[会话预览授权](d2c-preview-editing.md#会话预览授权)。
 
 ## 仓库快照切换和个人用量分析
 

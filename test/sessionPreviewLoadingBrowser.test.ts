@@ -79,6 +79,7 @@ test(
     let status = 'building';
     let posts = 0;
     let ticketAttempts = 0;
+    let reissues = 0;
     let slow = false;
     let releaseTicket: (() => void) | undefined;
     let releaseFrame: (() => void) | undefined;
@@ -114,7 +115,7 @@ test(
             releaseTicket = resolve;
           });
         value = {
-          url: `/H5_Preview/${previewId}/token/index.html`,
+          url: `/H5_Preview/${previewId}/${previewId === 'p10' || previewId === 'p11' ? 'token' + ++reissues : 'token'}/index.html`,
           expiresAt: new Date(Date.now() + 300000).toISOString(),
         };
       } else {
@@ -131,6 +132,14 @@ test(
       await route.fulfill({ json: { success: true, data: value } }).catch(() => {});
     });
     await page.route('**/H5_Preview/**', async (route: any) => {
+      if (/\/p10\/token1\/|\/p11\//.test(route.request().url())) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'text/html',
+          body: "<script>parent.postMessage({type:'pixelprint:preview-link-invalid'},'*')</script>",
+        });
+        return;
+      }
       if (route.request().url().includes('/p3/'))
         await new Promise<void>((resolve) => {
           releaseFrame = resolve;
@@ -273,5 +282,16 @@ test(
     status = 'ready';
     await page.evaluate(() => (window as any).update(9));
     await note.waitFor({ state: 'detached', timeout: 5000 });
+    revision = 10;
+    await page.evaluate(() => (window as any).update(10));
+    await page
+      .locator('iframe[title="当前会话浏览器预览"][src*="/p10/token2/"]')
+      .waitFor({ timeout: 5000 });
+    assert.equal(reissues, 2);
+    revision = 11;
+    await page.evaluate(() => (window as any).update(11));
+    await page.getByText('预览链接已失效，请刷新预览或检查会话权限').waitFor({ timeout: 5000 });
+    assert.equal(reissues, 4);
+    assert.match(await page.locator('iframe').getAttribute('src'), /p10/);
   },
 );

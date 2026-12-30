@@ -81,12 +81,17 @@ exec "${real}" -c "url.file://${dir}/remote.insteadOf=${url}" "$@"
     files: files!,
     expected: binding.sha,
     message: 'edit',
+    reviewScope: ['alice', 'session', 1] as [string, string, number],
     beforePush: async () => {},
   };
   files!.set('App.tsx', Buffer.from('edited'));
   const review = await repository(input, delivery);
   assert.deepEqual(review.changes, ['app/App.tsx']);
   assert.match(review.diff!, /edited/);
+  await assert.rejects(
+    repository(input, { ...delivery, reviewScope: ['bob', 'session', 1], plan: review.plan }),
+    /重新审阅/,
+  );
   files!.set('App.tsx', Buffer.from('stale'));
   await assert.rejects(repository(input, { ...delivery, plan: review.plan }), /审阅/);
   files!.set('App.tsx', Buffer.from('edited'));

@@ -3,6 +3,8 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "仓库会话共享",
+    "仓库按需授权",
     "附件上传",
     "拖动上传",
     "拖放上传",

@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
+import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import { sessionStore } from './helpers/sessionStore';
 import { createSessionService } from '../src/functions/d2c/session/service';
 import { registerRepository } from '../src/functions/d2c/repository/routes';
@@ -80,7 +81,8 @@ esac
     sendCommand: async () =>
       editing ? JSON.stringify({ expiresAt: new Date(Date.now() + 60000) }) : null,
   } as never);
-  app.decorateRequest('getUser', async () => ({ userId, name: 'Alice' }) as never);
+  let actor = userId;
+  app.decorateRequest('getUser', async () => ({ userId: actor, name: actor }) as never);
   registerRepository(app, service, (() => ({
     d2c: { limits: { filesPerSession: 10, textFileBytes: 200, uploadBytes: 200 } },
   })) as never);
@@ -171,4 +173,35 @@ esac
   const otherUser = await post({ ...base, target });
   assert.equal(otherUser.data.reused, false);
   assert.notEqual(otherUser.data.sessionId, otherDirectory.data.sessionId);
+
+  // 从相同仓库独立导入两次，协作仅限同一组。旧会话仍按原先的创建人复用。
+  tables.D2cWorkspace[0].teamId = PUBLIC_TEAM_ID;
+  const launch = async () => {
+    const result = await app.inject({
+      method: 'POST',
+      url: '/workspaces/' + workspaceId + '/repository-sessions',
+      payload: {
+        name: 'shared',
+        remote: { url: source.url, branch: 'main', root: source.root },
+      },
+    });
+    assert.equal(result.statusCode, 200, result.body);
+    return result.json().data;
+  };
+  const shared = await launch();
+  const separate = await launch();
+  const request = { ...base, source: { ...source, sha: next }, fileRevision: 1, target };
+  const branch = await post(request, shared.sessionId);
+  assert.equal(branch.data.reused, false);
+  actor = 'bob';
+  const joined = await post(request, shared.sessionId);
+  assert.equal(joined.data.reused, true);
+  assert.equal(joined.data.sessionId, branch.data.sessionId);
+  assert.equal((await post(request, separate.sessionId)).data.reused, false);
+  assert.equal((await post({ ...base, target })).data.sessionId, otherDirectory.data.sessionId);
+  actor = userId;
+  assert.equal((await post({ ...base, target })).data.sessionId, otherUser.data.sessionId);
+  actor = 'bob';
+  tables.D2cWorkspace[0].teamId = null;
+  assert.equal((await post(request, shared.sessionId)).status, 404);
 });

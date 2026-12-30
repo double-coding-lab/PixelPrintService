@@ -27,6 +27,8 @@ export class D2cSession extends Model<
     branch: string;
     sha: string;
     newBranch?: string;
+    /** 服务端生成的仓库会话组，仅同一次导入派生的分支共享。 */
+    collaborationId?: string;
     root: string;
   } | null>;
   declare figmaUrl: string | null;

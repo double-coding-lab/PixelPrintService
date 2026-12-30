@@ -288,7 +288,17 @@ function summary(
     workspaceId: row.workspaceId,
     name: row.name,
     target: row.target,
-    ...(row.repository ? { repository: row.repository } : {}),
+    ...(row.repository
+      ? {
+          repository: {
+            url: row.repository.url,
+            root: row.repository.root,
+            branch: row.repository.branch,
+            sha: row.repository.sha,
+            ...(row.repository.newBranch ? { newBranch: row.repository.newBranch } : {}),
+          },
+        }
+      : {}),
     figmaUrl: row.figmaUrl,
     credentialId: row.credentialId,
     createdUserId: row.createdUserId ?? null,

@@ -33,10 +33,11 @@ export function usePreviewHandoff(
   url: string | undefined,
   onReady: () => void,
   onTimeout: () => void,
+  onInvalidLink?: () => void,
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const callbacks = useRef({ onReady, onTimeout });
-  callbacks.current = { onReady, onTimeout };
+  const callbacks = useRef({ onReady, onTimeout, onInvalidLink });
+  callbacks.current = { onReady, onTimeout, onInvalidLink };
   const loaded = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     if (!url) return;
@@ -58,9 +59,20 @@ export function usePreviewHandoff(
         event.origin !== 'null' ||
         !event.source ||
         event.source !== frame.current?.contentWindow ||
-        event.data?.type !== 'pixelprint:inspect-ready'
+        frame.current?.getAttribute('src') !== url ||
+        done
       )
         return;
+      if (
+        event.data?.type === 'pixelprint:preview-link-invalid' &&
+        callbacks.current.onInvalidLink
+      ) {
+        done = true;
+        clearTimeout(timer);
+        callbacks.current.onInvalidLink();
+        return;
+      }
+      if (event.data?.type !== 'pixelprint:inspect-ready') return;
       handshake = true;
       check();
     };

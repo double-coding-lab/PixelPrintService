@@ -1,4 +1,5 @@
 import './helpers/projectFixture';
+import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -106,6 +107,35 @@ async function published(api: PreviewService, eid: string, id: string) {
   }
   assert.fail('local publication did not complete');
 }
+
+test('共享仓库只编译一次，按成员签发预览链接并在访问撤销后拒绝旧票据', async (t) => {
+  const f = await fixture(t);
+  f.tables.D2cWorkspace[0].teamId = PUBLIC_TEAM_ID;
+  f.tables.D2cSession[0].repository = {
+    url: 'https://github.com/example/demo.git',
+    branch: 'main',
+    root: '',
+    sha: 'a'.repeat(40),
+    collaborationId: 'group',
+  };
+  const api = f.instance('shared');
+  f.save('shared');
+  const { previewId } = (await api.createSession('employee-a', f.id, entry)).current!;
+  await api.work(signal());
+  const joined = await api.createSession('employee-b', f.id, entry);
+  assert.equal(joined.current?.previewId, previewId);
+  assert.equal(joined.current?.status, 'ready');
+  const first = (await api.ticket('employee-a', previewId)).url.split('/')[3];
+  const second = (await api.ticket('employee-b', previewId)).url.split('/')[3];
+  assert.notEqual(first, second);
+  const read = (token: string) => api.asset('h5', previewId, token, 'index.html');
+  await read(second);
+  f.tables.D2cWorkspace[0].teamId = null;
+  await assert.rejects(read(second), { reason: 'WORKSPACE_NOT_FOUND' });
+  await assert.rejects(api.ticket('employee-b', previewId), { reason: 'WORKSPACE_NOT_FOUND' });
+  await read(first);
+  assert.equal(f.calls.length, 1);
+});
 
 test('queued -> DB ready/local miss is read-only and explicit same-preview recovery coalesces', async (t) => {
   const f = await fixture(t);

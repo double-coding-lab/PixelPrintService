@@ -341,9 +341,11 @@ test(
 test('asset gateway retains HTML sandbox, nonce inspector and authenticated asset lookup', async () => {
   const { default: Fastify } = await import('fastify');
   const { installPreview } = await import('../src/functions/d2c/preview/runtime');
+  const { SessionError } = await import('../src/functions/d2c/session/access');
   const calls: unknown[][] = [];
   const service = {
     async asset(...args: unknown[]) {
+      if (args[2] === 'expired') throw new SessionError(404, 'PREVIEW_NOT_FOUND', 'expired');
       calls.push(args);
       return {
         content: Buffer.from('<!doctype html><html><body>preview</body></html>'),
@@ -380,6 +382,16 @@ test('asset gateway retains HTML sandbox, nonce inspector and authenticated asse
       404,
     );
     assert.equal(calls.length, 2);
+    const url = '/H5_Preview/preview-test/expired/index.html';
+    const denied = await app.inject({ url, headers: { 'sec-fetch-dest': 'iframe' } });
+    assert.equal(denied.statusCode, 404);
+    const gateNonce = /'nonce-([^']+)'/.exec(
+      String(denied.headers['content-security-policy']),
+    )?.[1];
+    assert.ok(gateNonce && denied.body.includes(`nonce="${gateNonce}"`));
+    assert.match(denied.body, /pixelprint:preview-link-invalid/);
+    assert.doesNotMatch(denied.body, /expired/);
+    assert.equal((await app.inject(url)).body, 'expired');
   } finally {
     await app.close();
   }
