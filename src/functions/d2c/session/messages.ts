@@ -142,6 +142,8 @@ export function createMessageService(mysql: Sequelize, options: MessageServiceOp
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
+    if (!entry && content !== undefined)
+      throw new SessionError(409, 'REQUEST_CONFLICT', '原对话已删除，请重新发送消息');
     const data = entry?.displayPayload;
     const continuation =
       entry?.kind === 'stage' &&

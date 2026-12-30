@@ -1,4 +1,5 @@
 import type { LottieDownloadReporter } from './lottie/download';
+import { deleteChatRound } from './session/deleteRound';
 import lottieRoutes from './lottie/routes';
 import { startCheckpointCleanup } from './session/checkpointCleanupQueue';
 import { startProcessRetention } from './session/processRetention';
@@ -729,6 +730,13 @@ export default async function sessionRoutes(
     const session = await service.migrate((await request.getUser()).userId, id, input);
     notifications.publish(id, session.timelineSeq);
     return responseData.success({ data: session });
+  });
+  /** DELETE /sessions/:id/rounds/:seq 仅接受当前会话提问的持久序号。 */
+  app.delete('/sessions/:id/rounds/:seq', async (request) => {
+    const { id, seq } = params.extend({ seq: cursor }).parse(request.params);
+    const result = await deleteChatRound(app.mysql, (await request.getUser()).userId, id, seq);
+    notifications.publish(id, result.timelineSeq);
+    return responseData.success({ data: result });
   });
   /**
    * DELETE /sessions/:id：请求软删除当前用户的会话并保留底层数据。

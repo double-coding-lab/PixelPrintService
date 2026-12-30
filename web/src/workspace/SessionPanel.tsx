@@ -11,6 +11,7 @@ import DesignToolIcon from '../components/DesignToolIcon';
 import ActionMenu from '../components/ActionMenu';
 import FailureNotice, { CredentialSettingsShortcut } from './FailureNotice';
 import { mayRenameSession } from './managementPermissions';
+import DeleteRound from './DeleteRound';
 import ForkSession from './ForkSession';
 import { SessionBranchContext } from './SessionBranchContext';
 import SessionSharing from './SessionSharing';
@@ -576,6 +577,7 @@ export default function SessionPanel({
             return;
           cursor = Math.max(cursor, entry.seq);
           if (entry.kind === 'session_changed') {
+            if (entry.data.removedRound) removeRound(entry.data.removedRound);
             const relocation = entry.data as typeof entry.data & { workspaceId?: string };
             if (
               typeof relocation.workspaceId === 'string' &&
@@ -645,6 +647,18 @@ export default function SessionPanel({
       source?.close();
     };
   }, [path, sessionId, workspaceId, retry]);
+  /** 删除回执与实时通知可重复到达。取消旧分页请求，保留其余已展开的历史与输入草稿。 */
+  function removeRound(removed: NonNullable<TimelineEntry['data']['removedRound']>) {
+    if (currentSessionId.current !== sessionId) return;
+    earlierRequest.current?.abort();
+    setEntries((current) =>
+      current.filter((entry) =>
+        'runIds' in removed
+          ? !entry.runId || !removed.runIds.includes(entry.runId)
+          : entry.data.forkRound !== removed.forkRound,
+      ),
+    );
+  }
   /** 自动补读保留阅读位置，点击加载则展开并定位新增记录；切换会话取消请求。 */
   async function loadEarlier(reveal = false) {
     if (!hasEarlier || earlierRequest.current || !earlierCursor.current) return;
@@ -968,25 +982,39 @@ export default function SessionPanel({
                     active={round.active}
                     onLayoutChange={followLayout}
                     renderUserActions={
-                      session && onOpenSession
-                        ? (entry) =>
-                            entry.messageId ? (
-                              <ForkSession
-                                source={{
-                                  kind: 'session',
-                                  id: sessionId,
-                                  beforeMessageId: entry.messageId,
-                                }}
-                                sourceName={session.name}
-                                preferredWorkspaceId={workspaceId}
-                                label="从此处创建分支"
-                                type="text"
-                                size="small"
-                                disabled={blocked || hasDraft || editingName}
-                                onBusy={onBusy}
-                                onOpenSession={onOpenSession}
-                              />
-                            ) : null
+                      session
+                        ? (entry) => (
+                            <>
+                              {entry.messageId && onOpenSession ? (
+                                <ForkSession
+                                  source={{
+                                    kind: 'session',
+                                    id: sessionId,
+                                    beforeMessageId: entry.messageId,
+                                  }}
+                                  sourceName={session.name}
+                                  preferredWorkspaceId={workspaceId}
+                                  label="从此处创建分支"
+                                  type="text"
+                                  size="small"
+                                  disabled={blocked || hasDraft || editingName}
+                                  onBusy={onBusy}
+                                  onOpenSession={onOpenSession}
+                                />
+                              ) : null}
+                              {entry.data.canDeleteRound &&
+                                entry.seq ===
+                                  round.entries.find(
+                                    (item) => item.kind === 'message' && item.data.role === 'user',
+                                  )?.seq && (
+                                  <DeleteRound
+                                    entry={entry}
+                                    disabled={Boolean(blocked || sending || session.activeRunId)}
+                                    onDeleted={removeRound}
+                                  />
+                                )}
+                            </>
+                          )
                         : undefined
                     }
                     renderMessage={(entry) => (

@@ -56,10 +56,10 @@ export async function discoverExpiredRuns(mysql: Sequelize, cursor: string, now:
 }
 
 /** 旧库没有 runId 列。按同一会话的终态时间划界，后续轮次覆盖过的行不可回收。 */
-async function detachBatch(
+async function detachRows(
   mysql: Sequelize,
-  job: D2cProcessCleanup,
-  endedAt: Date,
+  job: Pick<D2cProcessCleanup, 'sessionId' | 'phase' | 'lastRowId'>,
+  endedAt: Date | null,
   transaction: Transaction,
 ) {
   const checkpoints = (mysql.models.D2cAgentCheckpoint as typeof D2cAgentCheckpoint).scope(
@@ -70,9 +70,11 @@ async function detachBatch(
   const where = {
     sessionId,
     id: { [Op.gt]: job.lastRowId },
-    createdAt: { [Op.lte]: endedAt },
-    updatedAt: { [Op.lte]: endedAt },
-    checkpointNs: { [Op.ne]: archive },
+    ...(endedAt && {
+      createdAt: { [Op.lte]: endedAt },
+      updatedAt: { [Op.lte]: endedAt },
+      checkpointNs: { [Op.ne]: archive },
+    }),
   };
   const query = {
     where,
@@ -173,6 +175,51 @@ async function detachBatch(
         : await writes.destroy(options);
     if (removed !== ids.length) throw Error('RETENTION_RACE');
   }
+  return { last, pending, removed: ids.length };
+}
+
+/** 会话锁内撤下所有旧上下文，包括可能引用已删消息的归档。只交接对象引用，不在事务内发网络请求。 */
+export async function resetConversationCheckpoints(
+  mysql: Sequelize,
+  sessionId: string,
+  transaction: Transaction,
+) {
+  const jobs = mysql.models.D2cProcessCleanup as typeof D2cProcessCleanup;
+  for (const phase of ['checkpoint', 'write'] as const) {
+    let lastRowId = '0';
+    for (;;) {
+      const { last, pending } = await detachRows(
+        mysql,
+        { sessionId, phase, lastRowId },
+        null,
+        transaction,
+      );
+      if (!last) break;
+      lastRowId = last;
+      // 独立回收批次不占用正常轮次的到期任务，引用清空后由消费端移除。
+      if (pending.length)
+        await jobs.create(
+          {
+            sessionId,
+            runId: 'chat-' + randomUUID(),
+            phase: 'write',
+            availableAt: new Date(),
+            pending,
+          },
+          { transaction },
+        );
+    }
+  }
+}
+
+/** 过期任务按批推进，保留正常会话的历史归档。 */
+async function detachBatch(
+  mysql: Sequelize,
+  job: D2cProcessCleanup,
+  endedAt: Date,
+  transaction: Transaction,
+) {
+  const { last, pending, removed } = await detachRows(mysql, job, endedAt, transaction);
   const done = !last && job.phase === 'write';
   if (last)
     await job.update(
@@ -184,7 +231,7 @@ async function detachBatch(
       { phase: job.phase === 'checkpoint' ? 'write' : 'done', lastRowId: '0' },
       { transaction },
     );
-  return { removed: ids.length, done };
+  return { removed, done };
 }
 
 /** 父会话、执行、清理任务按固定顺序加锁。同一批只在事务中交接引用，远端 I/O 在提交后执行。 */

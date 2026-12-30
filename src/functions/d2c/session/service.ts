@@ -151,6 +151,12 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
   if (kind === 'session_changed') {
     const parsed = z
       .object({
+        removedRound: z
+          .union([
+            z.object({ runIds: z.array(z.string().min(1).max(64)).min(1) }),
+            z.object({ forkRound: z.string().regex(/^[a-f0-9]{64}$/) }),
+          ])
+          .optional(),
         name: z.string().trim().min(1).max(200).optional(),
         workspaceId: z
           .string()
@@ -174,6 +180,7 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
       })
       .refine(
         (value) =>
+          value.removedRound !== undefined ||
           value.name !== undefined ||
           value.figmaUrl !== undefined ||
           (value.workspaceId !== undefined && value.previousWorkspaceId !== undefined),
@@ -732,7 +739,7 @@ export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRun
       agentId?: string,
       view: TimelineView = 'full',
     ) {
-      await ownedSession(mysql, userId, id);
+      const { session } = await ownedSession(mysql, userId, id);
       requireRevision(afterSeq);
       if (agentId !== undefined) z.string().uuid().parse(agentId);
       if (beforeSeq !== undefined) requireRevision(beforeSeq);
@@ -789,6 +796,20 @@ export function createSessionService(mysql: Sequelize, readConfig?: () => D2cRun
           throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线序号无效');
         }
         const data = timelineDisplayPayload(row.kind, row.displayPayload, row.seq!, view);
+        if (
+          row.kind === 'message' &&
+          row.displayPayload?.role === 'user' &&
+          !row.displayPayload.questionId
+        ) {
+          const owner = sameUser(session.createdUserId, userId);
+          const author = row.displayPayload.authorUserId;
+          if (
+            row.runId
+              ? owner || (typeof author === 'string' && sameUser(author, userId))
+              : owner && row.displayPayload.forkRound
+          )
+            data.canDeleteRound = true;
+        }
         const info = inherited.get(row.seq!);
         return {
           entryId: row.entryId,

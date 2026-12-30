@@ -30,6 +30,7 @@ function timestamp(entry: TimelineEntry | undefined): number | null {
 /** 面板通知只刷新对应视图；只有绑定轮次的文件事件进入执行过程。 */
 function isConversationEvent(entry: TimelineEntry): boolean {
   return (
+    !(entry.kind === 'session_changed' && entry.data.removedRound) &&
     entry.kind !== 'preview_changed' &&
     entry.kind !== 'version_changed' &&
     !(entry.kind === 'file_changed' && !entry.runId) &&

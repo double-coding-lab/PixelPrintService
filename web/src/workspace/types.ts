@@ -198,6 +198,8 @@ export type TimelineEntry = {
     revision?: number;
     role?: string;
     authorUserId?: string;
+    canDeleteRound?: boolean;
+    removedRound?: { runIds: string[] } | { forkRound: string };
     forkRound?: string;
     previousModel?: string;
     switchedModel?: string;

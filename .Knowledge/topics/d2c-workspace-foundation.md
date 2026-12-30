@@ -1,6 +1,6 @@
 ---
 id: d2c-workspace-foundation
-revision: 81
+revision: 82
 summary: "工作区、会话删除与产物保留、代码存储、数据库大字段、切图、凭据和版本"
 primary: module
 confidence: inferred
@@ -291,3 +291,10 @@ H5 与 RN 的浏览器预览支持本地动画数据。文件归档使用 `lotti
 - `src/hooks/http/publicHome.ts` 对工作台 HTML 使用 no-store，缺失的 `/assets/` 文件返回 404。公开首页保持独立。Vite 在模块入口前内联 `web/src/pageGuard.ts`。入口脚本加载失败时，同一标签页一分钟内最多自动刷新一次。已挂载的页面只提供手动恢复，避免打断编辑。
 - 前台启动超过 20 秒未挂载、根节点持续空白至少 3 秒时，显示独立的重新加载入口。延迟挂载成功或内容恢复后移除提示。`PageBoundary` 分别隔离根组件和工作台内容的渲染异常，文件预览和编辑器可降级成纯文本。
 - 登录用户通过同源 `POST /api/d2c/frontend-errors` 上报，`src/functions/d2c/frontendErrors.ts` 校验字段、限制频率并通过 Pino 输出结构化日志，标题为 `PixelPrint.FrontendError`。用故障编号 `eventId` 查单条事件，再用 `pageId` 串联本次加载的资源状态、异常特征、堆栈位置及渲染范围。普通运行时异常和 Promise 拒绝只上报，不能据此判定白屏。禁止采集完整 URL、原始业务报错、接口正文和页面内容。
+
+## 按轮删除聊天记录
+
+- 在一轮的首条提问旁点击「删除本轮」并确认，删除对所有会话成员生效。提问人可删除自己的轮次，涉及其他成员发言时由会话创建者操作。删除前需结束当前任务并释放执行租约。当前分支的创建者可删除带有持久化 forkRound 标记的历史副本。旧副本缺少轮次标记时保留记录。
+- DELETE /api/d2c/sessions/:id/rounds/:seq 使用当前登录用户的 userId，在工作区和会话锁内校验权限。按提问序号查找 runId 并追溯 resumeFromRunId 关联的后续执行，一并移除本轮补充、回复和过程记录。保留其他轮次、文件修订、版本和用量，原分支独立保留。
+- 同一事务清理关联队列正文和私有模型路由，保留请求标识以拦截重复投递。会话旧摘要与检查点失效，续聊按剩余历史重建，检查点对象经 D2cProcessCleanup 分批回收。删除回执和 session_changed.removedRound 事件同步各窗口，保留输入草稿。
+- 实现见 src/functions/d2c/session/deleteRound.ts 和 web/src/workspace/DeleteRound.tsx。服务端与浏览器回归分别见 test/deleteRound.test.ts 和 test/sessionBranchesBrowser.test.ts。

@@ -91,7 +91,13 @@ test(
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    t.after(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    );
     const { chromium } = await import(pathToFileURL(playwright).href);
     const browser = await chromium.launch({ executablePath: chrome, headless: true });
     t.after(() => browser.close());
@@ -101,7 +107,9 @@ test(
     await page.addInitScript(() => {
       (window as any).EventSource = class {
         static CLOSED = 2;
-        addEventListener() {}
+        addEventListener(kind: string, receive: (event: MessageEvent) => void) {
+          if (kind === 'session_changed') (window as any).notifySession = receive;
+        }
         close() {}
       };
     });
@@ -111,6 +119,7 @@ test(
     let available = true;
     let modelConfigured = false;
     let pureImageMode = false;
+    let deletedRounds = 0;
     let uploadCalls = 0;
     let status: string | null = null;
     let baselineMissing = false;
@@ -180,6 +189,10 @@ test(
             total: 1,
           },
         });
+      if (path === '/sessions/source/rounds/1' && request.method() === 'DELETE') {
+        deletedRounds++;
+        return ok({ removedRound: { runIds: ['source-run'] } });
+      }
       if (path.endsWith('/timeline')) {
         result = {
           entries: path.includes('/source/')
@@ -190,10 +203,11 @@ test(
                   seq: 1,
                   kind: 'message',
                   messageId: 'message-before',
-                  runId: null,
+                  runId: 'source-run',
                   at: '2026-12-10T00:00:00Z',
                   data: {
                     role: 'user',
+                    canDeleteRound: true,
                     text: pureImageMode
                       ? ''
                       : original + '\n[javascript](javascript:alert(1))\n<script>alert(1)</script>',
@@ -616,6 +630,34 @@ test(
     assert.deepEqual(sends.at(-1)!.body.attachmentIds, ['copied-image']);
     assert.equal(await page.locator('.draft-images img').count(), 1);
     assert.equal(uploadCalls, 0);
+    await page.evaluate(() => (window as any).resetSession());
+    await input.fill('保留草稿');
+    const erase = bubble.getByRole('button', { name: '删除本轮对话' });
+    await erase.waitFor();
+    await page.evaluate(() =>
+      (window as any).notifySession({
+        data: JSON.stringify({
+          sessionId: 'source',
+          seq: 2,
+          kind: 'session_changed',
+          data: { removedRound: { runIds: ['source-run'] } },
+        }),
+      }),
+    );
+    await bubble.waitFor({ state: 'hidden', timeout: 4000 });
+    assert.equal(await input.inputValue(), '保留草稿');
+    await page.reload();
+    await input.fill('保留草稿');
+    await erase.click();
+    const cancel = page.getByRole('button', { name: /^取\s*消$/ }).last();
+    await cancel.click({ timeout: 4500 });
+    await page.getByText('删除这轮对话？').last().waitFor({ state: 'hidden', timeout: 4000 });
+    assert.equal(deletedRounds, 0);
+    await erase.click();
+    await page.getByRole('button', { name: '删除本轮', exact: true }).click({ timeout: 4500 });
+    await bubble.waitFor({ state: 'hidden', timeout: 4000 });
+    assert.equal(deletedRounds, 1);
+    assert.equal(await input.inputValue(), '保留草稿');
     assert.deepEqual(errors, []);
   },
 );

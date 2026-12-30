@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "按轮删除",
+    "删除聊天记录",
+    "删除本轮",
     "白屏",
     "前端异常上报",
     "PixelPrint.FrontendError",

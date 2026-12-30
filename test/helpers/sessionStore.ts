@@ -45,6 +45,7 @@ export function sessionStore() {
     D2cAgentWrite: [],
     D2cMessageAttachment: [],
     D2cCheckpointCleanup: [],
+    D2cProcessCleanup: [],
   };
   let tail = Promise.resolve(),
     failure = '';
@@ -254,7 +255,7 @@ export function sessionStore() {
                               ? 'sessionId'
                               : table === 'D2cFile'
                                 ? 'fileId'
-                                : table === 'D2cRun'
+                                : table === 'D2cRun' || table === 'D2cProcessCleanup'
                                   ? 'runId'
                                   : 'entryId',
                         ],
