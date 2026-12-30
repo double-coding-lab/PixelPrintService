@@ -1,3 +1,9 @@
+import {
+  includeLocalData,
+  lightPlayer,
+  localDataImports,
+  withLightPlayer,
+} from './localAnimationImports.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -41,13 +47,20 @@ export async function prepareReactRuntime() {
     await writeFile(vendor(target), await compile(root, target));
 }
 
-/** Only static named imports from the fixed platform surface can use the fast path. */
+/** Select a runtime only for known package imports and self-contained local data. */
 function supported(files, target) {
+  const dataImports = new Map();
+  let lottie = false;
   const packages = platforms[target];
   for (const [name, bytes] of files) {
     if (!/\.[jt]sx?$/.test(name)) continue;
     const code = bytes.toString();
-    if (/\bimport\s*\(|import\.meta|@jsx/.test(code)) return false;
+    if (/import\.meta|@jsx/.test(code)) return false;
+    if (/\bimport\s*(?:\(|\/)/.test(code)) {
+      const imports = localDataImports(name, code, files);
+      if (!imports) return false;
+      if (imports.size) dataImports.set(name, imports);
+    }
     if (
       /\brequire\b/.test(
         code.replace(
@@ -58,6 +71,10 @@ function supported(files, target) {
     )
       return false;
     for (const { fileName } of ts.preProcessFile(code, true, true).importedFiles) {
+      if (target === 'h5' && fileName === lightPlayer) {
+        lottie = true;
+        continue;
+      }
       if (
         fileName.startsWith('./') ||
         fileName.startsWith('../') ||
@@ -82,7 +99,7 @@ function supported(files, target) {
         return false;
     }
   }
-  return true;
+  return { dataImports, lottie };
 }
 
 /** Build from fixed template dependencies only, never from the editable directory. */
@@ -159,7 +176,8 @@ async function compile(root, target) {
 
 /** Keep Rollup's page linking and asset emission, skipping repeated React graph bundling. */
 export async function reactRuntime(root, files, target = 'h5') {
-  if (!supported(files, target)) return;
+  const profile = supported(files, target);
+  if (!profile) return;
   let codePrefix;
   try {
     if (!compiled.has(target))
@@ -168,16 +186,25 @@ export async function reactRuntime(root, files, target = 'h5') {
         readFile(vendor(target), 'utf8').catch(() => compile(root, target)),
       );
     codePrefix = await compiled.get(target);
+    if (profile.lottie) codePrefix = await withLightPlayer(codePrefix);
   } catch {
     compiled.delete(target);
     return;
   }
   const digest = createHash('sha256').update(codePrefix).digest('hex');
   const runtime = 'pp-runtime-' + digest + '.js';
+  let workspaceRoot;
   return {
-    name: 'pixelprint-react-runtime',
+    name: profile.lottie ? 'pixelprint-react-runtime-lottie' : 'pixelprint-react-runtime',
+    configResolved(config) {
+      workspaceRoot = config.root;
+    },
+    transform(code, id) {
+      return includeLocalData(profile.dataImports, workspaceRoot, id, code);
+    },
     enforce: 'pre',
     resolveId(id) {
+      if (profile.lottie && id === lightPlayer) return prefix + 'lottie';
       if (Object.hasOwn(platforms[target], id))
         return prefix + (id === 'react-native' ? 'native' : 'components');
       if (modules.has(id)) return prefix + modules.get(id);

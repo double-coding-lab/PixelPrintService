@@ -173,7 +173,7 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
   const rpx = createPreviewRpxCompatibility(target, aliasRoot);
   const renderer = incremental && (await reactRuntime(templateRoot, previousFiles, target));
   // A graph must never retain virtual React imports when switching back to normal dependencies.
-  if (cache && cache.prebundled !== Boolean(renderer)) cache = undefined;
+  if (cache && cache.runtimeName !== renderer?.name) cache = undefined;
   const result = await build({
     configFile: false,
     envFile: false,
@@ -295,7 +295,11 @@ export async function buildPreview({ target, entry, unit, rawBase, cache, increm
     return await new Promise((resolve, reject) => {
       result.on('event', (event) => {
         if (event.code === 'BUNDLE_END')
-          resolve({ ...event.result.cache, prebundled: Boolean(renderer) });
+          resolve({
+            ...event.result.cache,
+            prebundled: Boolean(renderer),
+            runtimeName: renderer?.name,
+          });
         else if (event.code === 'ERROR') reject(event.error);
       });
     });
