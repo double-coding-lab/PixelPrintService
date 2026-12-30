@@ -170,8 +170,10 @@ export async function forkSession(
     return entry;
   }
   const workspace = await ownedWorkspace(mysql, userId, input.workspaceId);
-  if (workspace.teamId || !sameUser(workspace.createdUserId, userId))
-    throw new SessionError(403, 'PERSONAL_WORKSPACE_REQUIRED', '请选择自己的个人工作区');
+  // 会话分支沿用工作区写权限，广场另限目标创建者。事务内复核归属，防止准备期间可见范围变化。
+  const destinationTeamId = workspace.teamId || null;
+  if (!direct && !sameUser(workspace.createdUserId, userId))
+    throw new SessionError(403, 'OWNED_WORKSPACE_REQUIRED', '请选择由你创建的工作区');
   if (workspace.status !== 'ready' || !workspace.activeResourceRevisionId)
     throw new SessionError(409, 'WORKSPACE_NOT_READY', '工作区尚未就绪');
   function readSource(transaction?: Transaction) {
@@ -609,12 +611,12 @@ export async function forkSession(
     });
     const target = await ownedWorkspace(mysql, userId, input.workspaceId, transaction);
     if (
-      target.teamId ||
-      !sameUser(target.createdUserId, userId) ||
+      (target.teamId || null) !== destinationTeamId ||
+      (!direct && !sameUser(target.createdUserId, userId)) ||
       target.status !== 'ready' ||
       !target.activeResourceRevisionId
     )
-      throw new SessionError(409, 'WORKSPACE_NOT_READY', '个人工作区状态已变化');
+      throw new SessionError(409, 'WORKSPACE_NOT_READY', '目标工作区状态已变化');
     const repeated = await previousFork(transaction);
     if (repeated) return repeated;
     const current = await readSource(transaction);

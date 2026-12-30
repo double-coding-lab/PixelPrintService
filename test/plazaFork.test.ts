@@ -1,3 +1,4 @@
+import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -386,16 +387,10 @@ test('fork session ID and imported history work with execution checkpoint and SD
   }
 });
 
-test('fork requires login and a personal ready workspace; other owners and accessible teams are rejected', async (t) => {
+test('plaza fork requires login and a ready workspace owned by the viewer', async (t) => {
   for (const [label, patch, status, reason] of [
     ['other owner', { createdUserId: 'stranger' }, 404, 'WORKSPACE_NOT_FOUND'],
-    ['own team', { teamId: 'team' }, 403, 'PERSONAL_WORKSPACE_REQUIRED'],
-    [
-      'team member',
-      { createdUserId: 'stranger', teamId: 'team' },
-      403,
-      'PERSONAL_WORKSPACE_REQUIRED',
-    ],
+    ['team member', { createdUserId: 'stranger', teamId: 'team' }, 403, 'OWNED_WORKSPACE_REQUIRED'],
     ['not ready', { status: 'building' }, 409, 'WORKSPACE_NOT_READY'],
     ['no resources', { activeResourceRevisionId: null }, 409, 'WORKSPACE_NOT_READY'],
   ] as const)
@@ -533,7 +528,7 @@ test('分支选项只接受本人的有效个人修订，提交时失效不能�
   assert.equal(f.tables.D2cSession.length, 2);
 });
 
-test('分支拒绝外部账号指定平台、团队目标、无效选项以及不属于本人的 Figma 凭据', async () => {
+test('分支拒绝外部账号指定平台、无效选项以及不属于本人的 Figma 凭据', async () => {
   const modelId = platformModelId(readConfig().modelConfigs[0]);
   for (const userId of ['github-42', 'guest-' + randomUUID()]) {
     const f = fixture();
@@ -556,8 +551,7 @@ test('分支拒绝外部账号指定平台、团队目标、无效选项以及�
     f.fork({ modelId, credentialId: 'author-figma' }),
     rejects(422, 'CREDENTIAL_UNAVAILABLE'),
   );
-  f.tables.D2cWorkspace[1].teamId = 'team';
-  await assert.rejects(f.fork({ modelId }), rejects(403, 'PERSONAL_WORKSPACE_REQUIRED'));
+
   assert.equal(f.writes.length, 0);
 });
 
@@ -968,6 +962,40 @@ function accessibleFixture() {
   });
   return f;
 }
+
+test('广场分支可以选择本人的团队工作区', async () => {
+  const f = fixture();
+  f.tables.D2cWorkspace[1].teamId = 'team';
+  f.file();
+  assert.equal((await f.fork()).workspaceId, f.input.workspaceId);
+});
+
+test('会话分支沿用团队或公共工作区写权限，保留原会话和幂等性', async () => {
+  for (const teamId of ['team', PUBLIC_TEAM_ID]) {
+    const f = accessibleFixture();
+    Object.assign(f.tables.D2cWorkspace[1], { teamId, createdUserId: 'stranger' });
+    f.file();
+    const branch = await f.direct();
+    assert.equal(branch.workspaceId, f.input.workspaceId);
+    assert.equal((await f.direct()).sessionId, branch.sessionId);
+    assert.equal(f.tables.D2cSession[0].workspaceId, 'source-workspace');
+    assert.equal(f.tables.D2cSession[1].createdUserId, 'viewer');
+  }
+});
+
+test('目标团队不可访问或提交前改变归属时拒绝分支', async () => {
+  const f = accessibleFixture();
+  f.file();
+  Object.assign(f.tables.D2cWorkspace[1], { teamId: 'other', createdUserId: 'stranger' });
+  await assert.rejects(f.direct(), rejects(404, 'WORKSPACE_NOT_FOUND'));
+  assert.equal(f.writes.length, 0);
+  f.tables.D2cWorkspace[1].teamId = 'team';
+  f.beforeTransaction(() => {
+    f.tables.D2cWorkspace[1].teamId = PUBLIC_TEAM_ID;
+  });
+  await assert.rejects(f.direct(), rejects(409, 'WORKSPACE_NOT_READY'));
+  assert.equal(f.writes.length, 0);
+});
 
 test('accessible session forks its committed files, completed messages and scoped attachments without publication', async () => {
   const f = accessibleFixture();

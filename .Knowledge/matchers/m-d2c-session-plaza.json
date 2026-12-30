@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "分支目标工作区",
+    "分支到团队工作区",
     "分支选模",
     "版本分支模型",
     "分支头像",

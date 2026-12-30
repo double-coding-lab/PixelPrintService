@@ -1,3 +1,4 @@
+import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -129,6 +130,8 @@ test(
     workspaces[20] = { ...workspaces[20], status: 'ready', name: '本人就绪工作区' };
     workspaces[21] = { ...workspaces[21], status: 'ready', isOwner: false };
     workspaces[22] = { ...workspaces[22], status: 'ready', teamId: 'team' };
+    workspaces[23] = { ...workspaces[23], status: 'ready', teamId: 'team', isOwner: false };
+    workspaces[24] = { ...workspaces[24], status: 'ready', teamId: PUBLIC_TEAM_ID };
     workspaces[40] = {
       ...workspaces[40],
       status: 'ready',
@@ -166,7 +169,7 @@ test(
       if (url.pathname === '/api/d2c/plaza/sessions/share') return send(session);
       if (url.pathname === '/api/d2c/workspaces') {
         const current = Number(url.searchParams.get('page'));
-        assert.equal(url.searchParams.get('scope'), 'personal');
+        assert.equal(url.searchParams.get('scope'), null);
         assert.equal(url.searchParams.get('pageSize'), '20');
         if (failPage && current === 2) return fail(503, '第二页读取失败');
         res.setHeader('Content-Type', 'application/json');
@@ -297,7 +300,7 @@ test(
 
     const dialog = page.getByRole('dialog', { name: '创建分支并继续', exact: true });
     const name = dialog.getByRole('textbox', { name: '分支名称' });
-    const workspace = dialog.getByRole('combobox', { name: '个人工作区' });
+    const workspace = dialog.getByRole('combobox', { name: '目标工作区' });
     const create = dialog.getByRole('button', { name: /创建分支$/ });
     const cancel = dialog.getByRole('button', { name: /取\s*消/ });
     const recheck = dialog.getByRole('button', { name: '重新检查工作区和凭据' });
@@ -321,10 +324,12 @@ test(
     assert.deepEqual(await workspace.locator('option').allTextContents(), [
       '请选择工作区',
       '本人就绪工作区',
+      '工作区 22（团队）',
+      '工作区 24（公共空间）',
       '第三页个人工作区',
     ]);
     for (const current of [1, 2, 3]) {
-      assert.ok(reads.includes(`/api/d2c/workspaces?scope=personal&page=${current}&pageSize=20`));
+      assert.ok(reads.includes(`/api/d2c/workspaces?page=${current}&pageSize=20`));
     }
     await dialog.getByText('将复制公开聊天和当前代码', { exact: false }).waitFor();
     await close();
@@ -393,7 +398,7 @@ test(
 
     empty = true;
     await open.click();
-    await dialog.getByText('暂无就绪的个人工作区', { exact: false }).waitFor();
+    await dialog.getByText('暂无由你创建且已就绪的工作区', { exact: false }).waitFor();
     assert.equal(await create.isDisabled(), true);
     await close();
     empty = false;

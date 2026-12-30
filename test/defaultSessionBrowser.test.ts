@@ -213,11 +213,13 @@ test(
           json: {
             success: true,
             rows: [
+              { ...workspace('shared'), teamId: 'team', isOwner: false },
+              { ...workspace('public'), teamId: 'pixelprint-public', isOwner: false },
               workspace('two'),
               { ...workspace('one'), status: currentWorkspaceReady ? 'ready' : 'preparing' },
               workspace('empty'),
             ],
-            total: 3,
+            total: 5,
           },
         });
       if (path === '/teams' || path === '/sessions/active')
@@ -289,9 +291,13 @@ test(
       assert.equal(await create.isDisabled(), true);
       modelConfigured = true;
       await dialog.getByRole('button', { name: '重新检查工作区和凭据' }).click();
-      const destination = dialog.getByLabel('个人工作区');
+      const destination = dialog.getByLabel('目标工作区');
       await destination.locator('option[value="one"]').waitFor({ state: 'attached' });
       assert.equal(await destination.inputValue(), 'one');
+      await destination.selectOption('shared');
+      await dialog.getByText('目标团队成员可以查看新分支的对话、附件和代码。').waitFor();
+      await destination.selectOption('public');
+      await dialog.getByText('公共空间的所有用户都能查看新分支的对话、附件和代码。').waitFor();
       await destination.selectOption('two');
       await dialog.getByRole('button', { name: '重新检查工作区和凭据' }).click();
       await page.waitForFunction(
@@ -323,7 +329,7 @@ test(
       await page.getByRole('button', { name: '会话操作', exact: true }).click();
       await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
-      const destination = dialog.getByLabel('个人工作区');
+      const destination = dialog.getByLabel('目标工作区');
       await destination.locator('option[value="one"]').waitFor({ state: 'attached' });
       assert.equal(await destination.inputValue(), 'one');
       await dialog.getByLabel('分支名称').fill('同区分支');
@@ -338,7 +344,7 @@ test(
       await page.getByRole('button', { name: '会话操作', exact: true }).click();
       await page.getByRole('button', { name: '创建分支并继续', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '创建分支并继续' });
-      const destination = dialog.getByLabel('个人工作区');
+      const destination = dialog.getByLabel('目标工作区');
       await destination.locator('option[value="two"]').waitFor({ state: 'attached' });
       assert.equal(await destination.locator('option[value="one"]').count(), 0);
       assert.equal(await destination.inputValue(), 'two');

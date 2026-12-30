@@ -1,3 +1,4 @@
+import { PUBLIC_TEAM_ID } from '../../../src/shared/publicTeam';
 import PandaLoading from '../components/PandaLoading';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -47,7 +48,7 @@ export default function ForkSession(props: ForkSessionProps) {
   );
 }
 
-/** 仅选择本人就绪个人工作区，复制后沿工作台现有导航进入空闲会话。 */
+/** 会话分支可选有写权限的工作区，广场分支限本人创建的工作区。 */
 function ForkDialog({
   source,
   sourceName,
@@ -61,12 +62,14 @@ function ForkDialog({
   const [name, setName] = useState(() => `${sourceName.slice(0, 197)} 分支`);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState(preferredWorkspaceId ?? '');
+  const selectedTeam = workspaces.find((row) => row.workspaceId === workspaceId)?.teamId;
   const [credential, setCredential] = useState<Credential | null>(null);
   const models = useModelChoice(workspaceId, '', false, !!workspaceId);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const fromPlaza = source.kind === 'plaza';
   const pendingRef = useRef(false);
   const mounted = useRef(false);
   const busyCallback = useRef(onBusy);
@@ -84,12 +87,12 @@ function ForkDialog({
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    /** 工作区分页使用顶层 rows/total；筛选在遍历全部个人工作区之后进行。 */
+    /** 工作区分页使用顶层 rows/total；筛选在遍历全部可见工作区之后进行。 */
     async function readWorkspaces() {
       const rows: Workspace[] = [];
       for (let current = 1; ; current++) {
         const result = await page<Workspace>(
-          `/workspaces?scope=personal&page=${current}&pageSize=20`,
+          `/workspaces?page=${current}&pageSize=20`,
           controller.signal,
         );
         rows.push(...result.rows);
@@ -98,7 +101,10 @@ function ForkDialog({
       }
       return rows.filter(
         (workspace) =>
-          workspace.isOwner !== false && !workspace.teamId && workspace.status === 'ready',
+          workspace.status === 'ready' &&
+          (workspace.teamId
+            ? !fromPlaza || workspace.isOwner === true
+            : workspace.isOwner !== false),
       );
     }
     void Promise.all([
@@ -111,7 +117,7 @@ function ForkDialog({
         setWorkspaceId((selected) =>
           rows.some((workspace) => workspace.workspaceId === selected)
             ? selected
-            : (rows[0]?.workspaceId ?? ''),
+            : (rows.find((workspace) => !workspace.teamId)?.workspaceId ?? ''),
         );
         setCredential(status);
         setLoading(false);
@@ -124,7 +130,7 @@ function ForkDialog({
       },
     );
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, fromPlaza]);
 
   const canCreate =
     !disabled &&
@@ -239,7 +245,7 @@ function ForkDialog({
     >
       <div className="compact-form">
         {error && <Alert type="error" showIcon title={error} />}
-        <label htmlFor="fork-workspace">{loading && <PandaLoading size={24} />}个人工作区</label>
+        <label htmlFor="fork-workspace">{loading && <PandaLoading size={24} />}目标工作区</label>
         <select
           id="fork-workspace"
           disabled={loading || pending || disabled}
@@ -247,11 +253,16 @@ function ForkDialog({
           onChange={(event) => setWorkspaceId(event.target.value)}
         >
           <option value="" disabled>
-            {loading ? '正在读取全部个人工作区…' : '请选择工作区'}
+            {loading ? '正在读取工作区…' : '请选择工作区'}
           </option>
           {workspaces.map((workspace) => (
             <option key={workspace.workspaceId} value={workspace.workspaceId}>
               {workspace.name}
+              {workspace.teamId === PUBLIC_TEAM_ID
+                ? '（公共空间）'
+                : workspace.teamId
+                  ? '（团队）'
+                  : ''}
             </option>
           ))}
         </select>
@@ -259,7 +270,22 @@ function ForkDialog({
           <Alert
             type="info"
             showIcon
-            title="暂无就绪的个人工作区，请先前往工作台创建或准备工作区。"
+            title={
+              fromPlaza
+                ? '暂无由你创建且已就绪的工作区，请前往工作台创建或准备工作区。'
+                : '暂无可用的目标工作区，请先创建工作区或加入团队。'
+            }
+          />
+        )}
+        {selectedTeam && (
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              selectedTeam === PUBLIC_TEAM_ID
+                ? '公共空间的所有用户都能查看新分支的对话、附件和代码。'
+                : '目标团队成员可以查看新分支的对话、附件和代码。'
+            }
           />
         )}
         <label htmlFor="fork-name">分支名称</label>
