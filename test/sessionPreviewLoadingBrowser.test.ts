@@ -80,6 +80,15 @@ test(
     let revision = 1;
     let status = 'building';
     let posts = 0;
+    let restores = 0;
+    let restored = false;
+    const previous = {
+      previewId: 'p2',
+      target: 'h5',
+      entryPath: 'App.tsx',
+      fileRevision: 2,
+      status: 'ready',
+    };
     const npmRequests: string[] = [];
     let ticketAttempts = 0;
     let reissues = 0;
@@ -108,7 +117,13 @@ test(
         return route.abort();
       }
       let value: unknown;
-      if (url.pathname.endsWith('/scenes')) {
+      if (url.pathname.endsWith('/p2/restore') && request.method() === 'POST') {
+        restores++;
+        value = { ...previous, status: 'queued', localRebuildRequired: true };
+      } else if (url.pathname.endsWith('/previews/p2')) {
+        restored = true;
+        value = previous;
+      } else if (url.pathname.endsWith('/scenes')) {
         value = { scope: 'source', groups: [], actions: [] };
       } else if (url.pathname.endsWith('/ticket')) {
         const previewId = url.pathname.split('/').at(-2);
@@ -130,8 +145,9 @@ test(
       } else {
         if (request.method() === 'POST') posts++;
         value = {
-          current: summary(),
-          lastReady: null,
+          current: revision === 9 ? { ...previous, validatedFileRevision: 9 } : summary(),
+          lastReady: revision === 7 && restored ? previous : null,
+          ...(revision === 7 ? { restorePreviewId: 'p2' } : {}),
           entries: ['App.tsx'],
           fileRevision: revision,
         };
@@ -298,13 +314,30 @@ test(
     await note.locator('summary').click();
     assert.match(await note.innerText(), /MODULE_NOT_FOUND/);
     assert.equal(await note.locator('code').innerText(), 'pages/home/index.tsx');
+    await page.getByRole('button', { name: '恢复上次成功预览' }).click();
+    await page.getByText('正在显示上次成功预览').waitFor({ timeout: 5000 });
+    assert.match(
+      await page.locator('iframe[title="当前会话浏览器预览"]').getAttribute('src'),
+      /p2/,
+    );
+    assert.equal(restores, 1);
+    assert.ok(await note.isVisible(), '保留当前源码错误');
     revision = 8;
     await page.evaluate(() => (window as any).update(8));
     await page.getByText('预览缺少依赖，查看详情').waitFor({ timeout: 5000 });
+    // 显示比 p2 更新的成功批次后，再切回此前缓存的 p2。
+    status = 'ready';
+    await page.evaluate(() => (window as any).notify());
+    await page.locator('iframe[title="当前会话浏览器预览"][src*="/p8/"]').waitFor();
+    const buildsBeforeRevert = posts;
     revision = 9;
     status = 'ready';
     await page.evaluate(() => (window as any).update(9));
     await note.waitFor({ state: 'detached', timeout: 5000 });
+    await page
+      .locator('iframe[title="当前会话浏览器预览"][src*="/p2/"]')
+      .waitFor({ timeout: 5000 });
+    assert.equal(posts, buildsBeforeRevert);
     revision = 10;
     await page.evaluate(() => (window as any).update(10));
     await page

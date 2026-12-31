@@ -37,6 +37,7 @@ import type { AgentRecord } from './types';
 import { subagentEventSchema, type SubagentEvent } from './subagent';
 import { repairToolHistory, replayHistory } from './history';
 import { describeToolActivity } from './toolActivity';
+import { toolTimingFields } from './toolTiming';
 import { readToolFeedback } from './toolFeedback';
 import { figmaSessionName } from '../session/name';
 import {
@@ -559,6 +560,7 @@ export function createRunPersistence(
      * 超限条目在事务前拒绝，记录失败向上传播并使执行器停止。
      */
     async record(entry: AgentRecord) {
+      const timing = entry.kind === 'tool_result' ? toolTimingFields(entry.name, entry.callId) : {};
       const serialized = JSON.stringify(entry.sdkItem);
       const safeItem = JSON.parse(options.redact(serialized)) as Record<string, unknown>;
       if (Buffer.byteLength(JSON.stringify(safeItem)) > options.limits.textFileBytes)
@@ -582,7 +584,7 @@ export function createRunPersistence(
                   ...(entry.name ? { name: entry.name } : {}),
                   ...(entry.kind === 'tool_call' ? { detail: describeToolActivity(safeItem) } : {}),
                   ...(entry.kind === 'tool_result'
-                    ? { feedback: readToolFeedback(safeItem.output) }
+                    ? { feedback: readToolFeedback(safeItem.output), ...timing }
                     : {}),
                   status:
                     entry.kind === 'tool_call'

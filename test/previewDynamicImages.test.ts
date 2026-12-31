@@ -121,3 +121,35 @@ test('字体直连失败后只重试一次代理，格式错误保留缺失诊�
   assert.deepEqual(bad.missingAssets, [face.src]);
   assert.equal(connections.length, 1);
 });
+
+test(
+  '本地采集仅重试瞬时错误，未使用资源须由整页实测排除，实际缺图保留失败',
+  { skip: process.env.PREVIEW_CAPTURE_LOCAL_TEST !== '1' },
+  async (t) => {
+    const requests: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: URL | string, init: RequestInit) => {
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.credentials, 'omit');
+      requests.push(String(url));
+      return new Response(null, { status: String(url).endsWith('busy.png') ? 503 : 404 });
+    });
+    const capture = (load: boolean) =>
+      runLocalPreviewCapture({
+        signal: AbortSignal.timeout(45000),
+        target: 'h5',
+        inspection: { fullPage: true },
+        files: fixture(
+          `const list=['${base}busy.png','${base}deleted.png','https://unknown.invalid/deny.png'];if(${load})for(const src of list.slice(0,2)){const img=new Image();img.src=src;document.body.append(img)}`,
+        ),
+      });
+    const unused = await capture(false);
+    assert.deepEqual(unused.errors, []);
+    assert.deepEqual(unused.missingAssets, []);
+    assert.deepEqual(requests.sort(), [base + 'busy.png', base + 'busy.png', base + 'deleted.png']);
+    const missing = await capture(true);
+    assert.ok(missing.errors.some((error) => error.code === 'CDN_ASSET_NOT_FOUND'));
+    assert.ok(missing.errors.some((error) => error.code === 'CDN_ASSET_UNAVAILABLE'));
+    assert.ok(missing.missingAssets.includes(base + 'deleted.png'));
+    assert.equal(requests.length, 6);
+  },
+);

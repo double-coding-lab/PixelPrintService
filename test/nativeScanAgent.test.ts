@@ -430,3 +430,146 @@ test('原生报告已保存但回执丢失，按同一归一化函数认领，�
   const old = JSON.stringify({ ...JSON.parse(request), nativeScan: { fingerprint: 'old' } });
   assert.equal(await task.reconcile(reportPath, old), false);
 });
+
+/** 主图发起合并与预览，程序自动补审。模型重复读取或持续换页，不提交语义结论。 */
+async function autoReview(
+  mode: 'repeat' | 'pages' | 'usage' | 'native' | 'global' | 'large' | 'retry' | 'many',
+) {
+  const files = new Map<string, string>();
+  const entry = 'pages/page/index.tsx';
+  const model = new FakeToolCallingModel();
+  let rootCalls = 0;
+  let childCalls = 0;
+  let scans = 0;
+  const reasons: string[] = [];
+  model.bindTools = () => model;
+  model._generate = async (messages) => {
+    const root = messages.some((m) => m.type === 'system' && m.text.includes('AUTO_ROOT'));
+    if (root) assert.equal(++rootCalls, 1, '控制器应直接交付待验证结果');
+    else childCalls++;
+    if (!root && mode === 'retry') throw Object.assign(new Error('unavailable'), { status: 503 });
+    const message = new AIMessage({
+      content: '',
+      ...(mode === 'usage' && !root
+        ? { usage_metadata: { input_tokens: 49000, output_tokens: 100, total_tokens: 49100 } }
+        : {}),
+      tool_calls: root
+        ? [
+            { id: 'check', name: 'check_rules', args: { path: 'pages/page', mode: 'merge' } },
+            { id: 'inspect', name: 'inspect_preview', args: { entryPath: entry } },
+          ]
+        : [
+            {
+              id: 'read-' + childCalls,
+              name: 'read_file',
+              args: {
+                path: reportPath,
+                resource: false,
+                view: 'scan_pending',
+                offset: mode === 'repeat' ? 0 : childCalls - 1,
+                length: 1,
+              },
+            },
+          ],
+    });
+    return { generations: [{ message, text: message.text }] };
+  };
+  const checkpoint = Object.assign(new MemorySaver(), {
+    config(namespace = '') {
+      return { configurable: { thread_id: 'auto-review', checkpoint_ns: namespace } };
+    },
+  });
+  const subagentProgress = await createSubagentProgress(checkpoint, {
+    continuation: false,
+    identity: 'auto',
+    messageId: 'auto',
+  });
+  const unused = async () => assert.fail('unexpected tool');
+  const result = await runAgent({
+    model,
+    instructions: 'AUTO_ROOT',
+    checkpoint,
+    subagentProgress,
+    messages: [new HumanMessage({ content: '检查当前页面', id: 'auto' })],
+    maxTurns: mode === 'global' ? 1 : 30,
+    contextBudgetTokens: 1000000,
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    recordSubagent: async (event) => {
+      if (event.delivery?.reason) reasons.push(event.delivery.reason);
+    },
+    tools: {
+      list: async () => [...files.keys()],
+      read: async (path) => JSON.stringify({ content: files.get(path), nextOffset: null }),
+      write: async (path, content) => {
+        files.set(path, content);
+        return 'saved';
+      },
+      remove: unused,
+      figma: unused,
+      slices: unused,
+      acceptanceSnapshot: async () => ({
+        key: 'input-' + files.size,
+        sourceKey: 'source',
+        design: true,
+        target: 'h5',
+        scope: {
+          status: 'checked',
+          changes: [],
+          changedFiles: [entry],
+          affectedFiles: [entry],
+          affectedEntries: [entry],
+          checkedFiles: [entry],
+          externalDependencies: [],
+          diagnostics: [],
+        },
+      }),
+      rules: async () =>
+        JSON.stringify({
+          code: 'RULES_FAILED',
+          nativeScanDiagnostic: { file: reportPath, rootNodeId: '1:1', action: 'review_pending' },
+        }),
+      preview: {
+        build: unused,
+        inspect: async () => JSON.stringify({ ok: false }),
+        needsInspection: async () => false,
+      },
+      scanRules: async () => {
+        scans++;
+        const value = scan(mode !== 'native');
+        if (value.pending.length) {
+          value.pending[0].nodeIds = ['1:2', '1:3', '1:4', '1:5'];
+          if (mode === 'many')
+            value.pending[0].nodeIds = Array.from({ length: 4000 }, (_, i) => '2:' + i);
+          if (mode === 'large') value.pending[0].reason = '未判断'.repeat(6000);
+        }
+        return value;
+      },
+    },
+  });
+  assert.equal(scans, 1);
+  assert.ok(files.has(reportPath));
+  assert.equal(result.acceptance?.status, 'pending', result.output);
+  assert.equal(result.usage.requests, childCalls + 1 - Number(mode === 'retry'));
+  assert.equal(result.acceptance?.metrics.acceptance.modelCalls, childCalls);
+  if (mode !== 'native') {
+    assert.deepEqual(reasons, ['RULE_REVIEW_LIMIT']);
+    assert.match(result.output, /待验证.*补审/);
+  }
+  return childCalls;
+}
+
+for (const [mode, expected] of [
+  ['native', 0],
+  ['pages', 3],
+  ['repeat', 2],
+  ['usage', 1],
+  ['global', 0],
+  ['large', 0],
+  ['retry', 1],
+  ['many', 3],
+] as const) {
+  test('自动补审限制内部请求并保留报告 ' + mode, async () => {
+    assert.equal(await autoReview(mode), expected);
+  });
+}

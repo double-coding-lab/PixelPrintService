@@ -1,3 +1,4 @@
+import { resourceIssue } from '../../preview/resourceEvidence';
 import { editFileSchema, fileSha256Schema } from '../editFile';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { createMiddleware } from 'langchain';
@@ -5,7 +6,13 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { lottieImportReceipt } from './lottieReceipt';
 import { confirmedWrite } from './context';
-import { previewInspectionOptionsSchema } from '../../preview/interaction';
+import { inspectionPlan as inspectionArgs } from './localVerification';
+import { clickReturnEvidence, requiresClickReturn } from './interactionRoundTrip';
+import {
+  interactionRuleState,
+  invalidateRuleEvidence,
+  updateRuleEvidence,
+} from './interactionRules';
 import { readToolFeedback } from '../toolFeedback';
 import { localInteractionChange } from './followupScope';
 
@@ -13,10 +20,6 @@ import { localInteractionChange } from './followupScope';
 export function interactionChange(text: string, hasSourceFiles: boolean) {
   return localInteractionChange(text, hasSourceFiles);
 }
-
-const inspectionArgs = previewInspectionOptionsSchema.extend({
-  entryPath: z.string().max(512).nullish(),
-});
 
 export function isInteractionSourceWrite(call: { name: string; args: Record<string, unknown> }) {
   return (
@@ -167,15 +170,29 @@ const checkpointSchema = z.object({
   seen: z.array(z.string()).default([]),
   inspections: z.number().int().nonnegative().default(0),
   repeatedFailures: z.number().int().nonnegative().optional(),
+  motionObserved: z.boolean().default(false),
+  repairRounds: z.number().int().nonnegative().default(0),
+  repairPending: z.boolean().default(false),
+  confirmedDefect: z.boolean().default(false),
   inspectedEntry: z.string().max(512).optional(),
   bestMatchedAssertions: z.number().int().nonnegative().default(0),
   reminders: z.number().int().nonnegative().default(0),
   sinceInspection: z.number().int().nonnegative().default(0),
   progress: z.array(z.string()).default([]),
   passed: z.boolean().default(false),
+  assetBlocked: z.boolean().optional(),
   supplemented: z.boolean().default(false),
   verificationOnly: z.boolean().default(false),
   pendingInspection: inspectionArgs.optional(),
+  additionalInspections: inspectionArgs.array().optional(),
+  requiredPlans: z.number().int().nonnegative().default(0),
+  confirmedDialogs: z.array(z.string()).default([]),
+  passedPlans: inspectionArgs.array().default([]),
+  refreshedRoundTrip: z.boolean().default(false),
+  ...interactionRuleState.shape,
+  awaitingRules: z.boolean().default(false),
+  latestRevision: z.number().int().nonnegative().optional(),
+  beforeSaveRevision: z.number().int().nonnegative().optional(),
   pendingEdits: z.array(deferredEdit).max(32).optional(),
   pendingEditInspection: inspectionArgs.optional(),
   sourceChanged: z.boolean().default(false),
@@ -240,6 +257,7 @@ function midGestureEvidence(action: any, step: any) {
 export function satisfiesInteractionPlan(text: string, actions: unknown) {
   if (!Array.isArray(actions) || !actions.length) return false;
   if (plainHorizontalScroll(text)) return horizontalEvidence(actions);
+  if (requiresClickReturn(text) && !clickReturnEvidence(actions)) return false;
   const records = actions.filter((value) => value && typeof value === 'object') as Record<
     string,
     unknown
@@ -282,12 +300,20 @@ export function satisfiesInteractionPlan(text: string, actions: unknown) {
 }
 
 /** 对比真实观测：每段动作必须改变同一可观察状态，循环还需出现回环。 */
-export function interactionStateEvidence(text: string, actions: unknown, steps: unknown) {
+export function interactionStateEvidence(
+  text: string,
+  actions: unknown,
+  steps: unknown,
+  changedDialogs?: Set<string>,
+) {
   if (!Array.isArray(actions) || !Array.isArray(steps) || actions.length !== steps.length)
     return false;
   if (plainHorizontalScroll(text)) return horizontalEvidence(actions, steps);
+  if (requiresClickReturn(text) && !clickReturnEvidence(actions, steps)) return false;
   const histories = new Map<string, Array<string | number | boolean>>();
   let duringDrag = false;
+  let visibilityChanged = false;
+  let visibilityReturned = false;
   let moving = false,
     changed = false,
     returned = false;
@@ -323,6 +349,11 @@ export function interactionStateEvidence(text: string, actions: unknown, steps: 
     ]);
     const history = histories.get(key) ?? [];
     if (moving && history.length && history.at(-1) !== observed) {
+      if (['visible', 'hidden'].includes(action.state) && typeof observed === 'boolean') {
+        visibilityChanged = true;
+        if (/弹窗|对话框|浮层|dialog|modal/iu.test(text)) changedDialogs?.add(action.selector);
+        if (history.includes(observed)) visibilityReturned = true;
+      }
       changed = true;
       if (history.includes(observed) && history.length >= 2) returned = true;
     }
@@ -332,6 +363,10 @@ export function interactionStateEvidence(text: string, actions: unknown, steps: 
   return (
     moving &&
     changed &&
+    (!/弹窗|对话框|浮层|dialog|modal/iu.test(text) || visibilityChanged) &&
+    (!/(?:打开|展开).{0,32}(?:关闭|收起)|开关|开合/u.test(text) ||
+      !/弹窗|对话框|浮层|dialog|modal/iu.test(text) ||
+      visibilityReturned) &&
     (!requiresSelectionDuringDrag(text) || duringDrag) &&
     (!/循环|无限|loop|infinite/iu.test(text) || returned)
   );
@@ -347,19 +382,28 @@ export function incrementalVerification(state: Record<string, unknown>) {
  * 选中标记被另一元素替换时，原有文本检查只能证明各自存在。
  * 保留全部原断言，在独立预览中实测同一标记的显隐。仅扩充两次点击后回到初态的计划。
  */
-export function supplementToggleCheck(args: unknown) {
+export function supplementToggleCheck(args: unknown, text = '') {
   const parsed = inspectionArgs.safeParse(args);
   if (!parsed.success) return;
   const actions = parsed.data.actions;
   if (
     !actions ||
-    actions.length > 9 ||
+    actions.length >= 12 ||
     actions.some((a) => a.type !== 'click' && a.type !== 'expect')
   )
     return;
   const clicks = actions.flatMap((a, i) => (a.type === 'click' ? [i] : []));
   if (clicks.length !== 2) return;
   const [first, second] = clicks;
+  if (requiresClickReturn(text) && actions[first].selector === actions[second].selector) {
+    // 只用末态构造待执行的初态断言，不能把末态当作已经观测到的初态。
+    for (const final of actions.slice(second + 1)) {
+      const plan = [final, ...actions];
+      if (clickReturnEvidence(plan) && !clickReturnEvidence(actions))
+        return { ...parsed.data, actions: plan };
+    }
+  }
+  if (actions.length > 9) return;
   for (const initial of actions.slice(0, first)) {
     if (initial.type !== 'expect' || initial.state !== 'text' || !initial.text.trim()) continue;
     const { selector, text } = initial;
@@ -392,6 +436,7 @@ export function supplementToggleCheck(args: unknown) {
 
 /** 仅描述本轮用户要求，避免把其他交互的检查项目带入结果。 */
 function interactionLabel(text: string) {
+  if (requiresClickReturn(text)) return '连续点击同一控件两次，状态切换后回到初态';
   if (plainHorizontalScroll(text)) return '横向滚动';
   if (requiresSelectionDuringDrag(text)) return '拖动过程中的选中变化';
   if (/循环|无限|loop|infinite/iu.test(text)) return '循环切换';
@@ -414,13 +459,64 @@ function verificationSummary(state: Verification) {
     !reason || reason.includes('浏览器证据') || reason.includes('scrollLeft')
       ? '还无法确认操作前后的变化。'
       : reason;
-  const check = state.passed
-    ? `已在预览中验证${label}。`
-    : `${label}尚未通过验证。${missing}请在运行预览中手动确认。`;
+  const check = state.awaitingRules
+    ? `预览已确认${label}。规则检查尚未通过，整体改动尚未通过验证。`
+    : state.passed
+      ? `已在预览中验证${label}。`
+      : state.assetBlocked
+        ? '本次操作断言通过。' + missing + '视觉验收待确认，整体尚未通过验证。'
+        : `${label}尚未通过验证。${missing}请在运行预览中手动确认。`;
   const visual =
     state.visualConclusion ??
     (state.visualBaseline && state.sourceChanged ? '改动前后的外观还未确认。' : '');
-  return saved + check + visual;
+  const motion =
+    state.passed &&
+    !state.motionObserved &&
+    /动画|动效|过渡|animation|transition/iu.test(state.text)
+      ? '动作断言仅确认状态变化，动画过程需单独核对。'
+      : '';
+  const rules = state.outstandingRules.length && !state.awaitingRules ? '规则检查尚未通过。' : '';
+  return saved + check + rules + motion + visual;
+}
+
+/** 收取子任务时只认平台列出的已保存文件，扫描报告不会改变按钮的运行源码。 */
+function delegatedSources(result: ToolMessage): string[] {
+  try {
+    const receipt = JSON.parse(result.text);
+    const items = receipt.agents ?? [{ result: receipt }];
+    return items.flatMap((item: { result?: unknown }) => {
+      try {
+        const saved = typeof item.result === 'string' ? JSON.parse(item.result) : item.result;
+        return Array.isArray(saved?.files)
+          ? saved.files.filter((path: unknown) =>
+              isInteractionSourceWrite({ name: 'write_file', args: { path } }),
+            )
+          : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** 修改或未知写入后清空上一次的成功证据，保留尚待复查的规则范围。 */
+function invalidateVerification(current: Verification, files: string[]) {
+  invalidateRuleEvidence(current, files);
+  current.beforeSaveRevision =
+    current.latestRevision ?? current.actionRevision ?? current.visualBaseline?.fileRevision;
+  current.sourceChanged = true;
+  current.motionObserved = false;
+  current.refreshedRoundTrip = false;
+  current.passedPlans = [];
+  current.supplemented = false;
+  current.problems = [];
+  current.passed = false;
+  current.awaitingRules = false;
+  current.actionRevision = undefined;
+  current.visualCandidate = undefined;
+  current.visualConclusion = undefined;
 }
 
 /**
@@ -431,14 +527,41 @@ export function createIncrementalVerificationMiddleware(input: {
   admissionId?: string;
   userText: string;
   hasSourceFiles: boolean;
+  requirements?: () => Promise<{ entry: string; rulesReady: boolean } | undefined>;
+  needsInspection?: () => Promise<boolean>;
+  finalCheck?: (entry?: string, revision?: number) => Promise<string | undefined>;
   finish: (message: AIMessage) => Promise<void>;
 }) {
-  const terminal = async (state: Verification) => {
+  const terminal = async (state: Verification, explicit?: AIMessage) => {
+    const check =
+      state.passed && state.sourceChanged
+        ? await input.finalCheck?.(state.inspectedEntry, state.actionRevision)
+        : undefined;
+    const visualPending = state.visualConclusion && !state.visualConclusion.startsWith('视觉一致');
+    const motion =
+      !state.motionObserved && /动画|动效|过渡|animation|transition/iu.test(state.text);
+    const status =
+      explicit?.response_metadata.platformAcceptance ??
+      ((state.confirmedDefect && !state.passed) ||
+      state.visualConclusion?.startsWith('发现视觉变化')
+        ? 'failed'
+        : state.passed &&
+            !state.outstandingRules.length &&
+            !check &&
+            !visualPending &&
+            !motion &&
+            (!state.visualBaseline || !!state.visualConclusion)
+          ? 'passed'
+          : 'pending');
+    const summary = verificationSummary(state) + (check ?? '');
+    const label =
+      status === 'passed' ? '验收通过。' : status === 'failed' ? '验收失败。' : '待验证。';
     const message = new AIMessage({
       id: createHash('sha256')
         .update(JSON.stringify([state.admissionId ?? 'resume', state.guidance.at(-1) ?? 'initial']))
         .digest('hex'),
-      content: verificationSummary(state),
+      content: explicit?.text ?? (input.finalCheck ? label + summary : summary),
+      response_metadata: { platformAcceptance: status },
     });
     await input.finish(message);
     return {
@@ -514,13 +637,11 @@ export function createIncrementalVerificationMiddleware(input: {
               (edit, index) =>
                 paired[index].length === 1 && confirmedSourceChange(edit, paired[index][0]),
             );
-            if (changed) {
-              current.sourceChanged = true;
-              current.supplemented = false;
-              current.problems = [];
-              current.passed = false;
-              current.visualCandidate = undefined;
-            }
+            if (changed || !known)
+              invalidateVerification(
+                current,
+                current.pendingEdits.map((edit) => edit.args.path),
+              );
             current.pendingInspection = saved ? current.pendingEditInspection : undefined;
             current.pendingEdits = undefined;
             current.pendingEditInspection = undefined;
@@ -550,24 +671,48 @@ export function createIncrementalVerificationMiddleware(input: {
         while (index >= 0 && ToolMessage.isInstance(state.messages[index]))
           results.unshift(state.messages[index--] as ToolMessage);
         const source = state.messages[index];
-        const mutated =
-          source &&
-          AIMessage.isInstance(source) &&
-          results.some((result) => {
+        const changedFiles: string[] = [];
+        const batchRevisions = new Map<string, number>();
+        if (source && AIMessage.isInstance(source)) {
+          for (const result of results) {
             const call = source.tool_calls?.find((value) => value.id === result.tool_call_id);
-            return (
-              call &&
-              !current.seen.includes(result.tool_call_id) &&
-              confirmedSourceChange(call, result)
-            );
-          });
-        if (mutated) {
-          current.sourceChanged = true;
-          current.supplemented = false;
-          current.problems = [];
-          current.passed = false;
-          current.visualCandidate = undefined;
+            if (!call || current.seen.includes(result.tool_call_id)) continue;
+            if (confirmedSourceChange(call, result))
+              changedFiles.push(String(call.args.path ?? ''));
+            if (call.name === 'wait_subagents' || call.name === 'delegate_agent')
+              changedFiles.push(...delegatedSources(result));
+            if (result.status === 'error' || (result.name && result.name !== call.name)) continue;
+            if (!['inspect_preview', 'check_rules', 'write_file', 'edit_file'].includes(call.name))
+              continue;
+            try {
+              const revision = JSON.parse(result.text).fileRevision;
+              if (Number.isSafeInteger(revision) && revision >= 0)
+                batchRevisions.set(result.tool_call_id, revision);
+            } catch {
+              // 无版本的动作回执不能作为通过证据。
+            }
+          }
         }
+        const mutated = changedFiles.length > 0;
+        if (mutated && current.repairPending) {
+          current.repairRounds++;
+          current.repairPending = false;
+          current.confirmedDefect = false;
+        }
+        if (mutated) invalidateVerification(current, changedFiles);
+        for (const revision of batchRevisions.values())
+          current.latestRevision = Math.max(current.latestRevision ?? 0, revision);
+        if (batchRevisions.size) invalidateRuleEvidence(current, [], current.latestRevision);
+        const actionPlans = new Set<string>();
+        const passedPlans: Verification['passedPlans'] = [];
+        const dialogs = new Set<string>();
+        const revisions = new Set<number>();
+        let missingRevision = false;
+        let batchFailure: string | undefined;
+        let actionResults = 0;
+        let motionObserved = false;
+        let blockedByAssets = false;
+        const failuresBeforeBatch = current.repeatedFailures;
         if (source && AIMessage.isInstance(source)) {
           if (source.tool_calls?.some((call) => !current.seen.includes(call.id ?? ''))) {
             if (
@@ -593,7 +738,21 @@ export function createIncrementalVerificationMiddleware(input: {
             const pending = inspectionArgs.safeParse(
               source.response_metadata.platformDeferredInteraction,
             );
-            if (pending.success) current.pendingInspection = pending.data;
+            if (pending.success) {
+              const writes = source.tool_calls.filter(isInteractionSourceWrite);
+              const saved =
+                writes.length &&
+                writes.every((write) => {
+                  const receipts = results.filter((result) => result.tool_call_id === write.id);
+                  return receipts.length === 1 && confirmedSourceChange(write, receipts[0]);
+                });
+              current.pendingInspection = saved ? pending.data : undefined;
+              if (!saved) current.problems = ['修改未全部确认保存，请先核对源码。'];
+            }
+            const extras = inspectionArgs
+              .array()
+              .safeParse(source.response_metadata.platformAdditionalInspections);
+            if (extras.success) current.additionalInspections = extras.data;
           }
           for (const result of results) {
             if (current.seen.includes(result.tool_call_id)) continue;
@@ -612,8 +771,21 @@ export function createIncrementalVerificationMiddleware(input: {
               current.verificationOnly = false;
               current.reminders = 0;
             }
+            if (call.name === 'check_rules') {
+              const revision = batchRevisions.get(result.tool_call_id);
+              updateRuleEvidence(
+                current,
+                call.args,
+                result,
+                mutated ||
+                  (revision !== undefined &&
+                    (revision !== current.latestRevision ||
+                      revision <= (current.beforeSaveRevision ?? -1))),
+              );
+            }
             if (call.name !== 'inspect_preview') continue;
             current.pendingInspection = undefined;
+            if (!current.pendingEdits?.length) current.additionalInspections = undefined;
             // Also protect a pre-upgrade checkpoint whose mixed tools already ran.
             if (mutated) {
               const pending = inspectionArgs.safeParse(call.args);
@@ -632,7 +804,7 @@ export function createIncrementalVerificationMiddleware(input: {
                 if (
                   report.ok &&
                   !report.coverage?.comparison &&
-                  !report.missingAssets?.length &&
+                  !resourceIssue(report) &&
                   snapshot.success
                 ) {
                   if (!current.sourceChanged && !current.visualBaseline)
@@ -652,11 +824,16 @@ export function createIncrementalVerificationMiddleware(input: {
             }
             current.verificationOnly = false;
             current.inspections++;
+            actionResults++;
+            actionPlans.add(JSON.stringify([call.args.entryPath, call.args.actions]));
             current.sinceInspection = 0;
             current.inspectedEntry = undefined;
             let matched = 0;
             try {
               const report = JSON.parse(result.text);
+              const revision = batchRevisions.get(result.tool_call_id);
+              if (revision !== undefined) revisions.add(revision);
+              else missingRevision = true;
               if (
                 result.status !== 'error' &&
                 typeof report.entryPath === 'string' &&
@@ -675,7 +852,16 @@ export function createIncrementalVerificationMiddleware(input: {
                   (step: { type?: string; passed?: boolean }, i: number) =>
                     step.passed === true && step.type === actions[i].type,
                 );
+              const unavailable = resourceIssue(report);
               const clean =
+                !report.layout?.issues?.length &&
+                !report.sliceAudit?.failures &&
+                !report.sliceAudit?.unverified &&
+                !report.sliceAudit?.truncated &&
+                (!call.args.focusSelector || report.interaction?.focus?.passed === true) &&
+                (!call.args.entryPath || report.entryPath === call.args.entryPath) &&
+                (!call.args.animation || report.animation?.status === 'changed') &&
+                (!call.args.layoutChecks?.length || (report.layout && !report.layout.truncated)) &&
                 !report.errors?.some(
                   (error: { code?: string }) =>
                     ![
@@ -683,15 +869,47 @@ export function createIncrementalVerificationMiddleware(input: {
                       'SCREENSHOT_BYTE_LIMIT',
                       'NESTED_SCROLL_CONTAINER_CLIPPED',
                     ].includes(error.code ?? ''),
-                ) && !report.missingAssets?.length;
+                ) &&
+                !unavailable;
+              const changedDialogs = new Set<string>();
               const evidence =
                 completed &&
                 validPlan &&
-                interactionStateEvidence(current.text, call.args.actions, steps);
+                interactionStateEvidence(current.text, call.args.actions, steps, changedDialogs);
               if (ran && validPlan) matched = matchedAssertions(call.args.actions, steps);
+              blockedByAssets = !!(
+                ran &&
+                evidence &&
+                unavailable &&
+                (!call.args.entryPath || report.entryPath === call.args.entryPath) &&
+                (!call.args.focusSelector || report.interaction?.focus?.passed === true)
+              );
               current.passed = ran && completed && clean && evidence;
-              if (current.passed && Number.isSafeInteger(report.fileRevision))
-                current.actionRevision = report.fileRevision;
+              if (current.passed && call.args.animation && report.animation?.status === 'changed')
+                motionObserved = true;
+              if (
+                input.finalCheck &&
+                current.sourceChanged &&
+                ran &&
+                !unavailable &&
+                !current.passed &&
+                (report.layout?.issues?.length ||
+                  report.sliceAudit?.failures ||
+                  (Array.isArray(steps) &&
+                    steps.some((step: { reason?: string }) => step?.reason === 'assertion_failed')))
+              ) {
+                current.confirmedDefect = true;
+                current.repairPending = true;
+              }
+              if (current.passed) {
+                // 默认入口由实际成功回执绑定。重放仍须核对当前受影响页面，不能推断缺失的回执。
+                const plan = inspectionArgs.safeParse({
+                  ...call.args,
+                  entryPath: call.args.entryPath ?? current.inspectedEntry,
+                });
+                if (plan.success) passedPlans.push(plan.data);
+              }
+              if (current.passed) for (const selector of changedDialogs) dialogs.add(selector);
               current.problems = [];
               if (!ran) current.problems.push('预览未能正常运行。');
               else if (!completed) {
@@ -706,9 +924,7 @@ export function createIncrementalVerificationMiddleware(input: {
                       : '浏览器未能完成预期操作。',
                 );
               } else if (!clean)
-                current.problems.push(
-                  report.missingAssets?.length ? '预览中有资源未加载。' : '预览运行时出现错误。',
-                );
+                current.problems.push(unavailable ?? '预览运行、布局或视觉检查未通过。');
               else if (!evidence) {
                 current.problems.push(
                   !validPlan
@@ -719,7 +935,8 @@ export function createIncrementalVerificationMiddleware(input: {
                 );
                 if (!current.supplemented && !plainHorizontalScroll(current.text)) {
                   current.supplemented = true;
-                  if (validPlan) current.pendingInspection = supplementToggleCheck(call.args);
+                  if (validPlan || requiresClickReturn(current.text))
+                    current.pendingInspection = supplementToggleCheck(call.args, current.text);
                   if (!current.pendingInspection) current.verificationOnly = true;
                 }
               }
@@ -727,6 +944,7 @@ export function createIncrementalVerificationMiddleware(input: {
               current.passed = false;
               current.problems = ['浏览器没有返回完整的检查结果。'];
             }
+            if (!current.passed) batchFailure ??= current.problems[0];
             if (
               current.passed ||
               (!plainHorizontalScroll(current.text) && matched > current.bestMatchedAssertions)
@@ -735,6 +953,112 @@ export function createIncrementalVerificationMiddleware(input: {
             if (!current.passed) current.repeatedFailures++;
             current.bestMatchedAssertions = Math.max(current.bestMatchedAssertions, matched);
           }
+        }
+        // 同一批所有交互计划都必须通过。独立计划按修订和参数复用之前通过的截图。
+        current.requiredPlans = Math.max(current.requiredPlans, actionPlans.size);
+        if (actionResults) {
+          current.motionObserved = motionObserved;
+          current.assetBlocked = undefined;
+          current.awaitingRules = false;
+          current.actionRevision = undefined;
+          current.visualCandidate = undefined;
+          if (
+            actionPlans.size === current.requiredPlans &&
+            (current.requiredPlans > 1 || requiresClickReturn(current.text))
+          )
+            current.passedPlans = passedPlans;
+          const invalidRevision =
+            actionPlans.size < current.requiredPlans ||
+            missingRevision ||
+            revisions.size !== 1 ||
+            current.latestRevision === undefined ||
+            !revisions.has(current.latestRevision) ||
+            current.latestRevision <= (current.beforeSaveRevision ?? -1);
+          if (invalidRevision) batchFailure ??= '需要在最新修订完成全部交互计划。';
+          if (
+            current.confirmedDialogs.some((selector) => !dialogs.has(selector)) ||
+            (/(?:两|二|2)个(?:不同的)?(?:弹窗|对话框|浮层)/u.test(current.text) && dialogs.size < 2)
+          )
+            batchFailure ??= '需要分别验证每个弹窗的显隐变化。';
+          if (current.requiredPlans > 1 && dialogs.size)
+            current.confirmedDialogs = [...new Set([...current.confirmedDialogs, ...dialogs])];
+          if (batchFailure && (current.requiredPlans > 1 || current.passed)) {
+            current.passed = false;
+            current.problems = [batchFailure];
+            current.repeatedFailures = failuresBeforeBatch + 1;
+            current.pendingInspection = undefined;
+            current.verificationOnly = false;
+          }
+          // 当前修订单个操作计划已完成。资源阻断不值得重新点击，更不能计为整体验收通过。
+          if (
+            blockedByAssets &&
+            !invalidRevision &&
+            actionResults === 1 &&
+            current.requiredPlans === 1 &&
+            !mutated &&
+            !current.guidance.length &&
+            (!current.sourceChanged ||
+              (await input.requirements?.())?.entry === current.inspectedEntry)
+          ) {
+            return terminal({ ...current, passed: false, assetBlocked: true });
+          }
+          if (current.passed) current.actionRevision = current.latestRevision;
+        }
+        const required =
+          current.sourceChanged && (current.passed || current.awaitingRules)
+            ? await input.requirements?.()
+            : undefined;
+        // 规则补审可能使并行预览过期。只对用户明确要求的往返操作重用计划，不能复用过期结果。
+        const plan =
+          current.requiredPlans === 1 && current.passedPlans.length === 1
+            ? current.passedPlans[0]
+            : undefined;
+        const page = required?.entry.slice(0, required.entry.lastIndexOf('/'));
+        const merged = page && current.passedRules[JSON.stringify([page, 'merge'])];
+        const stale =
+          current.actionRevision !== current.latestRevision ||
+          (required?.rulesReady &&
+            plan &&
+            !current.outstandingRules.length &&
+            (await input.needsInspection?.()));
+        if ((current.awaitingRules || current.passed) && stale) {
+          if (
+            !current.refreshedRoundTrip &&
+            !current.guidance.length &&
+            !current.outstandingRules.length &&
+            !current.pendingInspection &&
+            required?.rulesReady &&
+            current.inspectedEntry === required.entry &&
+            merged &&
+            (merged.revision === undefined || merged.revision === current.latestRevision) &&
+            plan?.entryPath === required.entry &&
+            plan.actions &&
+            requiresClickReturn(current.text) &&
+            satisfiesInteractionPlan(current.text, plan.actions)
+          ) {
+            current.pendingInspection = plan;
+            current.refreshedRoundTrip = true;
+          }
+          current.passed = false;
+          current.awaitingRules = false;
+          current.actionRevision = undefined;
+          current.visualCandidate = undefined;
+          current.problems = ['修订已变化，需要重新验证最新版本。'];
+        }
+        if (required && current.inspectedEntry !== required.entry) {
+          current.passed = false;
+          current.awaitingRules = false;
+          current.problems = ['操作结果未覆盖已修改的页面入口。'];
+        }
+        const rulesRecovered =
+          current.awaitingRules &&
+          !current.outstandingRules.length &&
+          required?.rulesReady !== false;
+        if (current.passed || current.awaitingRules) {
+          current.awaitingRules =
+            current.outstandingRules.length > 0 || required?.rulesReady === false;
+          current.passed = !current.awaitingRules;
+          current.problems = current.awaitingRules ? ['规则检查尚未通过。'] : [];
         }
         // 同批并行修改和截图不能证明最后保存的源码已通过，要求对新修订单独复验。
         if (mutated && current.pendingInspection) {
@@ -759,11 +1083,15 @@ export function createIncrementalVerificationMiddleware(input: {
                   call.args.actions.length,
               ),
           );
-          if (finishedActions && current.sourceChanged && current.visualBaseline) {
+          if (
+            (finishedActions || rulesRecovered) &&
+            current.sourceChanged &&
+            current.visualBaseline
+          ) {
+            const { entryPath, focusSelector } = current.visualBaseline;
             current.pendingInspection = {
-              entryPath: current.visualBaseline.entryPath,
-              focusSelector: current.visualBaseline.focusSelector,
-              ...(!current.visualBaseline.focusSelector ? { fullPage: true } : {}),
+              entryPath,
+              ...(focusSelector === undefined ? { fullPage: true } : { focusSelector }),
             };
             return { _pixelprintIncrementalVerification: current };
           }
@@ -771,6 +1099,7 @@ export function createIncrementalVerificationMiddleware(input: {
           if (current.guidance.length) return { _pixelprintIncrementalVerification: current };
           return terminal(current);
         }
+        if (current.repairPending && current.repairRounds >= 2) return terminal(current);
         if (plainHorizontalScroll(current.text) && current.repeatedFailures >= 2)
           return terminal(current);
         if (current.repeatedFailures >= 3) return terminal(current);
@@ -795,6 +1124,8 @@ export function createIncrementalVerificationMiddleware(input: {
         const last = state.messages.at(-1);
         if (!current?.enabled || !last || !AIMessage.isInstance(last) || last.tool_calls?.length)
           return;
+        if (last.response_metadata.platformAcceptance && input.finalCheck)
+          return terminal(current, last);
         if (current.passed) {
           if (current.visualCandidate) {
             const prefix = /^(视觉一致|发现视觉变化|无法对比)[：:](.{1,240})$/u.exec(
@@ -803,6 +1134,7 @@ export function createIncrementalVerificationMiddleware(input: {
             if (
               prefix?.[1] === '发现视觉变化' &&
               !current.visualRepairAttempted &&
+              current.repairRounds < 2 &&
               current.inspections < 3
             ) {
               return {
@@ -811,6 +1143,7 @@ export function createIncrementalVerificationMiddleware(input: {
                   passed: false,
                   visualCandidate: undefined,
                   visualRepairAttempted: true,
+                  repairPending: true,
                   visualConclusion: prefix[0],
                   problems: [prefix[0]],
                   reminders: 0,
@@ -832,7 +1165,12 @@ export function createIncrementalVerificationMiddleware(input: {
           if (current.guidance.length && last.text.trim()) return;
           return terminal(current);
         }
-        if (current.supplemented || current.verificationOnly || current.reminders >= 1)
+        if (
+          current.awaitingRules ||
+          current.supplemented ||
+          current.verificationOnly ||
+          current.reminders >= 1
+        )
           return terminal({
             ...current,
             problems: current.problems.length ? current.problems : ['自动检查未能启动。'],

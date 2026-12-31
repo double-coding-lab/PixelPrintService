@@ -1,3 +1,4 @@
+import './helpers/projectFixture';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { nativeImageLoader } from '../src/functions/d2c/lottie/nativeLoader';

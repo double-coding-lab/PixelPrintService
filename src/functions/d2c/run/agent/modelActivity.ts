@@ -1,4 +1,5 @@
 import { diagnosticModelSchema, modelSourceSchema } from '../../../../shared/modelTimeout';
+import type { ReviewRequest } from './ruleReviewBudget';
 import { attachRequestEncoding, type RequestEncodingDiagnostic } from './requestEncoding';
 import type { ModelRetryPlan } from './modelRetry';
 import { randomUUID } from 'node:crypto';
@@ -117,6 +118,7 @@ export type ModelRequestMetadata = Pick<
 
 /** 异步请求各自隔离，仅保留单调时钟与安全编号，不保存任何分片正文。 */
 const requestTiming = new AsyncLocalStorage<{
+  reviewRequest?: ReviewRequest;
   retryIndex?: number;
   model?: string;
   source?: ModelActivity['source'];
@@ -135,6 +137,11 @@ export function observeModelIdentity(model: string, source: NonNullable<ModelAct
   timing.model = diagnosticModelSchema.safeParse(model).data;
   timing.source = source;
   return (timing.retryIndex ?? 0) + 1;
+}
+
+/** 仅本次自动补审可设置输出限额，不修改并发共享的模型实例或观测事件。 */
+export function currentReviewRequest() {
+  return requestTiming.getStore()?.reviewRequest;
 }
 
 /** 记录本次实际发送字节的摘要；并发请求各自隔离，不持有正文。 */
@@ -197,9 +204,13 @@ export async function observeModelRequest<T>(
   publish?: (event: ModelActivity) => Promise<void>,
   signal?: AbortSignal,
   retry?: (error: unknown) => ModelRetryPlan | undefined,
-  metadata?: ModelRequestMetadata,
+  metadata?: ModelRequestMetadata & { reviewRequest?: ReviewRequest },
 ): Promise<T> {
-  if (!publish) return action();
+  // 没有事件订阅者时，出站预算仍须生效。
+  if (!publish)
+    return metadata?.reviewRequest
+      ? requestTiming.run({ reviewRequest: metadata.reviewRequest }, action)
+      : action();
   const requestMetadata = modelActivitySchema
     .pick({
       requestedReasoningEffort: true,
@@ -215,6 +226,7 @@ export async function observeModelRequest<T>(
   const started = performance.now();
   const timing: NonNullable<ReturnType<typeof requestTiming.getStore>> = {
     retryIndex: requestMetadata.retryIndex,
+    reviewRequest: metadata?.reviewRequest,
   };
   /** 在持久化和重试分类前固定终点，诊断存储耗时不计入模型耗时。 */
   const finishTiming = () => {

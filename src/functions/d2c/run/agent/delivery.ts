@@ -49,6 +49,8 @@ export function createDeliveryMiddleware(input: {
       hook: async (state) => {
         const last = state.messages.at(-1);
         if (!last || !AIMessage.isInstance(last) || last.tool_calls?.length) return;
+        // 主流程已经依据本轮证据裁决，不能再次打开一个独立的交付修复循环。
+        if (input.root && last.response_metadata.platformAcceptance) return;
         const current = await input.inspect();
         if (!current.problems.length) return;
         const previous = state._pixelprintDelivery;

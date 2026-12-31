@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { lottieImportReceipt } from './lottieReceipt';
 import { confirmedWrite } from './context';
 import { readToolFeedback } from '../toolFeedback';
+import type { ImageResolver } from './images';
+import { comparePreviewVisuals } from './visualComparison';
 
 const progressSchema = z.object({
   hasCapture: z.boolean(),
@@ -109,10 +111,45 @@ function bootstrap(current: InspectionState, messages: BaseMessage[]) {
 }
 
 /** 修复期的截图欠账随原生检查点保存，摘要或发布恢复不重新计算旧工具副作用。 */
-export function createVisualInspectionMiddleware() {
+export function createVisualInspectionMiddleware(resolveImage?: ImageResolver) {
+  // 同轮复用截图时，切图疑点也只提示一次，不依赖视觉规则是否返回 visualNotice。
+  const prompted = new Set<string>();
   return createMiddleware({
     name: 'PixelPrintVisualInspection',
     stateSchema: visualInspectionStateSchema,
+    // 只给本次真实工具回执附加有界结论。重放历史不读图，不另起模型请求。
+    wrapToolCall: async (request, handler) => {
+      const result = await handler(request);
+      if (
+        request.toolCall.name !== 'inspect_preview' ||
+        !ToolMessage.isInstance(result) ||
+        result.name !== 'inspect_preview' ||
+        result.tool_call_id !== request.toolCall.id ||
+        result.status === 'error' ||
+        typeof result.content !== 'string'
+      )
+        return result;
+      let report;
+      try {
+        report = JSON.parse(result.content);
+      } catch {
+        return result;
+      }
+      if (request.toolCall.args.entryPath && request.toolCall.args.entryPath !== report?.entryPath)
+        return result;
+      const visualComparison = await comparePreviewVisuals(report, resolveImage);
+      if (visualComparison?.review) {
+        const key = JSON.stringify([report.entryPath, report.fileRevision, report.imageRef]);
+        if (prompted.has(key)) delete visualComparison.review;
+        else {
+          prompted.add(key);
+          if (prompted.size > 32) prompted.delete(prompted.values().next().value!);
+        }
+      }
+      return visualComparison
+        ? new ToolMessage({ ...result, content: JSON.stringify({ ...report, visualComparison }) })
+        : result;
+    },
     beforeModel: async (state) => {
       const current: InspectionState = inspectionSchema.parse(
         structuredClone(

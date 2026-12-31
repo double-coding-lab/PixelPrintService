@@ -2,6 +2,7 @@ import PreviewScenes, { usePreviewScene } from './PreviewScenes';
 import {
   canRetryPreview,
   PREVIEW_RETRIES,
+  PREVIEW_BUILD_MS,
   previewRead,
   usePreviewHandoff,
 } from './previewRecovery';
@@ -78,6 +79,53 @@ export function SessionPreviewFrames({
             }}
           />
         ))}
+    </div>
+  );
+}
+
+/** 显式恢复固定批次，只读跟踪本机重建；切换会话或修订后忽略旧响应。 */
+function RestorePreview({ previewId, onReady }: { previewId: string; onReady: () => void }) {
+  const request = useRef<AbortController | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [failure, setFailure] = useState('');
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function restore() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setFailure('');
+    setRestoring(true);
+    const url = `/previews/${id(previewId)}`;
+    try {
+      const read = (path: string, init?: RequestInit) =>
+        previewRead(controller.signal, (signal) =>
+          data<SessionPreviewSummary>(path, { ...init, signal }),
+        );
+      let result = await read(url + '/restore', { method: 'POST', body: '{}' });
+      const deadline = Date.now() + PREVIEW_BUILD_MS;
+      while (result.localRebuildRequired && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        controller.signal.throwIfAborted();
+        result = await read(url);
+      }
+      controller.signal.throwIfAborted();
+      if (result.status !== 'ready')
+        throw new Error(result.error?.message || '预览尚未恢复，请稍后重试');
+      onReady();
+    } catch (reason) {
+      if (!controller.signal.aborted) setFailure(errorMessage(reason));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setRestoring(false);
+    }
+  }
+  return (
+    <div>
+      <Button size="small" loading={restoring} onClick={restore}>
+        恢复上次成功预览
+      </Button>
+      {failure && <span role="alert">{failure}</span>}
     </div>
   );
 }
@@ -260,11 +308,7 @@ export default function SessionPreviewPanel({
 
   useEffect(() => {
     if (!ready || frameError) return;
-    if (
-      shown?.preview.entryPath === ready.entryPath &&
-      shown.preview.fileRevision > ready.fileRevision
-    )
-      return;
+    // 内容回退可命中较早的 previewId；当前监视器与 frameKey 已隔离迟到的响应。
     const controller = new AbortController();
     let renewal: ReturnType<typeof setTimeout>;
     let failures = 0;
@@ -428,6 +472,29 @@ export default function SessionPreviewPanel({
                   currentState.current.error?.message || '预览构建失败，后续文件更新将自动重试'
                 }
                 description={<PreviewErrorDetails error={currentState.current.error} />}
+              />
+            ))}
+          {repositoryMode &&
+            currentState?.current?.status === 'failed' &&
+            currentState.restorePreviewId &&
+            (shown?.preview.previewId === currentState.restorePreviewId &&
+            ready?.previewId === currentState.restorePreviewId &&
+            !frameError ? (
+              <span role="status">正在显示上次成功预览</span>
+            ) : (
+              <RestorePreview
+                key={JSON.stringify([
+                  scope,
+                  currentState.fileRevision,
+                  currentState.restorePreviewId,
+                ])}
+                previewId={currentState.restorePreviewId}
+                onReady={() => {
+                  setFrameError('');
+                  watcher.current?.refresh();
+                  if (ready?.previewId === currentState.restorePreviewId)
+                    setTicketRetry((value) => value + 1);
+                }}
               />
             ))}
           {!shown &&

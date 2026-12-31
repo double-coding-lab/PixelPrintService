@@ -6,7 +6,7 @@ export async function prefetchFontAssets(
   files: Array<{ content: Buffer; mimeType: string }>,
   faces: readonly FontFace[] | undefined,
   signal: AbortSignal,
-  remainingBytes = 64 * 1024 * 1024,
+  remainingBytes: number | { remaining: number } = 64 * 1024 * 1024,
   proxyUrl?: string,
 ) {
   const catalog = fontFacesSchema.parse(faces ?? defaultFontFaces);
@@ -20,7 +20,7 @@ export async function prefetchFontAssets(
   const missingAssets: string[] = [];
   const errors = new Set<string>();
   let index = 0;
-  let total = 0;
+  const bytes = typeof remainingBytes === 'number' ? { remaining: remainingBytes } : remainingBytes;
   const selected = catalog.filter(
     (face, i) =>
       referenced.has(face.src) && catalog.findIndex((other) => other.src === face.src) === i,
@@ -77,7 +77,7 @@ export async function prefetchFontAssets(
               throw new Error();
             reason = 'FONT_ASSET_SIZE_LIMIT';
             const length = Number(response.headers.get('content-length'));
-            if (length > 10 * 1024 * 1024 || length > remainingBytes - total || !response.body)
+            if (length > 10 * 1024 * 1024 || length > bytes.remaining || !response.body)
               throw new Error();
             reader = response.body.getReader();
             const chunks: Buffer[] = [];
@@ -88,8 +88,9 @@ export async function prefetchFontAssets(
               reason = 'FONT_ASSET_SIZE_LIMIT';
               if (done) break;
               size += value.byteLength;
-              total += value.byteLength;
-              if (size > 10 * 1024 * 1024 || total > remainingBytes) throw new Error();
+
+              if (size > 10 * 1024 * 1024 || value.byteLength > bytes.remaining) throw new Error();
+              bytes.remaining -= value.byteLength;
               chunks.push(Buffer.from(value));
             }
             const content = Buffer.concat(chunks);

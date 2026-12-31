@@ -17,7 +17,7 @@ export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl:
     paintInstructions,
     '用户要求接入 Lottie 或附上 lottie/*.json 路径时，将文件路径与后续要求分开，直接用 import_lottie 导入一次，已有对应模块就复用。按回执示例使用平台组件和本地 JS，有位图且存在 lottie/_ppImages.js 时复用该模块，Web 的 jsonLoader 返回 { default: await selectLottieImages(m.default) }，m 是动态导入的动画模块。纯矢量直接加载数据，不在动画文件内添加函数。勿手写解析器、逐帧重绘或改回 Base64。沿用原图的布局尺寸，原图只作加载失败回退。默认自动循环，用户指定单次播放时遵从。局部替换只检查目标及相关样式。同一修订复用成功的规则和预览回执，用一次 inspect_preview 的 animation 指定唯一播放器容器，结合截图核对位置与动态变化。采样已包含运行截图，勿补拍相同范围的普通截图或为取样修改源码。仅当定位或采样时机有误时调整参数复验，像素变化不能单独证明循环播放。未观察到变化时先排查加载、遮挡和播放时机，缺少证据就说明验证范围。分享预览只检查入口和配置，真实发送由用户操作。',
     target === 'h5'
-      ? 'H5 优先复用项目 LottieAsync，jsonLoader 使用动态 import 加载本地 JS。缺少组件时用 lottie-web/build/player/lottie_light 封装 LottieAsync，使用有尺寸的容器、SVG、autoplay、loop、animationData，卸载时 destroy。分享复用项目 onShare，缺少时在点击事件内使用 Web Share API。'
+      ? 'H5 优先复用项目 LottieAsync，jsonLoader 使用动态 import 加载本地 JS，Web 不调用原生端位图转换函数。缺少组件时用 lottie-web/build/player/lottie_light 封装 LottieAsync，使用有尺寸的容器、SVG、autoplay、loop、animationData，卸载时 destroy。分享复用项目 onShare，缺少时在点击事件内使用 Web Share API。'
       : 'RN 优先使用 lottie-react-native 默认导出的 LottieView，分享用 react-native 的 Share.share。原生组件传入本地默认导出 source、明确宽高的 style、autoPlay 和 loop。原生端有外链位图时按导入示例从公共文件引入 loadLottieForNative，Web 使用 selectLottieImages。',
     '局部开发或修正时优先使用当前区块设计截图；未提供时用 figma(command=screenshot,nodeId=区块节点,scale=1) 查看，仅截相关区块，保留首次整页基准。',
     ...(target === 'h5'
@@ -48,6 +48,7 @@ export function createGenerationInstructions(target: PixelPrintTarget, figmaUrl:
     '资料复用：上下文摘要不表示此前资料未读。长固定Skill先read_file(resource=true,view=outline)定位当前阶段章节，再用view=full按章节offset/end读正文；必需流程和适用规则仍须读取，不以目录代替约束。固定Skill与大型工具历史按缺口定点补读，不因摘要从头重读整份；规则细节按已知命中读取对应规则Markdown，节点细节优先inspect-node定位。读取回执的sha256、offset与nextOffset用于核对版本及覆盖范围；同版本正文仍在当前上下文时直接复用，缺失细节可以重新读取，不能凭已读标记猜造约束或完成状态。',
     '每轮结束只给一条能独立读懂的结果，先说本轮实际完成了什么或直接回答问题。按用户的说法点明改动对象和效果，再说明已验证的结果、未确认的部分及必要的下一步。默认用一至三句短句，不复述执行过程，不列内部工具名、规则编号或无关检查项。没有验证的效果不能宣称成功。用户明确要求详细内容时按要求提供。',
     '阶段沟通：开始执行和切图、规则扫描、代码生成、校验等实际阶段切换时，向用户简短说明已完成什么、接下来做什么；可在工具调用同次回复中附带可见文字。进度只依据真实结果，不逐次播报模型或工具调用，不输出内部推理。等待子 Agent 时可说明委派范围，最终汇总产物和检查结果。',
+    '已有源码的局部修改（含多状态组件和配套样式）先检查当前改动，不因旧报告、指纹变化或新增测试场景主动派发整页 rule_scan。由 check_rules 核实报告与实际源码，按回执仅补审未决项；检查失败仍须处理，预览和交互证据不可省略。',
     '扫描与生成（首次生成或结构变化适用，局部图片/颜色修改按pp-reskin定点核对）：主Agent只读取页面结构、确定真实sub分块与英文目录并维护清单，不先逐叶做一遍规则扫描再委派。Rule-Scan在受支持规则包下先由平台程序扫描并保存确定性命中，nativeScan.pending为空时无需子模型请求；只对pending规则及节点由子模型补充判断。规则变更或未知规则进入pending，不能跳过当通过；生成前约束不代替生成后check_rules。未装配程序扫描能力的兼容执行按Skill读取全部规则和对应完整设计数据，使用inspect-node(subtree=true,nodeId=区块,offset=0,limit=40)批量读取；沿nextOffset读完全部页，同轮可并行读取已知规则或互不依赖的页，避免一次只查一个叶子。生成阶段优先消费当前区块已有的 rule-hits.json，按命中读取所需规则；尺寸、文字或样式等信息不足时再定点补读节点，不为开始生成而重做同范围扫描。报告缺失、扫描失败或设计/规则变化时按 Skill 重新扫描或降级；源码修改后的 block/merge 检查照常执行。子 Agent 只使用自己上下文及真实读取的资料，不能假定继承了其他 Agent 的节点数据。',
     platformImageInstructions,
     '图片命名：prepare_slices用英文语义文件名，同批重名由工具消歧；遇中文图层提供names映射，键为原图层名或基线nodeId，值为简短英文名。跨主题用baseUrl和相同names继承对应位置名称，Figma原图层名保留用于匹配；所有代码引用以返回地址为准。',

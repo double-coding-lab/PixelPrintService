@@ -462,103 +462,122 @@ for (const id of ['I2:1;4:1', 'instance-a/library:card']) {
   });
 }
 
-test('截图后两次请求页面 merge 实际检查唯一绑定区块，主动写页面后恢复 merge', async (t) => {
-  const f = await fixture(t, 'h5');
-  const page = 'pages/home';
-  const directory = page + '/blocks/card';
-  const entry = page + '/index.tsx';
-  await fs.mkdir(path.join(f.workspace, 'pages'));
-  await fs.rename(path.join(f.workspace, 'page'), path.join(f.workspace, page));
-  const markup = `<div data-node-id="2:1">card<img data-node-id="2:3" src="${imageUrl}"/></div>`;
-  await f.write(directory + '/index.tsx', 'export default () => ' + markup);
-  await f.write(entry, 'export default () => <main>' + markup + '</main>');
-  await f.write(
-    '.d2c-cache/block-paths.json',
-    mapping(rootNodeId).replaceAll('page/blocks', page + '/blocks'),
-  );
-  const { tools } = await f.runtime();
-  const text =
-    '补上卡片背景图，卡片随数量拉伸（https://www.figma.com/design/design/Card?node-id=2-1）。';
-  const request = { path: page, mode: 'merge' };
-  const expected = { path: directory, mode: 'block' };
-  const steps = [
-    {
-      name: 'edit_file',
-      args: { path: directory + '/index.tsx', oldText: '>card<', newText: '>six<' },
-    },
-    { name: 'inspect_preview', args: { entryPath: entry } },
-    { name: 'check_rules', args: request },
-    { name: 'check_rules', args: request },
-    {
-      name: 'write_file',
-      args: { path: page + '/shared.scss', content: 'main { padding: 4px; }' },
-    },
-    { name: 'check_rules', args: request },
-  ];
-  let index = 0;
-  const model = new FakeToolCallingModel();
-  model.bindTools = () => model;
-  model._generate = async () => {
-    const step = steps[index++];
-    const message = step
-      ? new AIMessage({ content: '', tool_calls: [{ ...step, id: 'step-' + index }] })
-      : new AIMessage('检查完成');
-    return { generations: [{ text: message.text, message }] };
-  };
-  const receipts: string[] = [];
-  const dispatched: unknown[] = [];
-  const screenshots: string[] = [];
-  await runAgent({
-    model,
-    tools: {
-      ...tools,
-      preview: {
-        inspect: async (file) => {
-          assert.equal(file, entry);
-          assert.match(await fs.readFile(path.join(f.workspace, entry), 'utf8'), />six</);
-          screenshots.push(file!);
-          return JSON.stringify({ ok: true, entryPath: entry, fileRevision: 2 });
+for (const managed of [false, true])
+  test(
+    managed
+      ? '验收编排只执行一次整页合并，拒绝重复检查代替修复'
+      : '旧工具接入时两次页面检查仍限于绑定区块，主动写页面后恢复 merge',
+    async (t) => {
+      const f = await fixture(t, 'h5');
+      const page = 'pages/home';
+      const directory = page + '/blocks/card';
+      const entry = page + '/index.tsx';
+      await fs.mkdir(path.join(f.workspace, 'pages'));
+      await fs.rename(path.join(f.workspace, 'page'), path.join(f.workspace, page));
+      const markup = `<div data-node-id="2:1">card<img data-node-id="2:3" src="${imageUrl}"/></div>`;
+      await f.write(directory + '/index.tsx', 'export default () => ' + markup);
+      await f.write(entry, 'export default () => <main>' + markup + '</main>');
+      await f.write(
+        '.d2c-cache/block-paths.json',
+        mapping(rootNodeId).replaceAll('page/blocks', page + '/blocks'),
+      );
+      const { tools } = await f.runtime();
+      const text =
+        '补上卡片背景图，卡片随数量拉伸（https://www.figma.com/design/design/Card?node-id=2-1）。';
+      const request = { path: page, mode: 'merge' };
+      const expected = { path: directory, mode: 'block' };
+      const steps = [
+        {
+          name: 'edit_file',
+          args: { path: directory + '/index.tsx', oldText: '>card<', newText: '>six<' },
         },
-        build: async () => assert.fail(),
-        needsInspection: async () => false,
-      },
+        { name: 'inspect_preview', args: { entryPath: entry } },
+        { name: 'check_rules', args: request },
+        { name: 'check_rules', args: request },
+        {
+          name: 'write_file',
+          args: { path: page + '/shared.scss', content: 'main { padding: 4px; }' },
+        },
+        { name: 'check_rules', args: request },
+      ];
+      let index = 0;
+      const model = new FakeToolCallingModel();
+      model.bindTools = () => model;
+      model._generate = async () => {
+        const step = steps[index++];
+        const message = step
+          ? new AIMessage({ content: '', tool_calls: [{ ...step, id: 'step-' + index }] })
+          : new AIMessage('检查完成');
+        return { generations: [{ text: message.text, message }] };
+      };
+      const receipts: string[] = [];
+      const dispatched: unknown[] = [];
+      const screenshots: string[] = [];
+      const result = await runAgent({
+        model,
+        tools: {
+          ...tools,
+          acceptanceSnapshot: managed ? tools.acceptanceSnapshot : undefined,
+          preview: {
+            inspect: async (file) => {
+              assert.equal(file, entry);
+              assert.match(await fs.readFile(path.join(f.workspace, entry), 'utf8'), />six</);
+              screenshots.push(file!);
+              return JSON.stringify({ ok: true, entryPath: entry, fileRevision: 2 });
+            },
+            build: async () => assert.fail(),
+            needsInspection: async () => false,
+          },
+        },
+        messages: [new HumanMessage({ id: 'admission', content: text })],
+        reasoningUserText: text,
+        reasoningAdmissionId: 'admission',
+        reasoningContext: { hasDesign: true, hasSourceFiles: true },
+        onMessage: async (message) => {
+          if (AIMessage.isInstance(message))
+            for (const call of message.tool_calls ?? []) {
+              if (call.name === 'check_rules') dispatched.push(call.args);
+            }
+          if (ToolMessage.isInstance(message) && message.name === 'check_rules')
+            receipts.push(message.text);
+        },
+        instructions: '',
+        maxTurns: 10,
+        contextBudgetTokens: 100000,
+        signal: new AbortController().signal,
+        assertLease: async () => {},
+      });
+      assert.deepEqual(screenshots, [entry]);
+      if (managed) {
+        assert.equal(result.acceptance?.status, 'failed');
+        assert.deepEqual(dispatched, [request]);
+        assert.equal(receipts.length, 1);
+        assert.ok(report(receipts[0]).violations.some((hit) => hit.nodeId === '3:2'));
+        assert.deepEqual(
+          (await f.calls()).map((c) => c.args[0]),
+          ['--merge', '--merge'],
+        );
+        assert.equal(index, 3);
+        return;
+      }
+      assert.deepEqual(dispatched, [expected, expected, request]);
+      assert.deepEqual(
+        receipts.map((r) => JSON.parse(r).actualScope),
+        [expected, expected, undefined],
+      );
+      for (const r of receipts.slice(0, 2)) {
+        assert.ok(report(r).violations.some((hit) => hit.nodeId === '2:2'));
+        assert.ok(!report(r).violations.some((hit) => hit.nodeId === '3:2'));
+      }
+      assert.ok(report(receipts[2]).violations.some((hit) => hit.nodeId === '3:2'));
+      const calls = await f.calls();
+      assert.deepEqual(
+        calls.map((c) => c.args[0]),
+        ['--block', '--block', '--block', '--block', '--merge', '--merge'],
+      );
+      for (const c of calls.slice(0, 4)) assert.deepEqual(c.args.slice(-2), ['--root', rootNodeId]);
     },
-    messages: [new HumanMessage({ id: 'admission', content: text })],
-    reasoningUserText: text,
-    reasoningAdmissionId: 'admission',
-    reasoningContext: { hasDesign: true, hasSourceFiles: true },
-    onMessage: async (message) => {
-      if (AIMessage.isInstance(message))
-        for (const call of message.tool_calls ?? []) {
-          if (call.name === 'check_rules') dispatched.push(call.args);
-        }
-      if (ToolMessage.isInstance(message) && message.name === 'check_rules')
-        receipts.push(message.text);
-    },
-    instructions: '',
-    maxTurns: 10,
-    contextBudgetTokens: 100000,
-    signal: new AbortController().signal,
-    assertLease: async () => {},
-  });
-  assert.deepEqual(screenshots, [entry]);
-  assert.deepEqual(dispatched, [expected, expected, request]);
-  assert.deepEqual(
-    receipts.map((r) => JSON.parse(r).actualScope),
-    [expected, expected, undefined],
   );
-  for (const r of receipts.slice(0, 2)) {
-    assert.ok(report(r).violations.some((hit) => hit.nodeId === '2:2'));
-    assert.ok(!report(r).violations.some((hit) => hit.nodeId === '3:2'));
-  }
-  assert.ok(report(receipts[2]).violations.some((hit) => hit.nodeId === '3:2'));
-  const calls = await f.calls();
-  assert.deepEqual(
-    calls.map((c) => c.args[0]),
-    ['--block', '--block', '--block', '--block', '--merge', '--merge'],
-  );
-  for (const c of calls.slice(0, 4)) assert.deepEqual(c.args.slice(-2), ['--root', rootNodeId]);
-});
 
 test('规则范围记录包含样式、删除、其他区块和共享依赖', async (t) => {
   for (const external of ['page/blocks/banner/index.css', 'shared/theme.ts', 'page/index.tsx']) {
@@ -892,6 +911,7 @@ test('局部改动回执包含实际同步后的入口摘要，新资源引用�
     entrySha256: sha(actualEntry),
   });
   assert.equal(await tools.localSelfCheckEligible?.(), true);
+  assert.deepEqual(await tools.localPreviewTarget?.(), { entry, design: true });
   await tools.write(blockFile, blockCode.replace('2:1', '2:2'));
   assert.equal(await tools.localSelfCheckEligible?.(), false);
 });

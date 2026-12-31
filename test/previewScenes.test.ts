@@ -19,7 +19,7 @@ const files = {
  const name = 'not a parameter';
  export default ()=><button onClick={open}>活动规则</button>`,
   'pages/home/Coupon.tsx': `import './index';
- // @param status 优惠券状态 available=待领取 claimed=已领取
+ // @param status 优惠券状态 available=待领取 claimed=已领取 reviewing=审核中
  const status=props.route?.params?.status;
  if(status==='soldOut')show();
  export default ()=><Pressable accessibilityLabel="领取优惠券" onPress={claim}/>`,
@@ -50,7 +50,7 @@ test('仅解析入口和依赖中的真实参数与静态点击项，忽略循�
   );
   assert.deepEqual(
     info.groups[1].options.map((o) => o.value),
-    ['available', 'claimed', 'soldOut'],
+    ['available', 'claimed', 'reviewing', 'soldOut'],
   );
   assert.deepEqual(info.actions, ['活动规则', '领取优惠券']);
 });
@@ -194,6 +194,8 @@ test(
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const frame = page.frameLocator('iframe[title="当前会话浏览器预览"]');
     await frame.getByText('默认').waitFor();
+    const previewUrl = () => frame.locator('output').evaluate(() => location.href);
+    const documentUrl = await previewUrl();
     await button('新用户').waitFor();
     assert.equal(loads, 1);
     assert.equal(await button('场景测试').getAttribute('aria-expanded'), 'true');
@@ -213,6 +215,14 @@ test(
     await button('已领取').click();
     assert.equal(await input.inputValue(), 'count=3');
     await frame.getByText('?user=new&status=claimed').waitFor();
+    // 两组场景同时存在时，第三种状态也直接生效。手填草稿和实际预览地址都不能被覆盖。
+    await button('审核中').click();
+    await frame.getByText('?user=new&status=reviewing', { exact: true }).waitFor();
+    assert.equal(await input.inputValue(), 'count=3');
+    assert.equal(await previewUrl(), documentUrl);
+    assert.equal(loads, 1);
+    await button('已领取').click();
+    await frame.getByText('?user=new&status=claimed', { exact: true }).waitFor();
     await button('活动规则').click();
     await frame.getByText('已打开').waitFor();
     await button('将已应用参数加入对话').click();

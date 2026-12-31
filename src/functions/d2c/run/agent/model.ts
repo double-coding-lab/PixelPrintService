@@ -14,6 +14,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { estimateTokens } from './tokens';
 import {
   observeModelIdentity,
+  currentReviewRequest,
   validCacheHit,
   observeModelChunk,
   observeModelResponseHeaders,
@@ -254,6 +255,14 @@ class ObservedChatCompletions extends ChatOpenAICompletions {
     // 避免部分 V4.1 服务端在复制 Pydantic 内容迭代器时返回 400。
     if (/^(?:deepseek\/)?deepseek-(?:flash$|v4\.1(?:-|$))/i.test(this.model))
       request = { ...request, messages: request.messages.map(flattenDeepSeekTextParts) };
+    const review = currentReviewRequest();
+    if (review) {
+      const limit = review.beforeSend(request);
+      request =
+        request.max_completion_tokens != null
+          ? { ...request, max_completion_tokens: Math.min(limit, request.max_completion_tokens) }
+          : { ...request, max_tokens: Math.min(limit, request.max_tokens ?? limit) };
+    }
     const result = request.stream
       ? this.openStream(request, sdkOptions)
       : super.completionWithRetry(

@@ -2,6 +2,7 @@ import { platformImageInstructions } from './imagePolicy';
 import { uiResourceReadInstructions } from './agent/readPolicy';
 import { z } from 'zod';
 import { toolFeedbackSchema } from './toolFeedback';
+import { toolTimingSchema } from './toolTiming';
 import { runFailureSchema } from './errors';
 import { failureDetailsSchema } from '../../../shared/failureDetails';
 
@@ -79,6 +80,10 @@ export const subagentEventSchema = z.object({
   callId: z.string().min(1).max(200).optional(),
   detail: z.string().max(512).optional(),
   feedback: toolFeedbackSchema.optional(),
+  timing: toolTimingSchema
+    .pick({ rulesMs: true, ruleReuse: true, ruleReuseReason: true })
+    .optional()
+    .catch(undefined),
   tool: z
     .enum([
       'list_files',

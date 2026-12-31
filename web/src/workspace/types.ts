@@ -227,7 +227,19 @@ export type TimelineEntry = {
     reused?: number;
     agentId?: string | null;
     message?: { role: 'user' | 'assistant'; text: string };
-    tool?: 'list_files' | 'read_file' | 'write_file' | 'edit_file' | 'figma';
+    tool?: 'list_files' | 'read_file' | 'write_file' | 'edit_file' | 'figma' | 'check_rules';
+    timing?: {
+      buildWaitMs?: number;
+      captureMs?: number;
+      browserMs?: number;
+      screenshotMs?: number;
+      actionsMs?: number;
+      actionsRequested?: boolean;
+      captureReused?: boolean;
+      rulesMs?: number;
+      ruleReuseReason?: keyof typeof import('../../../src/shared/ruleReuse').ruleReuseReasons;
+      ruleReuse?: 'reused' | 'partial' | 'unproven' | 'changed' | 'full' | 'cached' | 'not_checked';
+    };
     reason?: string;
     name?: string;
     figmaUrl?: string;

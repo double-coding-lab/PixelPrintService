@@ -644,6 +644,32 @@ export function createPreviewService(
     return new SessionError(409, 'PREVIEW_CACHE_MISS', message);
   }
 
+  /** 同一入口按最近匹配的文件修订选择成功批次，分别报告可显示与可恢复的结果。 */
+  async function successfulPreviews(rows: D2cPreview[], current: D2cPreview | null) {
+    // 当前输入可能回到了更早的批次，优先展示完全匹配的产物。
+    if (current?.status === 'ready' && (await cacheAvailable(current)))
+      return { lastReady: summary(current) };
+    const revision = (row: D2cPreview) =>
+      (row.buildManifest as Manifest).observedFileRevision ?? row.fileRevision!;
+    const successful = rows
+      .filter((row) => row.status === 'ready')
+      .sort((a, b) => revision(b) - revision(a));
+    const restorePreviewId =
+      current?.status === 'ready'
+        ? current.previewId
+        : current?.status === 'failed'
+          ? successful[0]?.previewId
+          : undefined;
+    let lastReady: ReturnType<typeof summary> | null = null;
+    for (const row of successful) {
+      if (row.previewId !== current?.previewId && (await cacheAvailable(row))) {
+        lastReady = summary(row);
+        break;
+      }
+    }
+    return { lastReady, ...(restorePreviewId ? { restorePreviewId } : {}) };
+  }
+
   /** 修订与配置未变时只读轻量元数据，不搬运所有源码或历史构建文件。 */
   async function cachedSessionPreview(
     userId: string,
@@ -702,27 +728,14 @@ export function createPreviewService(
           ).flatMap((file) =>
             typeof file.path === 'string' && /\.(?:tsx|jsx)$/i.test(file.path) ? [file.path] : [],
           );
-        let lastReady: ReturnType<typeof summary> | null = null;
-        const candidates = [
-          ...(current.status === 'ready' ? [current] : []),
-          ...rows.filter(
-            (row) =>
-              row.previewId !== current.previewId &&
-              row.status === 'ready' &&
-              (row.buildManifest as Manifest).entryPath === manifest.entryPath,
-          ),
-        ];
-        for (const row of candidates) {
-          if (await cacheAvailable(row)) {
-            lastReady = summary(row);
-            break;
-          }
-        }
+        const history = rows.filter(
+          (row) => (row.buildManifest as Manifest).entryPath === manifest.entryPath,
+        );
         return {
           row: current,
           entries,
           fileRevision: session.fileRevision,
-          lastReady,
+          ...(await successfulPreviews(history, current)),
           activeRunId: session.activeRunId,
         };
       },
@@ -893,17 +906,10 @@ export function createPreviewService(
           );
           changed(current, transaction);
         }
-        let lastReady: ReturnType<typeof summary> | null = null;
-        for (const row of matching) {
-          if (row.status === 'ready' && (await cacheAvailable(row))) {
-            lastReady = summary(row);
-            break;
-          }
-        }
         return {
           currentRow: current,
           activeRunId: input.session.activeRunId,
-          lastReady,
+          ...(await successfulPreviews(matching, current)),
           entries: input.entries,
           fileRevision: input.session.fileRevision,
         };
@@ -1099,15 +1105,22 @@ export function createPreviewService(
       return visible(row);
     },
     /** 显式恢复同一不可变会话预览；不切换当前源码，不修改共享构建状态。 */
-    async recoverLocal(userId: string, previewId: string) {
+    async recoverLocal(userId: string, previewId: string, mode: 'manual' | 'recover' = 'recover') {
       requireIdentifier(userId);
       const row = await find(previewId, undefined, false);
       await authorize(userId, row);
+      if (
+        mode === 'manual' &&
+        (!row.sessionId ||
+          row.status !== 'ready' ||
+          row.runtimeRevision !== (await runtimeRevision((row.buildManifest as Manifest).target)))
+      )
+        throw new SessionError(409, 'PREVIEW_NOT_READY', '此预览无法恢复');
       const localRebuild =
         !!row.sessionId &&
         row.status === 'ready' &&
         !(await cacheAvailable(row)) &&
-        !!rebuild(row, 'recover');
+        !!rebuild(row, mode === 'manual' ? true : 'recover');
       return { current: await visible(row), localRebuild };
     },
     /** 仅按用户显式请求解析当前会话的冻结预览，不申请新票据或触发编译。 */

@@ -63,6 +63,18 @@ export default async function previewRoutes(
       data: await (await options.service()).get((await request.getUser()).userId, previewId),
     });
   });
+  app.post('/previews/:previewId/restore', async (request, reply) => {
+    const { previewId } = z.object({ previewId: z.string().min(1).max(64) }).parse(request.params);
+    z.object({})
+      .strict()
+      .parse(request.body ?? {});
+    const result = await (
+      await options.service()
+    ).recoverLocal((await request.getUser()).userId, previewId, 'manual');
+    return reply
+      .code(result.localRebuild ? 202 : 200)
+      .send(responseData.success({ data: result.current }));
+  });
   app.get('/previews/:previewId/scenes', async (request) => {
     const { previewId } = z.object({ previewId: z.string().min(1).max(64) }).parse(request.params);
     return responseData.success({

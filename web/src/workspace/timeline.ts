@@ -1,4 +1,5 @@
 import { modelTimeoutText } from '../../../src/shared/modelTimeout';
+import { ruleReuseReason, ruleReuseReasons } from '../../../src/shared/ruleReuse';
 import { readFailureDetails } from '../../../src/shared/failureDetails';
 import { credentialFailureText, databaseFailureSchema } from '../../../src/shared/failureDetails';
 import type { FailureCode, PendingQuestion, Session, TimelineEntry } from './types';
@@ -422,6 +423,48 @@ function describeSubagent(data: Record<string, unknown>): string {
   return `${role}${shortId}${tool}：${status}${detail}${reason}${limit}`;
 }
 
+/** 仅展示实际采样的毫秒数；内部阶段包含在采集耗时内，不能重复相加。 */
+export function describeToolTiming(name: unknown, value: unknown) {
+  const timing = record(value);
+  function elapsed(ms: unknown) {
+    if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 0 || ms > 86_400_000)
+      return '未采集';
+    return ms < 1000 ? `${ms} 毫秒` : `${Number((ms / 1000).toFixed(2))} 秒`;
+  }
+  if (name === 'check_rules') {
+    const labels: Record<string, string> = {
+      reused: '复用扫描证据',
+      partial: '部分复用，需补审',
+      unproven: '历史证据不足',
+      changed: '检查输入变化',
+      full: '完整检查',
+      cached: '复用本轮结果',
+      not_checked: '未执行规则检查',
+    };
+    const key = timing.ruleReuse;
+    const strategy =
+      typeof key === 'string' && Object.prototype.hasOwnProperty.call(labels, key)
+        ? labels[key]
+        : '';
+    if (key === 'not_checked' || key === 'cached') return ' · ' + strategy;
+    const reason = ruleReuseReason(timing.ruleReuseReason);
+    return (
+      ' · 规则检查 ' +
+      elapsed(timing.rulesMs) +
+      (strategy ? ' · ' + strategy : '') +
+      (reason && strategy ? ' · ' + ruleReuseReasons[reason] : '')
+    );
+  }
+  if (name !== 'inspect_preview') return '';
+  const build = ` · 构建等待 ${elapsed(timing.buildWaitMs)}`;
+  if (timing.captureReused === true) return build + ' · 复用截图，未重新操作';
+  const actions = timing.actionsRequested === false ? '未请求' : elapsed(timing.actionsMs);
+  return (
+    build +
+    ` · 采集 ${elapsed(timing.captureMs)}（浏览器往返 ${elapsed(timing.browserMs)}，截图 ${elapsed(timing.screenshotMs)}，操作 ${actions}）`
+  );
+}
+
 /** 页面展示已开放的文件、用户消息和排队状态，不渲染 HTML 或私有 SDK 数据。 */
 export function describeEvent(entry: TimelineEntry) {
   const data = record(entry?.data);
@@ -452,16 +495,23 @@ export function describeEvent(entry: TimelineEntry) {
       rule_scan: '规则扫描模型调用',
       ui: 'UI 实现模型调用',
     };
-    if (data.status === 'failed' && typeof data.retryAfterMs === 'number')
-      return `${knownKey(scopes, data.scope) ? scopes[data.scope] : '模型调用'}：${data.rateLimited ? '请求受限' : '临时失败'}，${Math.ceil(data.retryAfterMs / 1000)}秒后重试（第${data.retryAttempt}次）`;
-    const statuses = { started: '调用中', completed: '完成', failed: '失败' };
     const duration =
       data.status !== 'started' &&
       typeof data.durationMs === 'number' &&
       Number.isFinite(data.durationMs) &&
       data.durationMs >= 0
-        ? ` · ${Number((data.durationMs / 1000).toFixed(1))} 秒`
+        ? data.durationMs < 1000
+          ? ` · ${data.durationMs} 毫秒`
+          : ` · ${Number((data.durationMs / 1000).toFixed(1))} 秒`
         : '';
+    const diagnostic = record(data.diagnosticFailure);
+    if (data.status === 'failed' && diagnostic.code === 'MODEL_FIRST_CHUNK_TIMEOUT') {
+      const timeout = modelTimeoutText(diagnostic.code, diagnostic.modelWait);
+      return (typeof data.retryAfterMs === 'number' ? timeout + '，即将重试' : timeout) + duration;
+    }
+    if (data.status === 'failed' && typeof data.retryAfterMs === 'number')
+      return `${knownKey(scopes, data.scope) ? scopes[data.scope] : '模型调用'}：${data.rateLimited ? '请求受限' : '临时失败'}，${Math.ceil(data.retryAfterMs / 1000)}秒后重试（第${data.retryAttempt}次）${duration}`;
+    const statuses = { started: '调用中', completed: '完成', failed: '失败' };
     const status =
       data.status === 'failed' && data.interrupted === true
         ? '已中断'
@@ -480,9 +530,10 @@ export function describeEvent(entry: TimelineEntry) {
       : `开始工具：${text(data.name, '受控工具')}`;
   if (kind === 'tool_result') {
     const target = text(data.name) || (text(data.callId) ? `调用 ${text(data.callId)}` : '');
-    const suffix = target
-      ? `：${target}${text(data.detail) ? ` · ${formatToolDetail(data.detail)}` : ''}`
-      : '';
+    const suffix =
+      (target
+        ? `：${target}${text(data.detail) ? ` · ${formatToolDetail(data.detail)}` : ''}`
+        : '') + describeToolTiming(data.name, data.recovered === true ? undefined : data.timing);
     const feedback = record(data.feedback);
     if (['adjust', 'retry', 'user'].includes(text(feedback.action))) {
       const label =

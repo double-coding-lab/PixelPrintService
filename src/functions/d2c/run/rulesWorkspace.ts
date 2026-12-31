@@ -158,6 +158,8 @@ export async function createRulesWorkspace(input: {
   product: string;
   files: string[];
   images: ReadonlyMap<string, string>;
+  /** 只在隔离副本替换为本轮保存前的源码。原工作区仍按当前字节校验。 */
+  baseline?: { file: string; original: string; currentHash: string };
   signal: AbortSignal;
 }) {
   const workspace = await fs.realpath(input.workspace);
@@ -169,8 +171,13 @@ export async function createRulesWorkspace(input: {
       input.signal.throwIfAborted();
       const source = await resolveWorkspacePath(input.workspace, relative);
       const target = await resolveWorkspacePath(directory, relative);
-      const data = await fs.readFile(source);
-      hashes.set(relative, createHash('sha256').update(data).digest('hex'));
+      let data = await fs.readFile(source);
+      const hash = createHash('sha256').update(data).digest('hex');
+      hashes.set(relative, hash);
+      if (input.baseline?.file === relative) {
+        if (hash !== input.baseline.currentHash) throw new Error('RULES_INPUT_CHANGED');
+        data = Buffer.from(input.baseline.original);
+      }
       await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       if (isLottieModulePath(relative)) {
         const view = mapAnimationImages(relative, data.toString('utf8'));

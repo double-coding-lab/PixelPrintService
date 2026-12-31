@@ -4,10 +4,32 @@ import { createHash } from 'node:crypto';
 import { emptyCheckpoint } from '@langchain/langgraph-checkpoint';
 import { StateBackend, type BackendProtocolV2, type FileData } from 'deepagents';
 import type { D2cMySQLCheckpointSaver } from './checkpoint';
+import { toolIssue } from '../toolFeedback';
 
 export const archivePrefix = '/history/';
 const namespace = '__pixelprint_internal_history';
 const singleItemBytes = 8 * 1024 * 1024;
+
+/** 仅接受原样的归档文件名，不解码、补全或归一化模型给出的路径。 */
+export function isHistoryPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' && /^\/history\/(?:tools\/)?[A-Za-z0-9_-]+\.(?:md|json)$/.test(path)
+  );
+}
+
+/** 路径由模型提供，纠错时只返回固定提示，避免回显任意输入。 */
+function readIssue(code: 'INVALID_ARGUMENT' | 'FILE_NOT_FOUND') {
+  return toolIssue(
+    code,
+    'TOOL_FAILED',
+    { stage: 'tool', tool: 'read_file' },
+    {
+      resource: false,
+      detail:
+        '历史目录不可枚举。请使用摘要或工具回执给出的完整 /history/ 文件路径和 resource=false，按 nextOffset 续读。找不到原文时请核对原始资料，不要猜测路径或重放写入。',
+    },
+  );
+}
 
 /** 重建历史时完整快照和 SDK 会话原文可能跨多轮，由检查点存储按序列化后的实际大小分块和限额。 */
 function archiveLimit(path: string) {
@@ -24,8 +46,7 @@ export function createHistoryArchive(input: {
   let failure: Error | undefined;
   /** 允许 SDK 生成的历史文件和平台生成的工具归档，拒绝目录穿越与其他虚拟根。 */
   function location(path: string) {
-    if (!/^\/history\/(?:tools\/)?[A-Za-z0-9_-]+\.(?:md|json)$/.test(path))
-      throw new Error('DEEP_ARCHIVE_PATH');
+    if (!isHistoryPath(path)) throw new Error('DEEP_ARCHIVE_PATH');
     return createHash('sha256').update(path).digest('hex');
   }
   /** 每次操作检查取消和租约；存储失败锁住本轮后续摘要，SDK 的容错不能吞掉失败。 */
@@ -104,8 +125,19 @@ export function createHistoryArchive(input: {
     glob: async () => ({ files: [], error: '内部历史按已知路径读取' }),
     grep: async () => ({ matches: [], error: '内部历史按已知路径读取' }),
     read: (path, offset, limit) =>
-      sdk(operation(async () => (await source(path)).read(path, offset, limit))),
-    readRaw: (path) => sdk(operation(async () => (await source(path)).readRaw(path))),
+      sdk(
+        operation(async () =>
+          isHistoryPath(path)
+            ? (await source(path)).read(path, offset, limit)
+            : { error: 'invalid_path' },
+        ),
+      ),
+    readRaw: (path) =>
+      sdk(
+        operation(async () =>
+          isHistoryPath(path) ? (await source(path)).readRaw(path) : { error: 'invalid_path' },
+        ),
+      ),
     write: (path, content) => sdk(save(path, content, true)),
     edit: async () => ({ error: '内部历史仅允许平台保存' }),
     delete: async () => ({ error: '内部历史仅允许平台保存' }),
@@ -123,6 +155,10 @@ export function createHistoryArchive(input: {
         operation(async () => {
           const result = [];
           for (const path of paths) {
+            if (!isHistoryPath(path)) {
+              result.push({ path, content: null, error: 'invalid_path' as const });
+              continue;
+            }
             const content = await load(path);
             result.push(
               content === undefined
@@ -153,17 +189,18 @@ export function createHistoryArchive(input: {
         length > maxReadCharacters
       )
         throw new Error('DEEP_ARCHIVE_PAGE');
-      return operation(async () => {
-        const content = await load(path);
-        if (content === undefined) throw new Error('DEEP_ARCHIVE_MISSING');
-        return JSON.stringify({
-          path,
-          offset,
-          sha256: createHash('sha256').update(content).digest('hex'),
-          totalCharacters: content.length,
-          content: content.slice(offset, offset + length),
-          nextOffset: offset + length < content.length ? offset + length : null,
-        });
+      // 让租约、取消和已有故障优先；只把真实存储操作的异常锁入本轮。
+      const valid = isHistoryPath(path);
+      const content = await operation(async () => (valid ? load(path) : undefined));
+      if (!valid) throw readIssue('INVALID_ARGUMENT');
+      if (content === undefined) throw readIssue('FILE_NOT_FOUND');
+      return JSON.stringify({
+        path,
+        offset,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        totalCharacters: content.length,
+        content: content.slice(offset, offset + length),
+        nextOffset: offset + length < content.length ? offset + length : null,
       });
     },
   };

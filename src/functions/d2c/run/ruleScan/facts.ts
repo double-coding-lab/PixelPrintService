@@ -94,6 +94,8 @@ export function designFacts(
         typeof item !== 'object' ||
         Array.isArray(item) ||
         (Object.hasOwn(item, '_depth') && item._depth !== null) ||
+        (item.truncatedSuspects !== undefined &&
+          (!Array.isArray(item.truncatedSuspects) || item.truncatedSuspects.length > 0)) ||
         item.truncated === true
       )
         throw new Error();

@@ -373,3 +373,97 @@ test('部分覆盖视图与摘要event共用原始索引，恢复cutoff仍在完
     first.output.map((m) => m.toDict()),
   );
 });
+
+/** 模拟局部续改前连续读取多个小源码页，单页均未触发大正文归档。 */
+function pagedHistory() {
+  const source = 'const original = "上一轮的源码";\n'.repeat(100);
+  return [
+    new HumanMessage('旧约束：不要改动跳转地址'),
+    ...batch('old-failure', 'edit_file', '{"ok":false,"message":"历史编辑失败"}', 'error'),
+    ...batch('newer-failure', 'check_rules', '{"ok":false,"code":"RULES_FAILED"}', 'error'),
+    ...Array.from({ length: 24 }, (_, i) =>
+      batch(
+        'page-' + i,
+        'read_file',
+        JSON.stringify({
+          content: source,
+          offset: i * source.length,
+          totalCharacters: 24 * source.length,
+          nextOffset: i === 23 ? null : (i + 1) * source.length,
+        }),
+      ),
+    ).flat(),
+    current,
+    guidance,
+  ];
+}
+
+test('局部续改的旧源码页生成可回查索引，首次和恢复均免模型摘要，旧失败和新指令仍在', async (t) => {
+  const messages = pagedHistory();
+  const archive = fixture();
+  const first = await prepare(true, messages, archive);
+  assert.equal(first.summaries, 0);
+  const text = first.event?.summaryMessage.text ?? '';
+  assert.match(text, /历史索引/);
+  assert.match(text, /不要改动跳转地址/);
+  assert.match(text, /历史编辑失败/);
+  assert.ok(!text.includes('上一轮的源码'));
+  for (const msg of [messages[3], messages[4], current, guidance])
+    assert.ok(first.output.includes(msg));
+  const snapshot = text.match(/\/history\/snapshot_[a-f0-9]+\.json/)?.[0];
+  assert.ok(snapshot);
+  assert.equal(await archive.load(snapshot), JSON.stringify(messages.map((m) => m.toDict())));
+  const restored = await prepare(true, messages, archive);
+  assert.equal(restored.summaries, 0);
+  assert.equal(restored.event?.summaryMessage.text, text);
+  const before = estimateTokens(messages.map((m) => m.toDict()));
+  const after = estimateTokens(first.output.map((m) => m.toDict()));
+  assert.ok(after < before * 0.5);
+  t.diagnostic(`真实中间件旧源码分页 ${before} -> ${after} Token，首次摘要请求 0`);
+  const changed = [...messages];
+  changed[0] = new HumanMessage('新约束：请保留弹窗');
+  const replaced = await prepare(true, changed, archive);
+  assert.match(replaced.event!.summaryMessage.text, /请保留弹窗/);
+  assert.doesNotMatch(replaced.event!.summaryMessage.text, /不要改动跳转地址/);
+});
+
+test('旧回执含异常字段、未知写入或文本约束超预算时不能用本地索引省略证据', async () => {
+  const messages = pagedHistory().map((m) =>
+    ToolMessage.isInstance(m) && m.name === 'read_file'
+      ? new ToolMessage({
+          tool_call_id: m.tool_call_id,
+          name: m.name,
+          content: JSON.stringify({ ...JSON.parse(m.text), ok: false }),
+        })
+      : m,
+  );
+  const fallback = await prepare(true, messages);
+  assert.equal(fallback.summaries, 1);
+  const long = await prepare(true, [
+    new HumanMessage('必须完整交接'.repeat(2000)),
+    ...pagedHistory(),
+  ]);
+  assert.equal(long.summaries, 1);
+  const write = (ok: boolean) => [
+    new AIMessage({
+      content: '写入说明',
+      tool_calls: [
+        {
+          id: 'save',
+          name: 'write_file',
+          args: { path: 'page.tsx', content: '需要回查原文'.repeat(2200) },
+        },
+      ],
+    }),
+    new ToolMessage({
+      tool_call_id: 'save',
+      name: 'write_file',
+      content: ok ? '已保存' : '结果未知',
+    }),
+    ...pagedHistory(),
+  ];
+  const saved = await prepare(true, write(true));
+  assert.match(saved.event!.summaryMessage.text, /历史写入参数见快照/);
+  assert.equal(saved.summaries, 0);
+  assert.equal((await prepare(true, write(false))).summaries, 1);
+});

@@ -7,6 +7,7 @@ import { designReferenceTargets } from '../run/regenerateDesignReference';
 import { designReferencePaths } from '../run/designReference';
 import { designTarget } from '../run/sliceCache';
 import { resolveWorkspacePath } from '../utils/paths';
+import { editMinimum, type EditMinimum } from './editAcceptance';
 import { participates } from './sourcePaths';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -274,6 +275,7 @@ export function editRegionTracker(
 ) {
   const files = new Map(originals.filter((f) => !!f.content).map((f) => [f.path, f.content!]));
   const changes = new Map<string, string>();
+  let memo: { entry: string; request: string; result?: EditMinimum } | undefined;
   /** 源码定位与设计截图是否可用相互独立。 */
   function scope(request: string, entry: string) {
     if (!address || request.length >= 1500) return;
@@ -288,10 +290,17 @@ export function editRegionTracker(
   return {
     track(path: string, content: string) {
       if (!participates({ path, kind: 'source' }) || /\/rule-hits\.json$/.test(path)) return;
+      memo = undefined;
       if (files.get(path) === content) changes.delete(path);
       else changes.set(path, content);
     },
     scope,
+    minimum(request: string, entry: string) {
+      if (memo?.request === request && memo.entry === entry) return memo.result;
+      const result = editMinimum(files, changes, entry, request, scope(request, entry));
+      memo = { entry, request, result };
+      return result;
+    },
     async resolve(request: string, entry: string, id = scope(request, entry)) {
       if (!address || !id) return;
       try {

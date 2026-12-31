@@ -12,7 +12,11 @@ import {
   satisfiesInteractionPlan,
   interactionStateEvidence,
 } from '../src/functions/d2c/run/agent/incrementalVerification';
-import type { GenerationTools } from '../src/functions/d2c/run/types';
+import {
+  messageToAgentRecords,
+  storedHistoryToMessages,
+} from '../src/functions/d2c/run/agent/history';
+import type { GenerationTools, StoredAgentMessage } from '../src/functions/d2c/run/types';
 
 const actions = [
   { type: 'expect', selector: '#name', state: 'text', text: 'initial' },
@@ -47,6 +51,7 @@ async function scenario(
     | 'horizontal-pass'
     | 'summary-after-failure'
     | 'supplement-success'
+    | 'asset-blocked'
     | 'replace-label'
     | 'planner-timeout'
     | 'planner-cutoff'
@@ -309,7 +314,7 @@ async function scenario(
             : {}),
           entryPath: 'page.tsx',
           errors: kind === 'nested' ? [{ code: 'NESTED_SCROLL_CONTAINER_CLIPPED' }] : [],
-          missingAssets: [],
+          missingAssets: kind === 'asset-blocked' ? ['unavailable'] : [],
           interaction: {
             passed,
             steps: options?.actions?.map((action, index) => ({
@@ -338,6 +343,7 @@ async function scenario(
   });
   let guided = false;
   const finalIds: string[] = [];
+  const history: StoredAgentMessage[] = [];
   const input: Parameters<typeof runAgent>[0] = {
     model,
     bootstrapHistory:
@@ -350,6 +356,8 @@ async function scenario(
     messages: [new HumanMessage({ id: 'request', content: requestText })],
     instructions: '仅修改已有页面的交互',
     onMessage: async (message) => {
+      for (const record of messageToAgentRecords(message))
+        history.push(record.sdkItem as StoredAgentMessage);
       if (AIMessage.isInstance(message) && message.id?.startsWith('model-reasoning-'))
         assert.equal(
           message.additional_kwargs.reasoning_content,
@@ -391,6 +399,7 @@ async function scenario(
       : {}),
   };
   const result = await runAgent(input);
+  storedHistoryToMessages(history);
   return {
     result,
     finalIds,
@@ -853,4 +862,11 @@ test('不同子元素显示同一标签时，自动补测原标签显隐，无�
   assert.equal(f.inspections, 2);
   assert.equal(f.calls, 1);
   assert.match(f.result.output, /已在预览中验证点击/);
+});
+
+test('当前修订的动作断言通过但资源缺失，不重放操作，也不宣称整体验收通过', async () => {
+  const f = await scenario('asset-blocked');
+  assert.equal(f.inspections, 1);
+  assert.match(f.result.output, /操作断言通过.*资源未加载.*整体尚未通过验证/);
+  assert.doesNotMatch(f.result.output, /已在预览中验证/);
 });

@@ -177,7 +177,13 @@ export default function TimelineActivity({
                 {entry.kind === 'reasoning_delta' ? (
                   <ReasoningDetails entry={entry} onLayoutChange={onLayoutChange} />
                 ) : (
-                  <span className="subagent-activity-description">{describeEvent(entry)}</span>
+                  <span className="subagent-activity-description">
+                    {describeEvent(entry)}
+                    {entry.kind === 'model_status' &&
+                      (entry.data.status === 'completed' || entry.data.status === 'failed') &&
+                      entry.data.durationMs == null &&
+                      ' · 耗时未采集'}
+                  </span>
                 )}
                 {entry.kind === 'stage' &&
                   entry.data.stage === 'subagent' &&

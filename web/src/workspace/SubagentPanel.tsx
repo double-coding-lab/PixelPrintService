@@ -9,7 +9,7 @@ import { Alert, Button, Drawer, Spin } from 'antd';
 import MarkdownMessage from '../components/MarkdownMessage';
 import { data, id } from './api';
 import type { TimelineEntry } from './types';
-import { formatToolDetail } from './timeline';
+import { describeToolTiming, formatToolDetail } from './timeline';
 
 export type SubagentEntry = TimelineEntry & {
   data: TimelineEntry['data'] & Record<string, unknown>;
@@ -189,7 +189,10 @@ function SubagentTool({ entry, hasMore }: { entry: SubagentEntry; hasMore: boole
           <span className="subagent-tool-detail" title={formatToolDetail(entry.data.detail)}>
             {formatToolDetail(entry.data.detail)}
           </span>
-          <span className="subagent-tool-state">{label}</span>
+          <span className="subagent-tool-state">
+            {label}
+            {status !== 'tool_started' && describeToolTiming(entry.data.tool, entry.data.timing)}
+          </span>
         </>
       }
     >

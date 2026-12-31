@@ -9,9 +9,14 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = fileURLToPath(new URL('./.browsers', impo
 
 const errors = new Set();
 const missing = new Set();
+let origin;
 /** Bounded diagnostics contain resource locations only, never console messages or stacks. */
 function asset(value) {
-  if (missing.size < 2000) missing.add(value.slice(0, 2048));
+  if (!value || missing.size >= 2000) return;
+  // 同一个本地 404 会经过 HTTP、Playwright 和 DOM，统一使用 dist 路径。
+  if (value.startsWith(`${origin}/dist/`)) value = value.slice(origin.length);
+  if (value.startsWith('data:')) value = 'data:';
+  missing.add(value.slice(0, 2048));
 }
 /** Read only the bounded host manifest. Generated scripts never execute in Node. */
 async function readInput() {
@@ -243,7 +248,6 @@ try {
     }),
   );
   const fontSources = [...new Set([...fontUrls].map((url) => new URL(url).origin))].join(' ');
-  let origin;
   server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -263,7 +267,6 @@ try {
     }
     const file = pathname.startsWith('/dist/') && files.get(pathname.slice(6));
     if (!file) {
-      asset(pathname);
       response.writeHead(404).end();
       return;
     }
@@ -351,7 +354,17 @@ try {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.add('PAGE_CONSOLE_ERROR');
   });
-  page.on('requestfailed', (request) => asset(request.url()));
+  // SVG、背景图、脚本创建的离屏图片等不一定出现在 document.images 中。
+  const pendingRequests = new Set();
+  page.on('request', (request) => {
+    if (['image', 'font', 'stylesheet', 'script'].includes(request.resourceType()))
+      pendingRequests.add(request);
+  });
+  page.on('requestfinished', (request) => pendingRequests.delete(request));
+  page.on('requestfailed', (request) => {
+    pendingRequests.delete(request);
+    asset(request.url());
+  });
   page.on('response', (response) => {
     if (response.status() >= 400) asset(response.url());
   });
@@ -362,6 +375,58 @@ try {
   await page.goto(`${origin}/dist/index.html`, { waitUntil: 'load', timeout: 10_000 });
   const frame = page.mainFrame();
   const cdp = await context.newCDPSession(page);
+  /** Recheck only unsettled resources in this page, sharing one budget across all phases. */
+  const delays = [50, 100, 200, 400];
+  async function settleResources(animationSelector) {
+    for (;;) {
+      const state = await frame.evaluate((selector) => {
+        const pending = new Set();
+        const broken = new Set();
+        for (const image of document.images) {
+          if (image.complete && image.naturalWidth > 0) continue;
+          // 空 src 的 image.src 会解析为当前文档；picture 仍以实际选中的 currentSrc 为准。
+          const src =
+            image.currentSrc ||
+            (image.getAttribute('src')?.trim() && image.src) ||
+            (!image.complete &&
+              (image.getAttribute('srcset')?.trim() ||
+                image.parentElement?.matches('picture:has(source[srcset])')) &&
+              'srcset:');
+          if (!src) continue;
+          // 仅排除没有布局盒且尚未触发的原生懒加载。视口外、零尺寸和真实失败照常核验。
+          if (!image.complete && image.loading === 'lazy' && !image.getClientRects().length)
+            continue;
+          const urls = image.complete ? broken : pending;
+          if (urls.size < 2000) urls.add(src.startsWith('data:') ? 'data:' : src.slice(0, 2048));
+        }
+        let waitingPlayer = false;
+        if (selector) {
+          try {
+            const nodes = document.querySelectorAll(selector);
+            waitingPlayer =
+              !nodes.length ||
+              (nodes.length === 1 &&
+                !nodes[0].matches('svg,canvas') &&
+                !nodes[0].querySelector('svg,canvas'));
+          } catch {
+            // sampleAnimation reports invalid or ambiguous selectors as unavailable.
+          }
+        }
+        return {
+          pending: [...pending],
+          broken: [...broken],
+          fonts: document.fonts.status === 'loading',
+          waitingPlayer,
+        };
+      }, animationSelector);
+      if (
+        !delays.length ||
+        !(state.pending.length || state.fonts || state.waitingPlayer || pendingRequests.size)
+      )
+        return state;
+      await page.waitForTimeout(delays.shift());
+    }
+  }
   let height = 900;
   let truncated = false;
   /** Measure inside the opaque renderer without reading generated code on the host. */
@@ -392,25 +457,10 @@ try {
       await frame.evaluate((y) => window.scrollTo({ left: 0, top: y, behavior: 'instant' }), y);
       await page.waitForTimeout(30);
     }
-    await frame.evaluate(async () => {
-      await Promise.race([
-        Promise.all([
-          document.fonts.ready,
-          ...Array.from(document.images, (image) =>
-            image.complete
-              ? undefined
-              : new Promise((resolve) => {
-                  image.addEventListener('load', resolve, { once: true });
-                  image.addEventListener('error', resolve, { once: true });
-                }),
-          ),
-        ]),
-        new Promise((resolve) => setTimeout(resolve, 1000)),
-      ]);
-    });
   }
   await frame.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
   await page.waitForTimeout(150);
+  if (input.inspection?.actions?.length || input.inspection?.focusSelector) await settleResources();
   const steps = [];
   const interactionStarted = Date.now();
   /** Native CSS resolution stays in the main preview frame and rejects ambiguous targets. */
@@ -676,6 +726,7 @@ try {
       }
     }
   }
+  const actionStart = performance.now();
   for (const [index, action] of (input.inspection?.actions ?? []).entries())
     await perform(action, index + 1);
   let focus;
@@ -684,6 +735,7 @@ try {
     const result = steps.pop();
     focus = { passed: result.passed, reason: result.reason };
   }
+  const actionsMs = steps.length || focus ? Math.round(performance.now() - actionStart) : undefined;
   const interaction = input.inspection
     ? {
         passed: steps.every((step) => step.passed) && focus?.passed !== false,
@@ -749,9 +801,16 @@ try {
       await node.dispose();
     }
   }
+  let resources = await settleResources(input.inspection?.animation?.selector);
   const animation = input.inspection?.animation
     ? await sampleAnimation(input.inspection.animation).catch(() => ({ status: 'unavailable' }))
     : undefined;
+  if (animation) resources = await settleResources();
+  for (const url of resources.broken) asset(url);
+  for (const url of resources.pending) asset(url);
+  for (const request of pendingRequests) asset(request.url());
+  if (resources.pending.length || pendingRequests.size) errors.add('ASSET_NOT_READY');
+  if (resources.fonts) errors.add('FONT_ASSET_NOT_READY');
   const focused = focus?.passed === true;
   const dimensions = await measure();
   const originPoint = focused
@@ -761,23 +820,20 @@ try {
       }))
     : { x: 0, y: 0 };
   height = focused ? 900 : Math.min(12000, Math.max(900, Math.ceil(dimensions.height)));
+  const comparisonStart = performance.now();
   const pair =
     comparison && !input.inspection.focusSelector && input.width === 375
       ? await compareRegion(browser, frame, cdp, comparison, dimensions.height).catch(
           () => undefined,
         )
       : undefined;
+  const comparisonMs = performance.now() - comparisonStart;
   const heightLimited = !pair && !focused && dimensions.height > height;
   truncated = heightLimited || dimensions.nested;
   if (dimensions.nested) errors.add('NESTED_SCROLL_CONTAINER_CLIPPED');
   if (heightLimited) errors.add('SCREENSHOT_HEIGHT_LIMIT');
-  const broken = await frame.evaluate(() =>
-    [...document.images]
-      .filter((image) => !image.complete || image.naturalWidth === 0)
-      .map((image) => image.currentSrc || image.src),
-  );
-  for (const url of broken) asset(url);
   const layout = await collectLayout(frame, input.inspection?.layoutChecks ?? []);
+  const screenshotStart = performance.now();
   let image = pair ? Buffer.from(pair.image, 'base64') : undefined;
   /** Only the full raster needs a different bottom edge. Keep all checks in the real viewport. */
   async function capturePage() {
@@ -814,10 +870,13 @@ try {
     truncated = true;
     errors.add('SCREENSHOT_BYTE_LIMIT');
   }
+  const screenshotMs = Math.round(comparisonMs + (performance.now() - screenshotStart));
   const diagnostics = [...errors].slice(0, 100).map((code) => ({ code }));
   const missingAssets = [...missing];
+  // 纯断言不改变页面状态，保留默认态的切图、遮挡和视觉检查。
+  const readOnly = !input.inspection?.actions?.some((action) => action.type !== 'expect');
   let sliceProbe;
-  if (sliceIds?.length && input.width === 375 && !input.inspection?.actions?.length) {
+  if (sliceIds?.length && input.width === 375 && readOnly) {
     const indexes = new Map(Array.from(cdn.values(), (value, index) => [value, index]));
     sliceProbe = await collectSlices(
       frame,
@@ -826,15 +885,12 @@ try {
     ).catch(() => []);
   }
   const visual =
-    input.width === 375 &&
-    !focused &&
-    !input.inspection?.actions?.length &&
-    !diagnostics.length &&
-    !missingAssets.length
+    input.width === 375 && !focused && readOnly && !diagnostics.length && !missingAssets.length
       ? await collectVisual(page, !visualNodeId && !truncated, visualNodeId).catch(() => undefined)
       : undefined;
   process.stdout.write(
     JSON.stringify({
+      timing: { screenshotMs, actionsMs },
       visual,
       sliceProbe,
       animation,
@@ -862,6 +918,14 @@ try {
         nestedScroll: dimensions.nested,
         ...pair?.coverage,
       },
+      // 仅确认当前完整页面实际发起的请求。旧镜像缺少此回执时宿主继续保守合并。
+      pageResourcesReady:
+        !pendingRequests.size &&
+        !missingAssets.length &&
+        !diagnostics.length &&
+        !focused &&
+        !truncated &&
+        !dimensions.nested,
       errors: diagnostics,
       missingAssets,
     }),
