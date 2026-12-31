@@ -1,4 +1,6 @@
+import { registerReviewEvidence } from './reviewEvidence';
 import { createHash } from 'node:crypto';
+import type { CopyChange } from './copyEdit';
 import { RULE_SOURCE_SHA256 } from './compatibility';
 import { adapter, gradient, hex } from './adapters';
 import {
@@ -99,6 +101,36 @@ function compactPaints(value: unknown): Data[] {
     );
 }
 
+/** 每个节点只能对应一个静态值或各不相同的分支。分支值不能还原设计稿的单一 characters。 */
+function staticChanges(ids: Set<string>, changes: CopyChange[]) {
+  const literals = new Map<string, CopyChange>();
+  const branches = new Map<string, Set<string>>();
+  for (const change of changes) {
+    if (
+      !change ||
+      !ids.has(change.id) ||
+      literals.has(change.id) ||
+      typeof change.before !== 'string' ||
+      !change.before.trim() ||
+      typeof change.after !== 'string' ||
+      !change.after.trim()
+    )
+      return;
+    const { id, branch } = change;
+    if (branch === undefined) {
+      if (branches.has(id)) return;
+      literals.set(id, change);
+    } else {
+      if (typeof branch !== 'string' || !/^[TF]+$/.test(branch)) return;
+      const seen = branches.get(id) ?? new Set<string>();
+      if (seen.has(branch)) return;
+      seen.add(branch);
+      branches.set(id, seen);
+    }
+  }
+  if (literals.size + branches.size === ids.size) return literals;
+}
+
 /** Scan verified design triggers, never claim generated code passed or violated a rule. */
 export function scanDesignRules(input: {
   cache: unknown;
@@ -109,6 +141,8 @@ export function scanDesignRules(input: {
   block: string;
   cacheKey: string;
   generatedAt: string;
+  origin?: string;
+  copyEdit?: { content: string; nodeIds: string[]; changes?: CopyChange[] };
   localReport?: { content: string; fingerprint: string };
 }): NativeRuleScanResult {
   if (input.target !== 'h5' && input.target !== 'rn')
@@ -569,53 +603,173 @@ export function scanDesignRules(input: {
     unsupportedRules,
     fingerprint,
   };
-  const local = input.localReport;
-  if (!local || unsupportedRules.length || local.fingerprint === fingerprint) return result;
-  const old = local.fingerprint;
-  const digest = sha(local.content);
-  const invalidated = new Set<string>();
-  const priorScan = { ...result, fingerprint: old };
-  const legacyHits = hits.map((hit) =>
-    hit.rule === 'R16'
-      ? {
-          ...hit,
-          trigger: 'non-image container contains TEXT; do not flatten',
-          expected: '含 TEXT 的非 img/bg 容器不得整体切图；按前缀展开文字与交互。',
-        }
-      : hit,
-  );
-  const legacyPending = pending.map((item) =>
-    item.rule === 'R11'
-      ? {
-          ...item,
-          reason:
-            'Composite geometry requires semantic judgment of CSS/RN expressibility and safe slicing.',
-        }
-      : item,
-  );
-  const v1 = { ...inputs, revision: 'native-rules-v1', hits: legacyHits, pending: legacyPending };
-  if (old !== sha(stable(v1))) return result;
-
-  // v2 新增装饰字合图判断。含可见文字的 R11 子树无法用旧语义证明，
-  // 无文字且几何、规则原文均已精确重验的判断可以保留。
-  const withText = new Set<string>();
-  for (const f of scoped) {
-    if (f.hidden || f.node.type !== 'TEXT') continue;
-    for (
-      let parent: Fact | undefined = f;
-      parent && !withText.has(parent.node.id);
-      parent = parent.parent
-    )
-      withText.add(parent.node.id);
-  }
-  for (const item of pending)
-    if (item.rule === 'R11' && item.nodeIds.some((id) => withText.has(id)))
-      for (const id of item.nodeIds) invalidated.add(JSON.stringify([item.rule, id]));
-  result.prior = {
-    scan: { ...priorScan, report: { ...report, hits: legacyHits }, pending: legacyPending },
-    digest,
-    invalidated,
-    method: 'v1',
+  registerReviewEvidence(result, scoped, supported, sources);
+  const edit = input.copyEdit;
+  const reject = (reason: NonNullable<NativeRuleScanResult['reuseFailure']>) => {
+    if (edit) result.reuseFailure = reason;
+    return result;
   };
-  return result;
+  if (!input.origin) return reject('origin_missing');
+  if (unsupportedRules.length) return reject('unsupported_rules');
+
+  // 非文案的同页修改只能重放已严格核对的旧设计指纹，不推断历史文案。
+  const local = input.localReport;
+  if (local && !edit && local.fingerprint !== fingerprint)
+    return replayLegacy(local.fingerprint, sha(local.content), new Set(), {
+      ...result,
+      fingerprint: local.fingerprint,
+    });
+
+  // 只剥离真实 TEXT.characters，保留其他全部设计数据、顺序和规则输入。报告不存原文。
+  const texts = scoped.filter(
+    (f) => f.node.type === 'TEXT' && typeof f.node.characters === 'string',
+  );
+  if (!texts.length) return reject('text_node_unverified');
+  const hashes = texts.map((f) => sha(stable(f.node.characters)));
+  const structure = scoped.map((f) => {
+    const { children, ...node } = f.node;
+    if (node.type === 'TEXT' && typeof node.characters === 'string') node.characters = null;
+    return { node, children: children?.map((child: Data) => child.id) };
+  });
+  const base = sha(stable({ ...inputs, design: structure, origin: input.origin }));
+  const bind = (id: string, values: string[]) => sha(stable([base, id, values]));
+  result.textProof = { hashes, binding: bind(fingerprint, hashes) };
+  if (!edit) return result;
+  if (!Array.isArray(edit.nodeIds)) return reject('text_node_unverified');
+  const edited = new Set(edit.nodeIds);
+  const literals = Array.isArray(edit.changes) ? staticChanges(edited, edit.changes) : undefined;
+  if (edit.changes !== undefined && !literals) return reject('text_node_unverified');
+  const changed = texts.filter((f) => edited.has(f.node.id) && actionable(f));
+  if (!edited.size || changed.length !== edited.size) return reject('text_node_unverified');
+  let previous;
+  try {
+    previous = JSON.parse(edit.content)?.nativeScan;
+  } catch {
+    return reject('invalid_report');
+  }
+  const old = previous?.fingerprint;
+  if (typeof old !== 'string' || !/^[a-f0-9]{64}$/.test(old)) return reject('invalid_fingerprint');
+
+  // 源码文案也会影响判断，即使设计缓存尚未改变。列表判断按整组重开。
+  const affected = new Set<string>();
+  for (const f of changed)
+    for (let parent: Fact | undefined = f; parent; parent = parent.parent)
+      affected.add(parent.node.id);
+  const invalidated = new Set<string>();
+  for (const item of pending) {
+    if (!item.nodeIds.some((id) => affected.has(id))) continue;
+    for (const id of item.nodeIds) invalidated.add(JSON.stringify([item.rule, id]));
+  }
+  const digest = sha(edit.content);
+  const proof = previous.textProof;
+  if (proof !== undefined) {
+    if (
+      !Array.isArray(proof?.hashes) ||
+      proof.hashes.length !== hashes.length ||
+      !proof.hashes.every((v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) ||
+      proof.binding !== bind(old, proof.hashes)
+    )
+      return reject('invalid_text_proof');
+    let differs = false;
+    for (const [i, f] of texts.entries()) {
+      if (proof.hashes[i] === hashes[i]) continue;
+      if (!edited.has(f.node.id)) return reject('text_outside_edit');
+      // 有源码证据时，设计稿的变化也必须与该节点的前后值逐一吻合。
+      const literal = literals?.get(f.node.id);
+      if (
+        literals &&
+        (!literal ||
+          literal.after !== f.node.characters ||
+          sha(stable(literal.before)) !== proof.hashes[i])
+      )
+        return reject('text_outside_edit');
+      differs = true;
+    }
+    if (differs !== (old !== fingerprint)) return reject('invalid_text_proof');
+  }
+  const priorScan = { ...result, fingerprint: old, textProof: proof };
+  if (old === fingerprint || proof !== undefined) {
+    if (old !== fingerprint || invalidated.size)
+      result.prior = {
+        scan: priorScan,
+        digest,
+        invalidated,
+        method: old === fingerprint ? 'sameFingerprint' : 'textProof',
+      };
+    return result;
+  }
+
+  // 无 textProof 时只接受完整输入能逐字重现的旧指纹。若缓存也已更新，只尝试
+  // 用真实保存前的静态字面量还原对应 characters，绝不从报告猜值或忽略其他字段。
+  return replayLegacy(old, digest, invalidated, priorScan, literals);
+
+  /** 旧版设计输入必须逐项重现。只有静态文案改动有资格恢复已确认的旧文字。 */
+  function replayLegacy(
+    old: string,
+    digest: string,
+    invalidated: Set<string>,
+    priorScan: NativeRuleScanResult,
+    literals?: Map<string, CopyChange>,
+  ) {
+    const legacyHits = hits.map((hit) =>
+      hit.rule === 'R16'
+        ? {
+            ...hit,
+            trigger: 'non-image container contains TEXT; do not flatten',
+            expected: '含 TEXT 的非 img/bg 容器不得整体切图；按前缀展开文字与交互。',
+          }
+        : hit,
+    );
+    const legacyPending = pending.map((item) =>
+      item.rule === 'R11'
+        ? {
+            ...item,
+            reason:
+              'Composite geometry requires semantic judgment of CSS/RN expressibility and safe slicing.',
+          }
+        : item,
+    );
+    const v1 = { ...inputs, revision: 'native-rules-v1', hits: legacyHits, pending: legacyPending };
+    if (old !== sha(stable(v1))) {
+      if (!literals?.size) return reject('legacy_fingerprint_mismatch');
+      // 多处改动时仅还原已同步到设计缓存的静态值，其他节点保留原值并参与完整指纹复验。
+      const restoreText = (node: Data): Data => {
+        const literal = literals.get(node.id);
+        return {
+          ...node,
+          ...(literal && literal.after === node.characters ? { characters: literal.before } : {}),
+          ...(node.children ? { children: node.children.map(restoreText) } : {}),
+        };
+      };
+      const design = restoreText(root.node);
+      if (old === sha(stable({ ...inputs, design }))) {
+        result.prior = { scan: priorScan, digest, invalidated, method: 'v2' };
+        return result;
+      }
+      if (old !== sha(stable({ ...v1, design }))) return reject('legacy_fingerprint_mismatch');
+    }
+
+    // v2 新增装饰字合图判断。含可见文字的 R11 子树无法用旧语义证明，
+    // 无文字且几何、规则原文均已精确重验的判断可以保留。
+    const withText = new Set<string>();
+    for (const f of scoped) {
+      if (f.hidden || f.node.type !== 'TEXT') continue;
+      for (
+        let parent: Fact | undefined = f;
+        parent && !withText.has(parent.node.id);
+        parent = parent.parent
+      )
+        withText.add(parent.node.id);
+    }
+    for (const item of pending)
+      if (item.rule === 'R11' && item.nodeIds.some((id) => withText.has(id)))
+        for (const id of item.nodeIds) invalidated.add(JSON.stringify([item.rule, id]));
+    result.prior = {
+      scan: { ...priorScan, report: { ...report, hits: legacyHits }, pending: legacyPending },
+      digest,
+      invalidated,
+      method: 'v1',
+    };
+    return result;
+  }
 }

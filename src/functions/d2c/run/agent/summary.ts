@@ -1,4 +1,5 @@
 import { setTimeout as retryDelay } from 'node:timers/promises';
+import { channel } from 'node:diagnostics_channel';
 import { modelRetryPlan, type ModelRetryPlan } from './modelRetry';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import {
@@ -7,6 +8,7 @@ import {
   AIMessageChunk,
   ToolMessage,
   ToolMessageChunk,
+  getBufferString,
   type BaseMessage,
 } from '@langchain/core/messages';
 import { Command } from '@langchain/langgraph';
@@ -18,10 +20,30 @@ import { createHash } from 'node:crypto';
 import { LangChainTracer } from '@langchain/core/tracers/tracer_langchain';
 import { estimateTokens } from './tokens';
 import { createHistoricalSourceView } from './incrementalContext';
-import { reasoningStateSchema, readReasoningDecision } from './reasoning';
+import { reasoningStateSchema } from './reasoning';
 import { createHistoricalDesignView } from './historicalDesign';
-import { incrementalVerificationStateSchema } from './incrementalVerification';
+import {
+  incrementalVerification,
+  incrementalVerificationStateSchema,
+} from './incrementalVerification';
 import { loadSummaryReceipt, saveSummaryReceipt } from './summaryReceipt';
+import { localHistoryIndex, type IndexFallback } from './localHistoryIndex';
+import { createRuleScanContext } from './ruleScanContext';
+
+/** 只发布计数与耗时。无订阅者时不额外分词，不记录正文、路径、调用 ID 或用户信息。 */
+export const contextDiagnostics = channel('pixelprint.agent.context');
+export type ContextDiagnostics = {
+  scope: 'rule_scan' | 'local_edit' | 'default';
+  strategy: 'view' | 'receipt' | 'index' | 'summary' | 'no_reduction';
+  indexFallback?: IndexFallback | 'budget' | 'cutoff_mismatch';
+  beforeTokens: number;
+  afterTokens: number;
+  scanReferences: number;
+  repeatedReads: number;
+  summaryRequests: number;
+  cutoff: number;
+  durationMs: number;
+};
 
 const failureCache = new WeakMap<ToolMessage, boolean>();
 
@@ -43,7 +65,7 @@ function failedResult(result: ToolMessage) {
 }
 
 /** 只在完整、连续、唯一配对的工具批次之外切分。歧义或缺回执从该批起保留原历史。 */
-function summaryBoundaries(messages: BaseMessage[], localEdit = false) {
+function summaryBoundaries(messages: BaseMessage[], localEdit = false, ruleScan = false) {
   const calls = new Map<string, number>();
   const results = new Map<string, number>();
   for (const message of messages) {
@@ -111,7 +133,7 @@ function summaryBoundaries(messages: BaseMessage[], localEdit = false) {
     if (index === messages.length || !ToolMessage.isInstance(messages[index])) safe.add(index);
   }
   const pinned = new Set(messages.slice(index));
-  if (latest?.receipts.some(failedResult)) {
+  if (latest && (ruleScan || latest.receipts.some(failedResult))) {
     pinned.add(latest.request);
     for (const receipt of latest.receipts) pinned.add(receipt);
   }
@@ -200,6 +222,11 @@ export function createContextSummary(input: {
   budget: number;
   signal: AbortSignal;
   beforeRequest: () => Promise<void>;
+  /** 仅主图可在只读工具返回时提前处理；沿用运行期的取消、请求限额及退出等待。 */
+  preparation?: {
+    allowed: () => boolean;
+    track: (pending: Promise<void>) => Promise<void>;
+  };
   recordUsage: (response: AIMessage, summary: boolean) => void;
   observe?: (
     action: () => Promise<AIMessage>,
@@ -213,12 +240,16 @@ export function createContextSummary(input: {
   historicalSourceInputId?: string;
   /** 局部任务仅降低继承历史的工作预算，不改变整轮请求数或模型硬预算。 */
   localEdit?: boolean;
+  /** 有明确角色时以调用方为准，未传时只接受图内已校验的扫描策略。 */
+  ruleScan?: boolean;
   /** 供可信调用方显式提供补充授权 ID；生产入口使用固定输入与 guidanceApplied，不猜测 Human 文案。 */
   historicalSourceBoundaryId?: (state: unknown) => string | undefined;
 }) {
   let sourceArchive: { path: string; characters: number } | undefined;
   const sourceView = createHistoricalSourceView(input.archive, input.budget);
   const designView = createHistoricalDesignView(input.archive, input.budget);
+  const scanView = createRuleScanContext(input.archive);
+  let summaryRequests = 0;
   const summaryModel = new SummaryModel(async (messages) => {
     input.archive.assertHealthy();
     const text = messages.map((message) => message.text).join('\n');
@@ -254,6 +285,7 @@ export function createContextSummary(input: {
       let accepted = false;
       for (let attempt = 0; attempt < 2; attempt++) {
         await input.beforeRequest();
+        input.signal.throwIfAborted();
         input.archive.assertHealthy();
         const targetBytes = Math.max(128, Math.floor(summaryBytes / (attempt + 1)));
         const prompt = [
@@ -263,11 +295,13 @@ export function createContextSummary(input: {
         ];
         if (estimateTokens(prompt.map((message) => message.toDict())) > input.budget)
           throw new Error('DEEP_SUMMARY_INPUT_BUDGET');
-        const invoke = () =>
-          input.model.invoke(prompt, {
+        const invoke = () => {
+          summaryRequests++;
+          return input.model.invoke(prompt, {
             signal: input.signal,
             callbacks: [localTracingGuard()],
           });
+        };
         let raw: AIMessage;
         let retry: ModelRetryPlan | undefined;
         const planRetry = (error: unknown) => {
@@ -323,7 +357,9 @@ export function createContextSummary(input: {
     summaryPrompt: '{conversation}',
   };
   const native = createSummarizationMiddleware(options);
-  return createMiddleware({
+  let prepareRead: ((result: ToolMessage) => void) | undefined;
+  let pending: Promise<void> | undefined;
+  const middleware = createMiddleware({
     ...native,
     stateSchema: native.stateSchema!.extend({
       ...incrementalVerificationStateSchema.shape,
@@ -331,7 +367,14 @@ export function createContextSummary(input: {
       // 仅接受 guidance 中间件已经入图的授权 ID，不用普通 Human 通知推断新输入。
       guidanceApplied: z.array(z.string()).optional(),
     }),
-    wrapModelCall: async (request, handler) => {
+    wrapModelCall: async (request, handler): Promise<AIMessage | Command> => {
+      const started = performance.now();
+      const previousRequests = summaryRequests;
+      const policy = reasoningStateSchema.safeParse(request.state).data?._pixelprintReasoning;
+      const decision = policy?.decision;
+      const ruleScan =
+        input.ruleScan ?? (decision?.task === 'rule_scan' && policy?.scope === 'rule_scan');
+      prepareRead = undefined;
       input.signal.throwIfAborted();
       input.archive.assertHealthy();
       /** 1.16.0 的事件保存原始 cutoff，工作上下文由摘要加 cutoff 后的新消息重建。 */
@@ -358,7 +401,7 @@ export function createContextSummary(input: {
       let groups: ReturnType<typeof summaryBoundaries> | undefined;
       const protectedHistory = () => {
         if (!groups) {
-          groups = summaryBoundaries(request.messages, input.localEdit);
+          groups = summaryBoundaries(request.messages, input.localEdit, ruleScan);
           for (const message of boundaries) groups.pinned.add(message);
           if (latestHuman) groups.pinned.add(latestHuman);
         }
@@ -387,13 +430,57 @@ export function createContextSummary(input: {
             ]
           : tail;
       };
-      const localDesign = readReasoningDecision(request.state)?.task === 'local_design';
+      let indexFallback: ContextDiagnostics['indexFallback'];
+      const before = contextDiagnostics.hasSubscribers
+        ? estimateTokens(pin(effective, event?.cutoffIndex ?? 0).map((m) => m.toDict()))
+        : undefined;
+      const diagnose = (
+        messages: BaseMessage[],
+        strategy: ContextDiagnostics['strategy'],
+        cutoff: number,
+      ) => {
+        if (before === undefined) return;
+        let scanReferences = 0,
+          repeatedReads = 0;
+        for (const message of messages) {
+          if (!ToolMessage.isInstance(message) || typeof message.content !== 'string') continue;
+          if (message.content.startsWith('{"type":"scan_evidence_reference",')) scanReferences++;
+          if (
+            (message.name === 'read_file' || message.name === 'figma') &&
+            !message.content.startsWith('{"type":"context_reference","ok":false,') &&
+            (message.content.startsWith('{"type":"context_reference",') ||
+              message.content.startsWith('{"type":"context_read_remainder",'))
+          )
+            repeatedReads++;
+        }
+        contextDiagnostics.publish({
+          scope: ruleScan ? 'rule_scan' : input.localEdit ? 'local_edit' : 'default',
+          strategy,
+          ...(indexFallback ? { indexFallback } : {}),
+          beforeTokens: before,
+          afterTokens: estimateTokens(messages.map((m) => m.toDict())),
+          scanReferences,
+          repeatedReads,
+          summaryRequests: summaryRequests - previousRequests,
+          cutoff,
+          durationMs: Math.round(performance.now() - started),
+        } satisfies ContextDiagnostics);
+      };
+      const localDesign = decision?.task === 'local_design';
       const historicalSourceView = async (
         messages: BaseMessage[],
         admissionId?: string,
         start = 0,
-      ) =>
-        sourceView(await designView(messages, admissionId, start, localDesign), admissionId, start);
+      ) => {
+        const prepared = await sourceView(
+          await designView(messages, admissionId, start, localDesign),
+          admissionId,
+          start,
+        );
+        if (!ruleScan) return prepared;
+        const { safe, pinned } = protectedHistory();
+        return scanView(prepared, start, safe, pinned, input.signal);
+      };
       let prepared = await historicalSourceView(
         request.messages,
         boundaryId,
@@ -409,11 +496,11 @@ export function createContextSummary(input: {
         (message) =>
           HumanMessage.isInstance(message) && message.id === input.historicalSourceInputId,
       );
-      const localHistory =
-        input.localEdit &&
+      const inheritedHistory =
         admission > 0 &&
         request.messages.filter((message) => message.id === input.historicalSourceInputId)
           .length === 1;
+      const localHistory = input.localEdit && inheritedHistory;
       const workingBudget = 24000;
       let localCompaction = false;
       /** 只数未保护的继承历史；恢复receipt后必须按新cutoff重算，不能用保护证据触发。 */
@@ -437,11 +524,58 @@ export function createContextSummary(input: {
         return hardAvailable;
       };
       let available = chooseBudget();
-      if (
-        estimateTokens(pin(view, event?.cutoffIndex ?? 0).map((message) => message.toDict())) <
-        available * 0.7
-      )
-        return handler({ ...request, messages: pin(view, event?.cutoffIndex ?? 0) });
+      const current = pin(view, event?.cutoffIndex ?? 0);
+      const tokens = estimateTokens(current.map((message) => message.toDict()));
+      if (tokens < available * 0.7) {
+        diagnose(current, 'view', event?.cutoffIndex ?? 0);
+        const answer = await handler({ ...request, messages: current });
+        const calls = answer.tool_calls ?? [];
+        const preparation = input.preparation;
+        // 仅在本次生成已经结束、下一批全部为读取时准备。混合批次、委派和验收不参与。
+        if (
+          preparation &&
+          preparation.allowed() &&
+          !incrementalVerification(request.state) &&
+          calls.length &&
+          calls.every((call) => call.name === 'read_file' && call.id) &&
+          new Set(calls.map((call) => call.id)).size === calls.length
+        ) {
+          const results = new Map<string, ToolMessage>();
+          prepareRead = (result) => {
+            if (
+              input.signal.aborted ||
+              !calls.some((call) => call.id === result.tool_call_id) ||
+              results.has(result.tool_call_id) ||
+              failedResult(result)
+            ) {
+              prepareRead = undefined;
+              return;
+            }
+            results.set(result.tool_call_id, result);
+            if (results.size !== calls.length) return;
+            prepareRead = undefined;
+            const batch = [answer, ...calls.map((call) => results.get(call.id!)!)];
+            // 粗筛只用于跳过短历史；仍须用完整去重视图、原生边界和持久回执再次判断。
+            if (
+              tokens + estimateTokens(batch.map((message) => message.toDict())) < available * 0.7 ||
+              !preparation.allowed()
+            )
+              return;
+            const messages = [...request.messages, ...batch];
+            const task = async () => {
+              await middleware.wrapModelCall!(
+                { ...request, messages, state: { ...request.state, messages } },
+                // 只预存已验证的摘要，不推进图、调用生成模型或发出助手消息。
+                () => answer,
+              );
+            };
+            pending = preparation.track(task());
+            // 图可能先取消或在保存工具回执时失败，真实异常由下一次前台请求接收。
+            void pending.catch(() => {});
+          };
+        }
+        return answer;
+      }
       /** 已完成的摘要回执先于下一次生成保存，普通继续只复用严格匹配的覆盖范围。 */
       const { safe, pinned } = protectedHistory();
       const receipt = await loadSummaryReceipt(input.archive, request.messages);
@@ -457,7 +591,9 @@ export function createContextSummary(input: {
       }
       const base = event?.cutoffIndex ?? 0;
       const useCurrent = async () => {
-        const answer = await handler({ ...request, messages: pin(view, base) });
+        const messages = pin(view, base);
+        diagnose(messages, restored ? 'receipt' : 'view', base);
+        const answer = await handler({ ...request, messages });
         return restored ? new Command({ update: { _summarizationEvent: event } }) : answer;
       };
       if (
@@ -518,6 +654,46 @@ export function createContextSummary(input: {
       const snapshot = `/history/snapshot_${createHash('sha256').update(original).digest('hex')}.json`;
       await input.archive.save(snapshot, original);
       sourceArchive = { path: snapshot, characters: original.length };
+      input.signal.throwIfAborted();
+      input.archive.assertHealthy();
+      // 复用已计量的有效视图。原生 SDK 会按旧 cutoff 再裁一次，补回前缀只用于保持索引。
+      const summaryView = event ? [...prepared.slice(0, base), ...view.slice(1)] : view;
+      // 普通长会话触发原生摘要时，也可索引已结束的历史。当前轮和扫描仍沿原流程。
+      const prefix =
+        inheritedHistory && !ruleScan && cutoff <= admission
+          ? effective.slice(0, cutoff - base + (event ? 1 : 0))
+          : undefined;
+      const candidate =
+        prefix &&
+        localHistoryIndex(prefix, snapshot, (reason) => {
+          indexFallback = reason;
+        });
+      if (prefix && !candidate) indexFallback ??= 'unsupported';
+      const index =
+        candidate &&
+        (localCompaction ||
+          estimateTokens(candidate) + 256 <
+            Math.min(
+              hardAvailable * 0.35,
+              estimateTokens(view.slice(0, cutoff - base + (event ? 1 : 0)).map((m) => m.toDict())),
+            ))
+          ? candidate
+          : undefined;
+      if (candidate && !index) indexFallback = 'budget';
+      let indexed = false;
+      // SDK 遇到上下文溢出会用更长的前缀再摘要。只有原始切点对应的输入才能走本地索引。
+      const indexedModel = index
+        ? new SummaryModel(async (messages) => {
+            input.signal.throwIfAborted();
+            input.archive.assertHealthy();
+            const expected = event
+              ? [event.summaryMessage, ...summaryView.slice(base, cutoff)]
+              : summaryView.slice(0, cutoff);
+            indexed = messages.length === 1 && messages[0].text === getBufferString(expected);
+            if (!indexed) indexFallback = 'cutoff_mismatch';
+            return indexed ? new AIMessage(index) : summaryModel.invoke(messages);
+          })
+        : summaryModel;
       // 压缩后给后续工具结果预留空间；固定两条消息可能恰好包含一个超大读取结果。
       const wrap = createSummarizationMiddleware({
         ...options,
@@ -529,12 +705,21 @@ export function createContextSummary(input: {
       // 原生中间件还会按已有cutoff取有效消息；保持原消息索引，不能传入已裁剪的effective视图。
       // 完整原文已保存到上面的JSON快照，精简仅替换正文，不改变数量、ID或工具配对。
       let unchanged: Awaited<ReturnType<typeof useCurrent>> | undefined;
+      // SDK 将旧状态直接拼入 Markdown 文件名。非法旧 ID 交由 SDK 重新生成，禁止路径修补。
+      const sessionId = request.state._summarizationSessionId;
       const summarizedResult = await wrap(
         {
           ...request,
-          state: { ...request.state, _summarizationEvent: event },
-          messages: input.view?.(prepared) ?? prepared,
-          model: summaryModel,
+          state: {
+            ...request.state,
+            _summarizationEvent: event,
+            _summarizationSessionId:
+              typeof sessionId === 'string' && /^session_[A-Za-z0-9_-]+$/.test(sessionId)
+                ? sessionId
+                : undefined,
+          },
+          messages: summaryView,
+          model: indexedModel,
         },
         async (modified) => {
           input.archive.assertHealthy();
@@ -552,6 +737,7 @@ export function createContextSummary(input: {
               estimateTokens(pin(view, base).map((message) => message.toDict()))
           ) {
             await input.archive.save(localAttemptPath, '{"noReduction":true}');
+            diagnose(pin(view, base), 'no_reduction', base);
             const answer = await handler({ ...request, messages: pin(view, base) });
             unchanged = restored ? new Command({ update: { _summarizationEvent: event } }) : answer;
             return answer;
@@ -564,9 +750,11 @@ export function createContextSummary(input: {
               summary,
               snapshot,
             );
+          const messages = pin(modified.messages, cutoff);
+          diagnose(messages, !summarized ? 'view' : indexed ? 'index' : 'summary', cutoff);
           return handler({
             ...modified,
-            messages: pin(modified.messages, cutoff),
+            messages,
             model: request.model,
           });
         },
@@ -575,4 +763,18 @@ export function createContextSummary(input: {
       return unchanged ?? summarizedResult;
     },
   });
+  return {
+    ...middleware,
+    /** 只接收真实脱敏回执，不阻塞工具持久化；同一批次至多启动一次。 */
+    prepareRead(result: ToolMessage) {
+      prepareRead?.(result);
+    },
+    /** 前台与提前准备共用一次实际摘要，消费时仍按真实图历史验证前缀与快照。 */
+    async wrapModelCall(...args: Parameters<NonNullable<typeof middleware.wrapModelCall>>) {
+      const active = pending;
+      pending = undefined;
+      if (active) await active;
+      return middleware.wrapModelCall!(...args);
+    },
+  };
 }

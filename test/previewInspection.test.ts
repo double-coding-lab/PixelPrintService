@@ -293,6 +293,47 @@ test('实际截图保存后返回持久引用，保存失败不缓存成功结�
   await inspection.close();
 });
 
+test('同修订只复用已通过动作，失败的弹窗检查重新执行', async () => {
+  const observed: string[] = [];
+  const inspection = createPreviewInspection({
+    service: service(),
+    eid: 'employee',
+    sessionId: 'session',
+    signal: new AbortController().signal,
+    assertLease: async () => {},
+    capture: async (input) => {
+      const selector = input.inspection!.actions![0].selector;
+      assert.ok(selector);
+      const passed = selector === '#pay' || observed.includes(selector);
+      observed.push(selector);
+      return {
+        image: Buffer.from('image-' + observed.length),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        truncated: false,
+        errors: [],
+        missingAssets: [],
+        interaction: {
+          passed,
+          steps: [{ type: 'click', step: 1, passed, reason: passed ? 'completed' : 'not_visible' }],
+        },
+      };
+    },
+  });
+  const click = async (selector: string) =>
+    JSON.parse(
+      await inspection.tools.inspect(undefined, { actions: [{ type: 'click', selector }] }),
+    );
+  const failed = await click('#rules');
+  const passed = await click('#pay');
+  assert.equal(failed.interaction.passed, false);
+  assert.equal((await click('#rules')).interaction.passed, true);
+  assert.deepEqual(await click('#pay'), passed);
+  assert.deepEqual(observed, ['#rules', '#pay', '#rules']);
+  await inspection.close();
+});
+
 test('同一源码修订的不同交互与聚焦计划使用独立截图缓存，重复计划复用', async () => {
   let captures = 0;
   const saved: string[] = [];
@@ -715,7 +756,7 @@ test('缺图不复用、不进入视觉验收，恢复后另存附件并复用�
         image: Buffer.from('image' + attempts),
         width: 375,
         height: 820,
-        errors: [],
+        errors: attempts === 2 ? [{ code: 'ASSET_NOT_READY' }] : [],
         missingAssets: attempts === 1 ? ['image-a'] : [],
         truncated: false,
       };
@@ -737,12 +778,14 @@ test('缺图不复用、不进入视觉验收，恢复后另存附件并复用�
   });
   const first = JSON.parse(await inspection.tools.inspect());
   assert.match(first.message, /无法验收/);
+  const pending = JSON.parse(await inspection.tools.inspect());
+  assert.match(pending.message, /未就绪.*无法验收/);
   assert.equal(visual + evidence, 0);
   const second = await inspection.tools.inspect();
   assert.deepEqual(JSON.parse(second).missingAssets, []);
   assert.notEqual(keys[0], keys[1]);
   assert.equal(await inspection.tools.inspect(), second);
-  assert.deepEqual([attempts, visual, evidence], [2, 1, 1]);
+  assert.deepEqual([attempts, visual, evidence], [3, 1, 1]);
   await inspection.close();
 });
 
@@ -796,4 +839,122 @@ test('切图验收按当前资产与修订去重，透明切图仅在本次确�
   assert.equal(preview.hasSliceIssues(bindings), false);
   preview.changed();
   assert.ok(preview.hasSliceIssues(bindings));
+});
+
+test('区分截图异常与资源问题，所有未恢复的资源故障都阻断视觉验收', async () => {
+  for (const [code, reason] of [
+    ['CDN_ASSET_UNAVAILABLE', /网络或上游/],
+    ['CDN_ASSET_NOT_FOUND', /404/],
+    ['FONT_ASSET_NOT_FOUND', /404/],
+    ['CDN_ASSET_MIME_INVALID', /格式无效/],
+    ['CDN_TOTAL_LIMIT', /限额/],
+    ['NETWORK_BLOCKED', /阻止/],
+    ['CDN_ASSET_FETCH_FAILED', /待核实/],
+  ] as const) {
+    const instance = createPreviewInspection({
+      service: service(),
+      eid: 'owner',
+      sessionId: 'session',
+      signal: new AbortController().signal,
+      assertLease: async () => {},
+      capture: async () => ({
+        mimeType: 'image/png',
+        image: Buffer.from('image'),
+        width: 375,
+        height: 820,
+        errors: [{ code }],
+        missingAssets: ['private-resource'],
+        truncated: false,
+      }),
+      onVisual: async () => assert.fail('资源不完整'),
+      onEvidence: async () => assert.fail('不应记录为通过'),
+    });
+    try {
+      const inspection = JSON.parse(await instance.tools.inspect());
+      assert.match(inspection.message, reason);
+      assert.doesNotMatch(inspection.message, /private-resource/);
+      assert.match(inspection.message, /无法验收/);
+      assert.equal(instance.tools.latestPassingCapture?.(), undefined);
+    } finally {
+      await instance.close();
+    }
+  }
+});
+
+test('操作通过后同一产物的默认态截图保留交互证明，重建、跨页、改动、失败均不能沿用', async (t) => {
+  for (const mode of [
+    'same',
+    'bytes',
+    'revision',
+    'entry',
+    'preview',
+    'edit',
+    'broken',
+    'cached',
+  ]) {
+    const api = service();
+    const row = await (api as any).get();
+    const original = api.captureInputs.bind(api);
+    let digest = 'v1',
+      broken = false;
+    api.captureInputs = async (...args) => {
+      const bundle = await original(...args);
+      return { ...bundle, records: bundle.records.map((file) => ({ ...file, sha256: digest })) };
+    };
+    const session = createPreviewInspection({
+      service: api,
+      eid: 'employee',
+      sessionId: mode,
+      signal: new AbortController().signal,
+      assertLease: async () => {},
+      capture: async ({ inspection }) => ({
+        image: Buffer.from('test'),
+        mimeType: 'image/png',
+        width: 375,
+        height: 900,
+        errors: [],
+        missingAssets: broken ? ['lost.png'] : [],
+        truncated: false,
+        coverage: {
+          mode: 'page',
+          documentHeight: 900,
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 900,
+          viewportHeight: 900,
+          nestedScroll: false,
+        },
+        interaction: {
+          passed: true,
+          steps: (inspection?.actions ?? []).map((action, i) => ({
+            type: action.type,
+            step: i + 1,
+            passed: true,
+            reason: 'completed' as const,
+          })),
+        },
+      }),
+    });
+    t.after(() => session.close());
+    session.changed();
+    if (mode === 'cached') await session.tools.inspect();
+    await session.tools.inspect(undefined, {
+      actions: [
+        { type: 'click', selector: '#toggle' },
+        { type: 'expect', selector: '#result', state: 'visible' },
+      ],
+    });
+    assert.equal(session.tools.latestPassingCapture()?.interaction, true, mode);
+    if (mode === 'bytes') digest = 'v2';
+    if (mode === 'entry') row.entryPath = 'pages/other/index.tsx';
+    if (mode === 'preview') row.previewId = 'other';
+    if (mode === 'revision') row.fileRevision++;
+    if (mode === 'edit') session.changed();
+    if (mode === 'broken') broken = true;
+    await session.tools.inspect();
+    const pass = session.tools.latestPassingCapture();
+    assert.equal(pass?.interaction === true, mode === 'same' || mode === 'cached', mode);
+    if (mode === 'broken') assert.equal(pass, undefined);
+  }
 });

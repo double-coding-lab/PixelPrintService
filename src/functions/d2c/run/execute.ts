@@ -13,6 +13,8 @@ import { cachedDesignTree, layoutChecksFromCache, sliceTargets } from '../previe
 import type { PreviewService } from '../preview/service';
 import { resolveAttachmentImages } from '../session/attachments';
 import { redactPartialText } from './agent/textStream';
+import { localInteractionChange } from './agent/followupScope';
+import { singleCopyRequest } from './ruleScan/localBaseline';
 import { localSourceChange } from './agent/firstEditSource';
 import { toolIssue, ToolIssue } from './toolFeedback';
 import { assetUrl } from '../utils/assetUrls';
@@ -286,6 +288,9 @@ export async function executeGenerationRun(input: {
     .load(input.mysql)
     .catch(() => console.warn('rule_learning', { runId: lease.runId, stage: '规则加载失败' }));
   let feedback = '';
+  let minimumFor:
+    | ((entry: string) => ReturnType<NonNullable<typeof regions>['minimum']>)
+    | undefined;
   let completed = false;
   const sliceBindings = new Map<string, SliceBinding[]>();
   const preview = input.preview
@@ -299,6 +304,7 @@ export async function executeGenerationRun(input: {
         signal,
         assertLease,
         requireWholePage: !editing,
+        minimum: (entry) => minimumFor?.(entry),
         timing: record.timing,
         editScope: regions ? (entry) => regions.scope(feedback, entry) : undefined,
         editRegion: regions ? (entry, id) => regions.resolve(feedback, entry, id) : undefined,
@@ -374,6 +380,14 @@ export async function executeGenerationRun(input: {
       typeof message === 'string'
         ? message
         : message.flatMap((block) => (block.type === 'input_text' ? [block.text] : [])).join('\n');
+    if (
+      regions &&
+      target === 'h5' &&
+      !snapshot.interaction &&
+      localSourceChange(editText, true) &&
+      !localInteractionChange(editText, true)
+    )
+      minimumFor = (entry) => regions.minimum(editText, entry);
     let scoped = localScope(editText);
     feedback = editing ? (snapshot.learningFeedback ?? editText).slice(0, 1500) : '';
     const runtime = await boundary('PREPARATION_FAILED', 'prepare', () =>
@@ -403,6 +417,11 @@ export async function executeGenerationRun(input: {
         restored,
         // 缺图不能沿用旧同步摘要，否则补切相同字节会被误判为已上传而继续保留死链。
         savedFiles: snapshot.files.filter((file) => !missingImages.has(file.path)),
+        copyRequest:
+          minimumFor &&
+          (typeof message === 'string' || message.every((block) => block.type === 'input_text'))
+            ? singleCopyRequest(editText)
+            : undefined,
         trackLocalEditEvidence:
           !snapshot.interaction &&
           localSourceChange(

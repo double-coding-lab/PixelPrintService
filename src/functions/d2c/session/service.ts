@@ -27,6 +27,7 @@ import type { D2cCredential } from '@/models/D2cCredential';
 import type { D2cRun } from '@/models/D2cRun';
 import { runFailureSchema } from '../run/errors';
 import { toolFeedbackSchema } from '../run/toolFeedback';
+import { toolTimingSchema } from '../run/toolTiming';
 import { subagentEventSchema } from '../run/subagent';
 import {
   canDeleteWorkspace,
@@ -99,6 +100,9 @@ const toolSchema = z.object({
   feedback: toolFeedbackSchema.optional(),
   status: z.enum(['started', 'completed', 'failed', 'interrupted']),
   recovered: z.boolean().optional(),
+});
+const toolResultSchema = toolSchema.extend({
+  timing: toolTimingSchema.optional().catch(undefined),
 });
 const stageSchema = z.union([
   z.object({
@@ -210,9 +214,11 @@ export function displayPayload(kind: string | null, value: unknown): Record<stri
                       ? stageSchema
                       : kind === 'run_status'
                         ? runStatusSchema
-                        : kind === 'tool_call' || kind === 'tool_result'
+                        : kind === 'tool_call'
                           ? toolSchema
-                          : undefined;
+                          : kind === 'tool_result'
+                            ? toolResultSchema
+                            : undefined;
   if (!schema) return {};
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new SessionError(503, 'TIMELINE_CORRUPT', '时间线内容格式无效');

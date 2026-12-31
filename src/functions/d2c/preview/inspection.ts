@@ -1,5 +1,7 @@
+import { resourceIssue } from './resourceEvidence';
 import type { SliceTarget, SliceAudit, SliceBinding } from './sliceAudit';
 import { rulePerformance, visualFeedback } from '../rules/performance';
+import { withEditAssertions, type EditMinimum } from './editAcceptance';
 import { participates } from './sourcePaths';
 import { defaultFontFaces, fontFacesSchema } from '@/config/fontFaces';
 import { previewCaptureFingerprint, previewCaptureRevision } from './fingerprint';
@@ -14,6 +16,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewService } from './service';
 import { runPreviewCapture, PreviewCaptureError, type PreviewCaptureResult } from './capture';
 import type { AgentImage } from '../run/agent/images';
+import { measureToolPhase, recordPreviewTiming } from '../run/toolTiming';
 
 /**
  * 把当前 Run 的源码变化接入共享预览队列；这里只持有取消句柄和截图缓存。
@@ -45,6 +48,7 @@ export function createPreviewInspection(input: {
     checks: PreviewLayoutCheck[],
   ) => void;
   requireWholePage?: boolean;
+  minimum?: (entry: string) => EditMinimum | undefined;
   editRegion?: (
     entry: string,
     id?: string,
@@ -61,9 +65,12 @@ export function createPreviewInspection(input: {
   const filterFeedback = visualFeedback();
   let dirty = false;
   let changeCount = 0;
+  let evidenceKey: string | undefined;
+  let inspectionSequence = 0;
   let lastPass:
-    | { entry: string; page: boolean; interaction: boolean; generation: number }
+    | { entry: string; page: boolean; interaction: boolean; generation: number; revision: number }
     | undefined;
+  let issue: { entry: string; reason: string } | undefined;
   let failedInspectionEntry: string | undefined;
   const sliceProblems = new Map<string, string>();
   const recoveredLines = new Map<string, string>();
@@ -247,6 +254,7 @@ export function createPreviewInspection(input: {
     changed(file?: { path: string; kind: 'source' | 'asset' | 'internal' | 'attachment' }) {
       if (file && !participates(file)) return;
       changeCount++;
+      issue = undefined;
       dirty = true;
       layoutProblems.clear();
       sliceProblems.clear();
@@ -312,6 +320,12 @@ export function createPreviewInspection(input: {
       async needsInspection() {
         return dirty || wholePagePending;
       },
+      inspectionIssue(entry: string) {
+        return issue?.entry === entry ? issue.reason : undefined;
+      },
+      minimum(entry: string) {
+        return input.minimum?.(entry);
+      },
       latestPassingCapture() {
         return !dirty &&
           !wholePagePending &&
@@ -331,44 +345,54 @@ export function createPreviewInspection(input: {
         options: PreviewInspectionOptions = {},
         control: { force?: boolean } = {},
       ) {
+        const sequence = ++inspectionSequence;
+        const priorPass = lastPass;
+        const priorKey = evidenceKey;
         lastPass = undefined;
-        const explicit = previewInspectionOptionsSchema.parse(options);
+        evidenceKey = undefined;
+        issue = undefined;
+        let explicit = previewInspectionOptionsSchema.parse(options);
         // An explicit page check must not reuse a previous focused viewport.
         if (explicit.fullPage) delete explicit.focusSelector;
         const generation = changeCount;
-        const result = await ready(entryPath);
+        let actionsRequested = !!(explicit.actions?.length || explicit.focusSelector);
+        const readOnly =
+          !explicit.actions?.some((action) => action.type !== 'expect') && !explicit.focusSelector;
+        recordPreviewTiming(actionsRequested);
+        const result = await measureToolPhase('buildWaitMs', () => ready(entryPath));
         if (generation === changeCount) {
           dirty = false;
-          if (!explicit.actions?.length && !explicit.focusSelector) wholePagePending = false;
+          if (readOnly) wholePagePending = false;
         }
         if (!result.ok) {
           if ('entryPath' in result) failedInspectionEntry = result.entryPath;
           return JSON.stringify(result);
         }
         const preview = result.preview;
+        const minimum =
+          generation && generation === changeCount ? input.minimum?.(preview.entryPath) : undefined;
+        const augmented = withEditAssertions(explicit, minimum);
+        const covered = !minimum || augmented !== explicit;
+        explicit = previewInspectionOptionsSchema.parse(augmented);
+        actionsRequested = !!(explicit.actions?.length || explicit.focusSelector);
+        recordPreviewTiming(actionsRequested);
         const fileRevision = preview.validatedFileRevision ?? preview.fileRevision;
         if (fileRevision === null) throw new Error('会话预览缺少源码修订');
         const fontFaces = fontFacesSchema.parse(
           input.readFontFaces?.() ?? input.fontFaces ?? defaultFontFaces,
         );
-        const local =
-          generation &&
-          !input.requireWholePage &&
-          !explicit.fullPage &&
-          !explicit.focusSelector &&
-          !explicit.actions?.length;
+        const local = generation && !input.requireWholePage && !explicit.fullPage && readOnly;
         const scopedId = local ? input.editScope?.(preview.entryPath) : undefined;
         const region =
           local && (!input.editScope || scopedId)
             ? await input.editRegion?.(preview.entryPath, scopedId)
             : undefined;
         const focus = region?.nodeId ?? scopedId;
-        const measured =
-          !explicit.actions?.length && !explicit.focusSelector
-            ? input.layoutChecks
-              ? await timing.measure('baseline', () => input.layoutChecks!(focus))
-              : []
-            : [];
+        const measured = readOnly
+          ? input.layoutChecks
+            ? await timing.measure('baseline', () => input.layoutChecks!(focus))
+            : []
+          : [];
         const baseline = Array.isArray(measured) ? measured : measured.checks;
         const targets = Array.isArray(measured) ? [] : measured.targets;
         const inspection = previewInspectionOptionsSchema.parse({
@@ -376,7 +400,10 @@ export function createPreviewInspection(input: {
           ...(explicit.layoutChecks?.length || baseline.length
             ? {
                 layoutChecks: [
-                  ...(explicit.layoutChecks ?? []),
+                  ...(explicit.layoutChecks ?? []).map((value) => {
+                    const original = baseline.find((check) => check.selector === value.selector);
+                    return original ? { ...original, ...value } : value;
+                  }),
                   ...baseline.filter(
                     (check) =>
                       !explicit.layoutChecks?.some((value) => value.selector === check.selector),
@@ -390,6 +417,7 @@ export function createPreviewInspection(input: {
         // 显式传入默认窗口和省略窗口应命中同一次采样。
         if (inspection.animation) inspection.animation.atMs ??= 650;
         const revision = await previewCaptureRevision();
+        let artifactKey: string | undefined;
         async function readInputs(mode: 'files' | 'manifest') {
           const bundle = await input.service.captureInputs(input.userId, preview.previewId, mode);
           await input.assertLease();
@@ -424,6 +452,16 @@ export function createPreviewInspection(input: {
                   ? JSON.stringify([revision, focus])
                   : revision,
           };
+          // 只关联相同预览产物上的互补证据，不用动作截图代替默认态截图。
+          // 从实际采集的文件重新算键，避免清单探测与文件读取之间发生重建。
+          artifactKey =
+            preview.previewId +
+            ':' +
+            previewCaptureFingerprint({
+              ...fingerprintInput,
+              inspection: {},
+              revision,
+            });
           const inspectionKey = previewCaptureFingerprint(fingerprintInput);
           // 动画采样本身已生成截图，只能单向复用到同范围、同操作的普通截图。
           const stillKey =
@@ -447,16 +485,33 @@ export function createPreviewInspection(input: {
           truncated?: boolean;
           coverage?: PreviewCaptureResult['coverage'];
           interaction?: PreviewCaptureResult['interaction'];
+          sliceAudit?: PreviewCaptureResult['sliceAudit'];
           layout?: PreviewCaptureResult['layout'];
           animation?: PreviewCaptureResult['animation'];
           errors: PreviewCaptureResult['errors'];
           missingAssets: string[];
         }) {
           if (
+            sequence !== inspectionSequence ||
             !generation ||
+            !covered ||
+            (minimum?.motion && value.animation?.status !== 'changed') ||
+            (minimum?.fullPage && value.coverage?.mode !== 'page') ||
+            (targets.length && !value.sliceAudit) ||
+            (inspection.actions?.length &&
+              (value.interaction?.steps.length !== inspection.actions.length ||
+                value.interaction.steps.some(
+                  (step, i) => !step.passed || step.type !== inspection.actions?.[i].type,
+                ))) ||
+            (minimum &&
+              inspection.layoutChecks?.length &&
+              value.layout?.checked !== inspection.layoutChecks.length) ||
             generation !== changeCount ||
             ((inspection.animation || value.animation) && value.animation?.status !== 'changed') ||
             value.errors.length ||
+            value.sliceAudit?.failures ||
+            value.sliceAudit?.unverified ||
+            value.sliceAudit?.truncated ||
             value.missingAssets.length ||
             !value.coverage ||
             value.coverage.reason ||
@@ -468,16 +523,31 @@ export function createPreviewInspection(input: {
               (!value.layout || value.layout.truncated || value.layout.issues.length))
           )
             return;
+          const retainInteraction =
+            priorPass?.interaction === true &&
+            priorPass.entry === preview.entryPath &&
+            priorPass.generation === generation &&
+            priorPass.revision === fileRevision &&
+            !!artifactKey &&
+            priorKey === artifactKey &&
+            !inspection.actions?.some((step) => step.type !== 'expect') &&
+            value.interaction?.passed !== false &&
+            !value.layout?.issues?.length &&
+            !value.layout?.truncated;
+          evidenceKey = artifactKey;
           lastPass = {
+            revision: fileRevision!,
             generation,
             entry: preview.entryPath,
             page: value.coverage.mode === 'page',
             interaction:
-              value.interaction?.passed === true &&
-              value.interaction.steps.some(
-                (step) => step.type === 'click' || step.type === 'swipe' || step.type === 'scroll',
-              ) &&
-              value.interaction.steps.some((step) => step.type === 'expect'),
+              retainInteraction ||
+              (value.interaction?.passed === true &&
+                value.interaction.steps.some(
+                  (step) =>
+                    step.type === 'click' || step.type === 'swipe' || step.type === 'scroll',
+                ) &&
+                value.interaction.steps.some((step) => step.type === 'expect')),
           };
         }
         if (checked.size && !control.force) {
@@ -489,6 +559,7 @@ export function createPreviewInspection(input: {
               (changeCount === 0 || value.fileRevision === fileRevision) &&
               (!value.imageRef?.startsWith('preview://') || images.has(value.imageRef))
             ) {
+              recordPreviewTiming(actionsRequested, 'reused');
               recordLayout(value.layout, inspection.layoutChecks ?? [], preview.entryPath);
               if (generation === changeCount)
                 recordSlices(value.sliceAudit, targets, preview.entryPath);
@@ -523,32 +594,45 @@ export function createPreviewInspection(input: {
                 .update(JSON.stringify([inspectionKey, fileRevision]))
                 .digest('hex');
         try {
-          const capture = await (input.capture ?? runPreviewCapture)({
-            files: files.files,
-            registeredImages: input.registeredImages?.(),
-            ...(targets.length ? { sliceTargets: targets } : {}),
-            fontProxyUrl: input.fontProxyUrl,
-            fontFaces,
-            target: files.target,
-            signal: input.signal,
-            width: 375,
-            inspection,
-            ...(region ? { region } : {}),
-            ...(focus ? { visualNodeId: focus } : {}),
-          });
+          const capture = await measureToolPhase('captureMs', () =>
+            (input.capture ?? runPreviewCapture)({
+              files: files.files,
+              registeredImages: input.registeredImages?.(),
+              ...(targets.length ? { sliceTargets: targets } : {}),
+              fontProxyUrl: input.fontProxyUrl,
+              fontFaces,
+              target: files.target,
+              signal: input.signal,
+              width: 375,
+              inspection,
+              ...(region ? { region } : {}),
+              ...(focus ? { visualNodeId: focus } : {}),
+            }),
+          );
+          recordPreviewTiming(actionsRequested, capture.timing);
           await input.assertLease();
           input.signal.throwIfAborted();
-          const incomplete =
-            capture.missingAssets.length > 0 ||
-            capture.errors.some(({ code }) => /^(CDN_|FONT_ASSET_|NETWORK_BLOCKED)/.test(code));
-          // 诊断附件按图片内容区分，避免覆盖后续验收截图。
+          const unavailable = resourceIssue(capture);
+          const incomplete = !!unavailable;
+          // 失败动作保留诊断附件，重试时重新操作浏览器，成功的独立动作组仍可复用。
           const motionUnconfirmed =
             !!inspection.animation && capture.animation?.status !== 'changed';
-          const publicationKey =
-            incomplete || motionUnconfirmed
-              ? createHash('sha256').update(requestedKey).update(capture.image).digest('hex')
-              : requestedKey;
-          if ((incomplete || motionUnconfirmed) && generation === changeCount) {
+          const actionsIncomplete =
+            !!inspection.actions?.length &&
+            (!capture.interaction?.passed ||
+              capture.interaction.steps.length !== inspection.actions.length ||
+              capture.interaction.steps.some(
+                (step, i) => !step.passed || step.type !== inspection.actions?.[i].type,
+              ));
+          const retryable =
+            incomplete ||
+            motionUnconfirmed ||
+            actionsIncomplete ||
+            capture.interaction?.focus?.passed === false;
+          const publicationKey = retryable
+            ? createHash('sha256').update(requestedKey).update(capture.image).digest('hex')
+            : requestedKey;
+          if (retryable && generation === changeCount) {
             checked.delete(captureKey);
             lastPass = undefined;
           }
@@ -573,11 +657,7 @@ export function createPreviewInspection(input: {
           if (probe?.probeMs !== undefined) timing.sample('probe', probe.probeMs);
           if (probe?.narrowMs !== undefined) timing.sample('narrow', probe.narrowMs);
           const events =
-            generation === changeCount &&
-            !incomplete &&
-            input.onVisual &&
-            !inspection.actions?.length &&
-            !inspection.focusSelector
+            generation === changeCount && !incomplete && input.onVisual && readOnly
               ? await timing
                   .measure('visual', () => input.onVisual!(capture, focus))
                   .catch(() => [])
@@ -594,7 +674,25 @@ export function createPreviewInspection(input: {
             recordLayout(capture.layout, inspection.layoutChecks ?? [], preview.entryPath);
             if (generation === changeCount)
               recordSlices(capture.sliceAudit, targets, preview.entryPath);
-            recordPassingCapture(capture);
+            if (!retryable) recordPassingCapture(capture);
+          }
+          if (generation === changeCount) {
+            const reason = incomplete
+              ? unavailable + '视觉效果待确认。'
+              : capture.interaction?.passed === false
+                ? '预览操作或文字断言失败。'
+                : capture.layout?.issues.length
+                  ? '布局或溢出检查失败。'
+                  : capture.sliceAudit?.failures
+                    ? '切图可见性检查失败。'
+                    : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
+                      ? '部分切图未核验。'
+                      : motionUnconfirmed || (minimum?.motion && !inspection.animation)
+                        ? '动画采样未确认播放。'
+                        : capture.errors.length
+                          ? '预览存在运行错误。'
+                          : undefined;
+            if (reason) issue = { entry: preview.entryPath, reason };
           }
           const output = JSON.stringify({
             ok: true,
@@ -620,19 +718,33 @@ export function createPreviewInspection(input: {
               : {}),
             errors: capture.errors,
             missingAssets: capture.missingAssets,
+            ...(minimum
+              ? {
+                  minimumChecks: {
+                    covered,
+                    labels: minimum.labels.length,
+                    animationRequired: minimum.motion,
+                    fullPage: minimum.fullPage,
+                  },
+                }
+              : {}),
             message: incomplete
-              ? '截图资源不完整，无法验收视觉效果。可直接重试截图，持续缺失时请报告缺少的资源。'
-              : motionUnconfirmed
-                ? capture.animation?.status === 'unchanged'
-                  ? '采样期间画面未变化。检查播放时机、遮挡或加载状态，有依据时调整采样窗口。无需补拍普通截图。'
-                  : '已保留截图，未取得动画采样。请确认预览环境支持采样且选择器对应一个可见的 SVG 或 Canvas。无需补拍普通截图。'
-                : capture.sliceAudit?.failures
-                  ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
-                  : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
-                    ? '部分切图未核验。检查条件渲染、节点归属或局部截图；不要把缺少证据当作资源丢失。'
-                    : capture.coverage?.comparison
-                      ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
-                      : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
+              ? unavailable + '无法验收视觉效果。请核对失败资源，勿自动重切或重复相同操作。'
+              : !covered
+                ? '本次计划未覆盖修改后的默认状态，请省略 focusSelector 和 actions，平台会自动检查。'
+                : minimum?.motion && !inspection.animation
+                  ? '动画改动需传 animation.selector 采样实际播放。静态截图不能证明播放。'
+                  : motionUnconfirmed
+                    ? capture.animation?.status === 'unchanged'
+                      ? '采样期间画面未变化。检查播放时机、遮挡或加载状态，有依据时调整采样窗口。无需补拍普通截图。'
+                      : '已保留截图，未取得动画采样。请确认预览环境支持采样且选择器对应一个可见的 SVG 或 Canvas。无需补拍普通截图。'
+                    : capture.sliceAudit?.failures
+                      ? '切图视觉验收未通过。按 sliceAudit 的节点与原因定点修复并复验；资源已加载时不要重复下载或重切。'
+                      : capture.sliceAudit?.unverified || capture.sliceAudit?.truncated
+                        ? '部分切图未核验。检查条件渲染、节点归属或局部截图；不要把缺少证据当作资源丢失。'
+                        : capture.coverage?.comparison
+                          ? '局部高清对比图，左侧设计稿，右侧当前运行效果。两侧等比例，留有周边上下文。coverage.comparison 给出设计及运行尺寸和实际子项间距（CSS px）。只验收此区域，仍须检查交互和诊断。'
+                          : '已取得当前修订的运行截图及请求的动作断言结果。仅有截图不能证明点击或滑动通过；coverage标明截取范围，未覆盖区域不能当作已验收。按本次需求检查，已通过后停止重复自检。',
           });
           // 未证实播放的截图也能复用作诊断。更换选择器、采样窗口或显式强制检查才重新采样。
           if (stillCaptureKey && generation === changeCount) {
@@ -641,8 +753,7 @@ export function createPreviewInspection(input: {
               checked.set(stillCaptureKey, output);
               checked.set(captureKey, output);
             }
-          } else if (!incomplete && !motionUnconfirmed && generation === changeCount)
-            checked.set(captureKey, output);
+          } else if (!retryable && generation === changeCount) checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);
           return output;
         } catch (error) {
@@ -657,7 +768,7 @@ export function createPreviewInspection(input: {
             message:
               '页面已编译，但本地浏览器截图不可用。请如实报告，不能声称完成视觉检查；不要为环境问题修改页面源码。',
           });
-          checked.set(captureKey, output);
+          if (generation === changeCount) checked.set(captureKey, output);
           while (checked.size > 32) checked.delete(checked.keys().next().value!);
           return output;
         }

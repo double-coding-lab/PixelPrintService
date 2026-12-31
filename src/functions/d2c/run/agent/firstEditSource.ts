@@ -36,6 +36,22 @@ export function localSourceChange(userText: string, hasSourceFiles: boolean) {
     localInteraction: localInteractionChange(userText, true),
   });
   if (task !== 'local_design' && userText.length > 600) return false;
+  const scope = followupScopeText(userText);
+  // 明确定位的局部替换/动效可在保存后合并验收。授权范围、规则复用仍由真实写入决定。
+  if (
+    !/(?:整个|所有|全部|跨模块|跨页面|重构|重新生成|接口|后端|登录|支付|权限|路由|数据库|架构)/u.test(
+      scope,
+    ) &&
+    (/^(?:请)?(?:只|仅)?(?:把|将)[^「」]{0,48}(?:文案|文字|标题)[「“][^」”]{1,128}[」”](?:改为|改成|换成|替换为)[「“][^」”]{1,128}[」”]$/u.test(
+      scope,
+    ) ||
+      (/^(?:请)?(?:只|仅)(?:测试|修改|调整|替换|在|为)/u.test(scope) &&
+        /\blottie(?:async)?\b/iu.test(scope) &&
+        /(?:播放|动效|动画)/u.test(scope) &&
+        /(?:使用|导入|替换|接入|添加|改为)/u.test(scope) &&
+        new Set(scope.match(/(?:src\/)?pages\/[^/\s]+\/index\.[jt]sx\b/gu)).size === 1))
+  )
+    return true;
   // 节点链接本身可以指定改动对象，例如“这里改为六张”；归属仍须在启动时精确匹配。
   if (task === 'unknown' && messageDesignUrls(userText).size) {
     const scope = followupScopeText(userText);

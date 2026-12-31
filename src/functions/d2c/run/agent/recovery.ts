@@ -1,7 +1,7 @@
 import { AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { isDeepStrictEqual } from 'node:util';
 import { messageToAgentRecords } from './history';
-import type { HistoryArchive } from './archive';
+import { isHistoryPath, type HistoryArchive } from './archive';
 
 /** 大工具结果在图中是归档引用，在业务历史中是原文；先还原再比较，不能直接比较消息 ID。 */
 export async function summaryEntries(message: BaseMessage, archive?: HistoryArchive) {
@@ -22,8 +22,14 @@ export async function summaryEntries(message: BaseMessage, archive?: HistoryArch
     } catch {
       reference = undefined;
     }
-    if (reference?.archived === true && typeof reference.path === 'string') {
-      if (!archive) return undefined;
+    if (reference?.archived === true) {
+      // 历史回执可能只是含有同名字段的业务 JSON，不能将任意路径传入内部存储。
+      if (
+        !archive ||
+        !isHistoryPath(reference.path) ||
+        !reference.path.startsWith('/history/tools/')
+      )
+        return undefined;
       const raw = await archive.load(reference.path);
       if (!raw) return undefined;
       const original = JSON.parse(raw);

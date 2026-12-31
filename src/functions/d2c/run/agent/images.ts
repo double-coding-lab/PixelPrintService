@@ -87,7 +87,12 @@ export async function prepareImageMessages(
   messages: BaseMessage[],
   resolve?: ImageResolver,
   localHistory?: LocalEditImageHistory,
-): Promise<{ messages: BaseMessage[]; hasImages: boolean; deliveredReceipts: string[] }> {
+): Promise<{
+  messages: BaseMessage[];
+  hasImages: boolean;
+  deliveredReceipts: string[];
+  loadedRefs: string[];
+}> {
   const explicitRefs = new Set<string>();
   const receiptRefs = new Map<string, { key: string; index: number }>();
   const refs: string[] = [];
@@ -199,6 +204,7 @@ export async function prepareImageMessages(
   return {
     messages: view,
     hasImages: placements.size > 0,
+    loadedRefs: [...placements.keys()],
     deliveredReceipts: [...receiptRefs]
       .filter(([ref]) => placements.has(ref))
       .map(([, receipt]) => receipt.key),

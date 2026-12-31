@@ -1,3 +1,8 @@
+import {
+  analyzeAcceptanceScopeAsync,
+  type AcceptanceScope,
+  type AcceptanceScopeInput,
+} from './agent/acceptanceScope';
 import { SessionError } from '../session/access';
 import { sliceAlpha, type SliceAlpha } from './sliceAlpha';
 import type { SliceBinding } from '../preview/sliceAudit';
@@ -21,6 +26,12 @@ import { injectFontFaces } from './fontFaces';
 import { normalizeFigmaArguments } from './figmaArguments';
 import { blockReferenceTextIds } from './ruleScan/referenceText';
 import { blockRuleScopeArgs } from './ruleScan/blockRuleScope';
+import {
+  designNodeFilename,
+  provePageScope,
+  runPageRules,
+  type PageScope,
+} from './ruleScan/pageScope';
 import { createFigmaDesignContext } from './designContext';
 import { materializeExportImage } from './exportImage';
 import { SliceDiagnosticError } from './sliceDiagnostics';
@@ -64,7 +75,11 @@ import {
 import { watchControl } from './runControl';
 import type { GenerationTools, SliceDesign } from './types';
 import { nativeRuleScanRevision, type NativeRuleScanResult } from './ruleScan/index';
-import { migrateNativeReport, nativeScanProblems } from './ruleScan/report';
+import { inspectNativeScan } from './ruleScan/report';
+import { nativeScanDiagnostic, prepareRuleReuse } from './ruleScan/reuse';
+import { recordRuleReuse } from './toolTiming';
+import { copyScope, coverageIssues, unchangedCoverage } from './ruleScan/localBaseline';
+import { completeCopyCheck, copyEditChanges, type CopyChange } from './ruleScan/copyEdit';
 import { blockRuleRoot, invalidBlockScope } from './ruleScan/blockScope';
 import { englishSliceName, validateSliceNames } from './sliceNames';
 import {
@@ -141,6 +156,7 @@ export async function createGenerationTools(input: {
   restored: Omit<Awaited<ReturnType<typeof restoreExecutionWorkspace>>, 'bundle' | 'missingImages'>;
   assetUrls?: () => Record<string, string>;
   trackLocalEditEvidence?: boolean;
+  copyRequest?: Pick<CopyChange, 'before' | 'after'>;
   savedFiles?: ReadonlyArray<{ path: string; sha256: string; kind?: string; size?: number }>;
   reusableLegacyManifests?: string[];
   figmaUrl: string | null;
@@ -254,10 +270,44 @@ export async function createGenerationTools(input: {
   }
   let mutation = 0;
   const changedSources = new Set<string>();
+  const acceptanceChanges = new Set<string>();
+  const originals = new Map<string, string>();
+  let originalBytes = 0;
   // undefined 表示尚无产物写入，null 表示已涉及区块外或多个区块。
   let writtenBlock: string | null | undefined;
   const ruleWritePaths = new Set<string>();
   let requiresRules = false;
+  let copyEdit:
+    | { file: string; changes: CopyChange[]; revision: number; page?: string }
+    | undefined;
+  let copyBaseline:
+    | { file: string; original: string; currentHash: string; change: CopyChange }
+    | undefined;
+  let localEvidence:
+    | { entry: string; mutation: number; inputs: string; historical: number; change: CopyChange }
+    | undefined;
+  let recoveredRoot: { file: string; digest: string } | undefined;
+  let copyFailure = input.trackLocalEditEvidence ? 'copy_edit_missing' : 'tracking_disabled';
+  // 仅平台核验后迁移的报告可与同一笔源码修改共存。模型写入仍推进修订并使证据失效。
+  const migratedReports = new Set<string>();
+  /** 平铺入口可以直接编辑，也可以随区块原子派生。目录提示不能充当节点归属证据。 */
+  function flatEntryDirectory(file: string) {
+    if (
+      !flat ||
+      file.split('/').includes('blocks') ||
+      !/^(index|App|Page)\.[jt]sx$/i.test(path.posix.basename(file))
+    )
+      return;
+    return path.posix.dirname(file);
+  }
+  /** 仅允许同一入口的规范区块层级，不扩展到兄弟页面或普通子目录。 */
+  function nestedReport(entry: string, report: string) {
+    return (
+      report.startsWith(entry + '/blocks/') &&
+      /^(?:blocks\/[^/]+\/)+rule-hits\.json$/.test(report.slice(entry.length + 1)) &&
+      !invalidBlockDirectory(report)
+    );
+  }
   // 与局部自证独立。即使能复核历史设计判断，仍要对本次源码执行真实规则脚本。
   const verifiedSources = new Set<string>();
   let designInputsChanged = false;
@@ -291,16 +341,44 @@ export async function createGenerationTools(input: {
     | { path: string; mode: 'block' | 'merge'; mutation: number; inputs: string }
     | undefined;
   function recordRuleWrite(relative: string) {
+    if (/\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(relative)) acceptanceChanges.add(relative);
     if (input.trackLocalEditEvidence) ruleWritePaths.add(relative);
     if (writtenBlock === null) return;
     const directory = subagentBlockDirectory(relative);
     writtenBlock = directory && (!writtenBlock || writtenBlock === directory) ? directory : null;
   }
   let validationAttempted = false;
-  let report: { path: string; mutation: number; passed: boolean; reportPath: string } | undefined;
+  let report:
+    | {
+        path: string;
+        mutation: number;
+        passed: boolean;
+        complete: boolean;
+        reportPath: string;
+        inputs: string;
+      }
+    | undefined;
   const synced = new Map((input.savedFiles ?? []).map((file) => [file.path, file.sha256]));
+  /** 任务说明的更新不会改变验收输入，源码、扫描报告和设计资产仍逐项绑定。 */
   const ruleInputs = () =>
-    JSON.stringify([designs.current()?.figmaUrl, input.assetUrls?.() ?? {}, [...synced]]);
+    JSON.stringify([
+      designs.current()?.figmaUrl,
+      input.assetUrls?.() ?? {},
+      [...synced].filter(([file]) => !file.endsWith('.d2c-tasks.md') || !isExecutionDocument(file)),
+    ]);
+  /** 区块补审只证明其自身。直接写入入口时，须核对同页、同修订、同输入的合并结果。 */
+  function entryAfterBlock(entry: string) {
+    const checked = passingRuleCheck;
+    if (!ruleWritePaths.has(entry) || checked?.mode !== 'block' || checked.mutation !== mutation)
+      return;
+    const page = path.posix.dirname(entry);
+    if (checked.path !== page && !nestedReport(page, checked.path + '/rule-hits.json')) return;
+    const inputs = ruleInputs();
+    if (checked.inputs !== inputs) return;
+    if (report?.path === page && report.mutation === mutation && report.inputs === inputs)
+      return report.passed ? 'passed' : 'failed';
+    return 'needsMerge';
+  }
   let syncQueue: Promise<void> = Promise.resolve();
   const assetFiles = new Map(
     (input.savedFiles ?? [])
@@ -829,21 +907,24 @@ export async function createGenerationTools(input: {
     };
     if (!fileKey || !defaultNode) return [missing];
     let cache;
+    let rootText: string;
     try {
-      cache = JSON.parse(
-        await fs.readFile(
-          await resolveWorkspacePath(
-            restored.workspace,
-            `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`,
-          ),
-          'utf8',
+      rootText = await fs.readFile(
+        await resolveWorkspacePath(
+          restored.workspace,
+          `.d2c-cache/${fileKey}/nodes/${designNodeFilename(defaultNode)}.json`,
         ),
+        'utf8',
       );
+      cache = JSON.parse(rootText);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [missing];
       throw error;
     }
-    const required = requiredRnImages(cache, defaultNode);
+    const page = product ? await pageForRules(product, cache, rootText) : undefined;
+    const required = page
+      ? requiredRnImages({ _depth: null, node: page.frame }, page.root)
+      : requiredRnImages(cache, defaultNode);
     if (!required.length) return [];
     const entries: SliceReference[] = [];
     for (const [slug, design] of activeSlices) {
@@ -1005,6 +1086,31 @@ export async function createGenerationTools(input: {
     await networkIssue();
     return { output: input.redact(stdout), code };
   }
+  /** 只对绑定的画布启用页面选根，普通主稿保持原有约束。 */
+  function isCanvas(cache: unknown): cache is { node: { type: 'CANVAS'; id: string } } {
+    return (cache as { node?: { type?: unknown } } | null)?.node?.type === 'CANVAS';
+  }
+  /** 仅使用当前绑定根和稳定源码选画板，不能由历史报告、参考稿或调用参数授权。 */
+  async function pageForRules(directory: string, cache: unknown, rootText: string) {
+    if (!isCanvas(cache)) return;
+    if (
+      !defaultNode ||
+      !fileKey ||
+      !designs.binding() ||
+      cache.node.id !== defaultNode ||
+      synced.get(`.d2c-cache/${fileKey}/nodes/${designNodeFilename(defaultNode)}.json`) !==
+        digestText(rootText)
+    )
+      return;
+    return provePageScope(directory.split('/blocks/')[0], cache, await list(), async (file) => {
+      const source = await fs.readFile(
+        await resolveWorkspacePath(restored.workspace, file),
+        'utf8',
+      );
+      if (synced.get(file) === digestText(source)) return source;
+    });
+  }
+
   /** 只从本轮恢复的同一页面读取旧设计证据。目录、资源、缓存或报告变化都交回原检查。 */
   async function localDesignReport(file: string, rootFile: string, rootText: string) {
     const page = path.posix.dirname(file);
@@ -1047,7 +1153,11 @@ export async function createGenerationTools(input: {
     }
   }
   /** 只计算当前恢复副本的规则命中；不运行脚本、不联网、不保存报告或推进 mutation。 */
-  async function scanRules(relative: string, nodeId?: string): Promise<NativeRuleScanResult> {
+  async function scanRules(
+    relative: string,
+    nodeId?: string,
+    evidence?: { reason?: string; page?: PageScope; rootText: string },
+  ): Promise<NativeRuleScanResult> {
     /** 计算与读取前后均复查；取消和租约失效不能被可纠正的缓存错误掩盖。 */
     async function check() {
       input.signal.throwIfAborted();
@@ -1085,7 +1195,7 @@ export async function createGenerationTools(input: {
           },
         );
       let cache: unknown;
-      const rootFile = `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`;
+      const rootFile = `.d2c-cache/${fileKey}/nodes/${designNodeFilename(defaultNode)}.json`;
       let rootText: string;
       try {
         rootText = await fs.readFile(
@@ -1133,20 +1243,88 @@ export async function createGenerationTools(input: {
         );
       }
       await check();
-      const scanRoot = nodeId ?? defaultNode;
+      const bound = designs.binding();
+      const block = path.posix.dirname(normalized);
+      const origin = bound && referenceKey(bound);
+      const inBlock = subagentBlockDirectory(normalized) === block;
+      const page = evidence ? evidence.page : await pageForRules(block, cache, rootText);
+      if (page && evidence && evidence.rootText !== rootText)
+        throw new Error('RULE_SCAN_INVALID_CACHE');
+      const pageRoot = page?.root ?? defaultNode;
+      const requested = nodeId ?? pageRoot;
+      // 生成前仍可显式预扫子树。验收时页面报告必须按当前独立核实的根重新计算。
+      const scanRoot = !inBlock && (page || (evidence && isCanvas(cache))) ? pageRoot : requested;
+      if (page && !evidence && !inBlock && requested !== defaultNode && requested !== pageRoot)
+        throw invalidBlockScope(block, '指定的扫描根与页面入口所属画板不一致。');
+      if (page && !page.ids.has(scanRoot))
+        throw invalidBlockScope(block, '报告根不在当前页面画板内，请核对区块归属。');
+      // 每次重读落盘内容。仅当源码、派生入口、设计缓存与报告仍是同一组稳定文件时迁移。
+      const copyEvidence = async () => {
+        if (!copyEdit) return { reason: copyFailure };
+        if (
+          copyEdit.revision !== mutation ||
+          ruleWritePaths.size !== 1 + migratedReports.size ||
+          !ruleWritePaths.has(copyEdit.file)
+        )
+          return { reason: 'revision_changed' };
+        const entry = flatEntryDirectory(copyEdit.page ?? copyEdit.file);
+        const own = block === path.posix.dirname(copyEdit.file);
+        const inPage = entry && (block === entry || nestedReport(entry, normalized));
+        if (!own && !inPage) return { reason: 'scope_changed' };
+        if (
+          inBlock
+            ? !nodeId || nodeId === pageRoot
+            : scanRoot !== pageRoot || (evidence && nodeId !== pageRoot)
+        )
+          return { reason: 'report_root_mismatch' };
+        if (!bound || bound.figmaUrl !== originalDesign) return { reason: 'origin_changed' };
+        if (originalAssetUrls !== JSON.stringify(input.assetUrls?.() ?? {}))
+          return { reason: 'assets_changed' };
+        if (
+          !blockRuleScopeArgs('merge', undefined, defaultNode, cache).length ||
+          !(
+            savedText(rootFile, rootText, 'internal') ||
+            (recoveredRoot?.file === rootFile &&
+              recoveredRoot.digest === synced.get(rootFile) &&
+              recoveredRoot.digest === digestText(rootText))
+          )
+        )
+          return { reason: 'cache_changed' };
+        if (!synced.has(normalized)) return { reason: 'report_missing' };
+        const readText = async (name: string) =>
+          fs.readFile(await resolveWorkspacePath(restored.workspace, name), 'utf8');
+        const content = await readText(normalized).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        });
+        if (!content || !savedText(normalized, content, 'source'))
+          return { reason: 'report_bytes_changed' };
+        if (digestText(await readText(copyEdit.file)) !== synced.get(copyEdit.file))
+          return { reason: 'source_changed' };
+        if (
+          copyEdit.page &&
+          digestText(await readText(copyEdit.page)) !== synced.get(copyEdit.page)
+        )
+          return { reason: 'flat_page_changed' };
+        const changes = copyEdit.changes;
+        return { prior: { content, nodeIds: changes.map((change) => change.id), changes } };
+      };
+      const { prior, reason } = await copyEvidence();
       const localReport =
-        scanRoot === defaultNode
+        !prior && !copyEdit && !isCanvas(cache) && scanRoot === defaultNode
           ? await localDesignReport(normalized, rootFile, rootText)
           : undefined;
+      if (evidence) evidence.reason = localReport ? undefined : reason;
       const { scanDesignRules } = await import('./ruleScan/index');
+      // 只复用已核对输入的设计计算。纯文案证据按每次改动独立计算。
       const scanKey =
-        input.trackLocalEditEvidence && scanRoot === defaultNode
+        input.trackLocalEditEvidence && !copyEdit && !page && scanRoot === defaultNode
           ? digestText(
               JSON.stringify([
                 normalized,
                 scanRoot,
                 input.target,
                 fileKey,
+                origin,
                 digestText(rootText),
                 config,
                 ruleSources,
@@ -1156,13 +1334,15 @@ export async function createGenerationTools(input: {
           : undefined;
       if (scanKey && lastDesignScan?.key === scanKey) return lastDesignScan.scan;
       const scan = scanDesignRules({
-        cache,
+        cache: page?.cache ?? cache,
         rootNodeId: scanRoot,
         localReport,
         target: input.target,
         config: config as Record<string, unknown>,
         ruleSources,
-        block: path.posix.dirname(normalized),
+        block,
+        origin,
+        copyEdit: prior,
         cacheKey: fileKey,
         generatedAt: new Date().toISOString(),
       });
@@ -1213,7 +1393,14 @@ export async function createGenerationTools(input: {
     await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
     await fs.writeFile(filename, content, { mode: 0o600 });
     synced.set(reportPath, createHash('sha256').update(content).digest('hex'));
-    report = { path: normalized, mutation: checkedMutation, passed: result.code === 0, reportPath };
+    report = {
+      path: normalized,
+      mutation: checkedMutation,
+      passed: result.code === 0,
+      complete: result.code === 0 && completeCopyCheck(result.output, input.target),
+      reportPath,
+      inputs: ruleInputs(),
+    };
   }
 
   /** 每个绑定根在本 runtime 内最多自动补证一次，失败仍保留真实上游分类。 */
@@ -1321,7 +1508,35 @@ export async function createGenerationTools(input: {
       const pair = flat
         ? await planFlatUpdate(restored.workspace, relative, content, flatAssembly)
         : undefined;
+      // 只保留与持久化基线逐字节相符的原文，避免把连续写入的中间版本当成基准。
+      if (
+        !internal &&
+        !originals.has(relative) &&
+        !acceptanceChanges.has(relative) &&
+        synced.has(relative) &&
+        /\.[cm]?[jt]sx?$/i.test(relative) &&
+        originalBytes < 512000
+      ) {
+        const previous =
+          pair?.block.previous ?? (await fs.readFile(filename, 'utf8').catch(() => undefined));
+        if (
+          previous !== undefined &&
+          previous.length + originalBytes <= 512000 &&
+          savedText(relative, previous, 'source')
+        ) {
+          originals.set(relative, previous);
+          originalBytes += previous.length;
+        }
+      }
       const pageChanged = pair && pair.page.previous !== pair.page.content;
+      if (pair && pageChanged)
+        pair.page.content = injectFontFaces(
+          pair.page.path,
+          pair.page.content,
+          input.fontFaces ?? defaultFontFaces,
+        );
+      let changes: CopyChange[] | undefined;
+      let originalCopy: string | undefined;
       if (
         input.trackLocalEditEvidence &&
         !internal &&
@@ -1345,9 +1560,55 @@ export async function createGenerationTools(input: {
         )
           designInputsChanged = true;
         else verifiedSources.add(relative);
-        if (!requiresRules) {
-          requiresRules = changed;
-          if (synced.has(path.posix.dirname(relative) + '/rule-hits.json')) requiresRules = true;
+        requiresRules ||= changed;
+        const reportFile = path.posix.dirname(relative) + '/rule-hits.json';
+        // 保存时按实际产物收紧自证范围。源码结构变化、跨层规则报告及新文件均不能跳过检查。
+        const entry = flatEntryDirectory(pair?.page.path ?? relative);
+        const hasReport =
+          synced.has(reportFile) ||
+          (entry &&
+            (synced.has(entry + '/rule-hits.json') ||
+              [...synced.keys()].some((name) => nestedReport(entry, name))));
+        if (!requiresRules && previous !== undefined && !hasReport) {
+          const pageDir = subagentBlockDirectory(relative)?.split('/blocks/')[0];
+          requiresRules =
+            !!(pageDir && synced.has(pageDir + '/rule-hits.json')) ||
+            (!/\.s?css$/i.test(relative) && !copyEditChanges(relative, previous, content));
+        }
+        if (hasReport) {
+          // 有扫描来源时必须跑真实脚本，不能以局部自证替代规则验收。
+          if (mutation !== 0) copyFailure = 'revision_changed';
+          else if (previous === undefined || !savedText(relative, previous, 'source'))
+            copyFailure = 'source_changed';
+          else {
+            if (!requiresRules) changes = copyEditChanges(relative, previous, content);
+            if (
+              changes?.length === 1 &&
+              input.copyRequest?.before === changes[0].before &&
+              input.copyRequest.after === changes[0].after &&
+              !pair &&
+              input.target === 'h5' &&
+              entry &&
+              path.posix.basename(relative, path.extname(relative)) === 'index' &&
+              previous.length <= 512000 &&
+              changes[0].before &&
+              previous.split(changes[0].before, 3).length === 2
+            )
+              originalCopy = previous;
+            if (!changes) copyFailure = 'non_copy_edit';
+            else if (
+              pair &&
+              (!savedText(pair.page.path, pair.page.previous, 'source') ||
+                (pageChanged &&
+                  JSON.stringify(
+                    copyEditChanges(pair.page.path, pair.page.previous, pair.page.content),
+                  ) !== JSON.stringify(changes)))
+            ) {
+              changes = undefined;
+              copyFailure = 'flat_page_changed';
+            }
+          }
+          requiresRules = true;
         }
       } else if (input.trackLocalEditEvidence && !internal) {
         requiresRules = true;
@@ -1368,12 +1629,6 @@ export async function createGenerationTools(input: {
             ).catch(() => undefined)
           : undefined;
       if (pair) {
-        if (pageChanged)
-          pair.page.content = injectFontFaces(
-            pair.page.path,
-            pair.page.content,
-            input.fontFaces ?? defaultFontFaces,
-          );
         if (!input.saveFlatPair) throw new Error('平铺同步缺少原子保存接口');
         await input.saveFlatPair(pair.block, pair.page);
         flatAssembly.syncedPaths.add(relative);
@@ -1397,7 +1652,20 @@ export async function createGenerationTools(input: {
         )
           changedSources.add(file.path);
       }
-      if (!document) mutation++;
+      if (!document) {
+        mutation++;
+        // 补审报告仅在下次原生门禁完整通过后才可使用。任何其它写入都取消基线。
+        if (!relative.endsWith('/rule-hits.json')) copyBaseline = undefined;
+        if (changes && originalCopy)
+          copyBaseline = {
+            file: relative,
+            original: originalCopy,
+            currentHash: synced.get(relative)!,
+            change: changes[0],
+          };
+      }
+      if (changes)
+        copyEdit = { file: relative, changes, revision: mutation, page: pair?.page.path };
       if (expanded) input.ruleRecord?.match('H5-STYLES', relative);
       if (addedFonts) input.ruleRecord?.match('H5-FONT', relative);
       if (mappedImages) input.ruleRecord?.match('NATIVE-IMAGE-URL', relative);
@@ -1539,6 +1807,7 @@ export async function createGenerationTools(input: {
       requiresRules = true;
       recordRuleWrite(relative);
       await fs.unlink(filename);
+      copyBaseline = undefined;
       synced.delete(relative);
       flatAssembly.syncedPaths.delete(relative);
       mutation++;
@@ -2225,6 +2494,9 @@ export async function createGenerationTools(input: {
       const previousMerge = animationMerge;
       animationMerge = undefined;
       passingRuleCheck = undefined;
+      localEvidence = undefined;
+      const previousReport = report;
+      if (mode === 'merge') report = undefined;
       assertDesignScope(scope);
       if (
         scope?.rootNodeId !== undefined &&
@@ -2311,6 +2583,7 @@ export async function createGenerationTools(input: {
       /** 已知截断根或规则明确依赖的缺失主根最多补证一次，不为普通merge强制联网。 */
       let rootNodeId = scope?.rootNodeId;
       let cache;
+      let rootText = '';
       if (defaultNode) {
         const root = await resolveWorkspacePath(
           restored.workspace,
@@ -2322,6 +2595,7 @@ export async function createGenerationTools(input: {
           try {
             const text = await fs.readFile(root, 'utf8');
             rootMissing = false;
+            rootText = text;
             return JSON.parse(text);
           } catch (error) {
             if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
@@ -2384,11 +2658,26 @@ export async function createGenerationTools(input: {
             ruleRootFetches.set(key, undefined);
             try {
               // 直接复用受控实现，避免重入串行工具队列；节点大回执不进入模型上下文。
+              const priorRevision = mutation;
               await tools.figma(
                 'fetch-node',
                 { nodeId: defaultNode, figmaUrl: bound.figmaUrl },
                 { figmaUrl: bound.figmaUrl },
               );
+              // 自动补抓仅能恢复同一绑定根。扫描器仍须复现原指纹并校验全部判断。
+              const file =
+                '.d2c-cache/' + fileKey + '/nodes/' + designNodeFilename(defaultNode) + '.json';
+              const digest = synced.get(file);
+              if (
+                digest &&
+                mutation === priorRevision + 1 &&
+                copyEdit?.revision === priorRevision &&
+                ruleWritePaths.size === 1 &&
+                ruleWritePaths.has(copyEdit.file)
+              ) {
+                recoveredRoot = { file, digest };
+                copyEdit.revision = mutation;
+              }
             } catch (error) {
               input.signal.throwIfAborted();
               if (error instanceof ToolIssue) {
@@ -2422,6 +2711,25 @@ export async function createGenerationTools(input: {
         )
           return incompleteCache();
       }
+      const page = await pageForRules(normalized, cache, rootText);
+      const pageRoot = page?.root ?? defaultNode;
+      const ruleCache = page ? { _depth: null, node: page.frame } : cache;
+      if (
+        page &&
+        rootNodeId &&
+        (!page.ids.has(rootNodeId) || (!blockPath && rootNodeId !== pageRoot))
+      )
+        throw invalidBlockScope(normalized, '指定的节点不在当前页面画板内。');
+      const editedScope =
+        !!copyEdit &&
+        (copyEdit.file.startsWith(normalized + '/') ||
+          !!copyEdit.page?.startsWith(normalized + '/'));
+      let copyCheck = false;
+      let pageScan = false;
+      let reusedScan = false;
+      let firstPending:
+        | { diagnostic: ReturnType<typeof nativeScanDiagnostic>; output: string; detail: string }
+        | undefined;
       /** 新原生报告必须对应当前输入并完成疑难项，文件存在本身不是有效扫描。 */
       for (const file of await list()) {
         if (!file.startsWith(normalized + '/') || path.posix.basename(file) !== 'rule-hits.json')
@@ -2455,51 +2763,134 @@ export async function createGenerationTools(input: {
             );
           reportRoot = savedReport.context.rootNodeId;
         }
-        const current = await scanRules(file, savedReport.context?.rootNodeId);
-        const migrated =
-          current.prior && !scope?.userDesignUrls?.length && !scope?.rootNodeId
-            ? migrateNativeReport(current, content).candidate
-            : undefined;
-        let checkedContent = content;
-        if (
-          migrated &&
-          Buffer.byteLength(migrated) <= input.textFileBytes &&
-          input.redact(migrated) === migrated
-        ) {
+        const evidence: { reason?: string; page?: PageScope; rootText: string } = {
+          page,
+          rootText,
+        };
+        const scanRoot = savedReport.context?.rootNodeId;
+        const current = await scanRules(file, scanRoot, evidence);
+        const binding = designs.binding();
+        const blocked =
+          (!copyEdit && current.prior && (scope?.rootNodeId || scope?.userDesignUrls?.length)) ||
+          (scope?.rootNodeId && scope.rootNodeId !== scanRoot)
+            ? 'requested_root_mismatch'
+            : file !== normalized + '/rule-hits.json' &&
+                !(mode === 'merge' && flat && nestedReport(normalized, file))
+              ? 'scope_changed'
+              : scope?.userDesignUrls?.some((url) => {
+                    const target = designTarget(url);
+                    return (
+                      !binding ||
+                      (referenceKey(target) !== referenceKey(binding) &&
+                        referenceKey(target) !== referenceKey(binding, scanRoot))
+                    );
+                  })
+                ? 'reference_changed'
+                : evidence.reason;
+        if (!blocked && copyEdit?.revision === mutation) copyCheck = true;
+        const reuse = prepareRuleReuse(
+          current,
+          content,
+          blocked,
+          input.textFileBytes,
+          input.redact,
+        );
+        const effective = reuse.candidate ?? content;
+        if (reuse.candidate) {
+          // 先核实本块映射。按正常稳定写入推进修订，即使只复用部分判断也能在下一轮继续。
+          const directory = path.posix.dirname(file);
+          if (subagentBlockDirectory(file) === directory && pageRoot)
+            await blockRuleRoot(restored.workspace, directory, scanRoot, pageRoot, ruleCache);
           input.signal.throwIfAborted();
           await input.assertLease();
-          await tools.write(file, migrated);
-          if (synced.get(file) !== digestText(migrated))
+          await tools.write(file, effective);
+          if (synced.get(file) !== digestText(effective))
             throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
-          checkedContent = migrated;
-          savedReport = JSON.parse(migrated);
+          if (copyEdit && mutation === copyEdit.revision + 1) {
+            migratedReports.add(file);
+            copyEdit.revision = mutation;
+          }
+          reusedScan = true;
         }
-        const problems = nativeScanProblems(current, checkedContent);
-        input.ruleRecord?.check('GATE-native-rule-scan', problems.length ? 'failed' : 'passed');
-        if (!problems.length) {
-          input.ruleRecord?.review(savedReport);
+        const check = inspectNativeScan(current, effective);
+        if (
+          file === normalized + '/rule-hits.json' &&
+          scanRoot === pageRoot &&
+          !check.problems.length
+        )
+          pageScan = true;
+        // 设计指纹未变也不能用旧判断覆盖本次必须重开的文案项。
+        if (
+          !reuse.candidate &&
+          current.prior?.method === 'sameFingerprint' &&
+          !check.problems.length
+        ) {
+          check.reason = reuse.reason ?? 'report_mismatch';
+          check.problems.push('当前文案涉及的旧判断无法安全更新，请重新核对本报告。');
+        }
+        input.ruleRecord?.check(
+          'GATE-native-rule-scan',
+          check.problems.length ? 'failed' : 'passed',
+        );
+        if (!check.problems.length) {
+          input.ruleRecord?.review(reuse.candidate ? JSON.parse(effective) : savedReport);
           continue;
         }
+        const diagnostic = nativeScanDiagnostic(current, file, savedReport, check, reuse);
+        const detail =
+          diagnostic.action === 'review_pending'
+            ? '仅委派本报告的 rule_scan，按 scan_pending 补齐未决项，无需重扫其他区块。'
+            : '仅重新扫描失败报告对应的范围，核对输入和旧报告后再执行规则检查。';
         const output = JSON.stringify({
           ok: false,
-          violations: problems.map((message) => ({ rule: 'GATE-native-rule-scan', file, message })),
+          nativeScanDiagnostic: diagnostic,
+          violations: check.problems.map((message) => ({
+            rule: 'GATE-native-rule-scan',
+            file,
+            message,
+          })),
         });
+        // 同一笔平铺修改可同时涉及页面与区块。先核验其余报告，避免补审写入后丢失原始证据。
+        if (mode === 'merge' && editedScope && diagnostic.action === 'review_pending') {
+          firstPending ??= { diagnostic, output, detail };
+          continue;
+        }
+        recordRuleReuse(diagnostic.status, diagnostic.reason);
         if (mode === 'merge') await saveRuleResult(normalized, mutation, { code: 1, output });
-        return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
+        return JSON.stringify({
+          ...toolFeedback('RULES_FAILED', { detail }),
+          nativeScanDiagnostic: diagnostic,
+          report: output,
+        });
       }
-      if (defaultNode && inferScope) {
+      if (firstPending) {
+        const { diagnostic, output, detail } = firstPending;
+        recordRuleReuse(diagnostic.status, diagnostic.reason);
+        await saveRuleResult(normalized, mutation, { code: 1, output });
+        return JSON.stringify({
+          ...toolFeedback('RULES_FAILED', { detail }),
+          nativeScanDiagnostic: diagnostic,
+          report: output,
+        });
+      }
+      if (pageRoot && inferScope) {
         rootNodeId = await blockRuleRoot(
           restored.workspace,
           normalized,
           reportRoot,
-          defaultNode,
-          cache,
+          pageRoot,
+          ruleCache,
         );
       }
       if (inferScope && !rootNodeId)
         throw invalidBlockScope(normalized, '缺少绑定的设计根，请先读取当前主稿。');
       let checkedMutation = mutation;
-      const scopeArgs = blockRuleScopeArgs(mode, rootNodeId, defaultNode, cache);
+      const scopeArgs = blockRuleScopeArgs(
+        mode,
+        rootNodeId ?? (page && !blockPath ? pageRoot : undefined),
+        pageRoot,
+        ruleCache,
+      );
       const bound = designs.current();
       let recoveryRoots: ReturnType<typeof designTarget>[] = [];
       const verified = new Set(fetchedRuleDesigns);
@@ -2511,7 +2902,8 @@ export async function createGenerationTools(input: {
               target.fileKey === bound.fileKey &&
               new URL(target.figmaUrl).hostname === new URL(bound.figmaUrl).hostname &&
               target.rootNodeId !== rootNodeId &&
-              target.rootNodeId !== bound.rootNodeId,
+              target.rootNodeId !== bound.rootNodeId &&
+              target.rootNodeId !== pageRoot,
           );
         // 只恢复本次显式同稿参考的证据；逐次核对稳定摘要，不跨请求记忆“已读过”。
         for (const target of roots) {
@@ -2579,7 +2971,8 @@ export async function createGenerationTools(input: {
               const identity = identities.get(entry.filepath);
               if (!identity)
                 throw new RuleImageMappingError('IMAGE_IDENTITY_MISSING', [entry.filepath]);
-              if (entry.coveredNodeIds?.length && inScope) mergedEntries.push(entry);
+              if (entry.coveredNodeIds?.length && inScope && (!page || page.ids.has(entry.nodeId)))
+                mergedEntries.push(entry);
               entries.push({ ...identity, url });
             }
           }
@@ -2596,13 +2989,25 @@ export async function createGenerationTools(input: {
         return JSON.stringify({ ...toolFeedback('RULES_FAILED'), report: output });
       }
       const checkCacheKey = fileKey;
-      const runRules = (target = product, cwd = restored.workspace) =>
+      const executeRules = (target: string, cwd: string) =>
         script(
           'check-rules.mjs',
           [`--${mode}`, target, '--cache-key', checkCacheKey, ...scopeArgs],
           false,
           cwd,
         );
+      const runRules = (target = product, cwd = restored.workspace) =>
+        page
+          ? runPageRules(
+              restored.directory,
+              cwd,
+              normalized,
+              checkCacheKey,
+              page,
+              input.signal,
+              executeRules,
+            )
+          : executeRules(target, cwd);
       const invalidReport = async () => {
         input.ruleRecord?.check('RULES_REPORT_INVALID', 'failed');
         await input.assertLease();
@@ -2629,17 +3034,20 @@ export async function createGenerationTools(input: {
       if (
         hasAnimation &&
         previousMerge &&
-        report?.passed &&
-        report.mutation === mutation &&
+        previousReport?.passed &&
+        previousReport.mutation === mutation &&
         previousMerge.key === mergeKey()
       ) {
         await input.assertLease();
         input.signal.throwIfAborted();
+        report = previousReport;
         animationMerge = previousMerge;
         if (input.trackLocalEditEvidence)
           passingRuleCheck = { path: normalized, mode, mutation, inputs: ruleInputs() };
+        recordRuleReuse('cached');
         return previousMerge.output;
       }
+      recordRuleReuse(reusedScan || copyCheck ? 'reused' : 'full');
       let result = await runRulesReport(() => runRules());
       if (!result) return invalidReport();
       let incompleteReference = false;
@@ -2770,7 +3178,8 @@ export async function createGenerationTools(input: {
           if (!boundDesign || !sameTarget(design, boundDesign)) continue;
           const inspected = await reuseSlices(slug, design);
           const plans = inspected?.value.paint;
-          if (Array.isArray(plans)) paint.push(...plans);
+          if (Array.isArray(plans))
+            paint.push(...plans.filter((plan) => !page || page.ids.has(plan.nodeId)));
         }
         if (paint.length) {
           const files = (await list()).filter(
@@ -2817,10 +3226,82 @@ export async function createGenerationTools(input: {
         checked.failed = [...new Set(checked.violations.map((v: { rule: string }) => v.rule))];
         result = { code: 1, output: input.redact(JSON.stringify(checked)) };
       }
+      if (
+        (editedScope || copyCheck) &&
+        result.code === 0 &&
+        !completeCopyCheck(result.output, input.target, mode)
+      )
+        return invalidReport();
+      // 用相同冻结规则与设计输入重新核验旧源码。绝不从缓存的失败报告推断局部通过。
+      const baseline = copyBaseline;
+      let historical: number | undefined;
+      if (
+        baseline &&
+        mode === 'merge' &&
+        pageScan &&
+        !incompleteReference &&
+        !scope?.userDesignUrls?.length &&
+        blockRuleScopeArgs('merge', undefined, pageRoot, ruleCache).length &&
+        path.posix.dirname(baseline.file) === normalized &&
+        originalDesign === designs.current()?.figmaUrl &&
+        originalAssetUrls === JSON.stringify(input.assetUrls?.() ?? {}) &&
+        synced.get(baseline.file) === baseline.currentHash &&
+        [...ruleWritePaths].every(
+          (file) =>
+            file === baseline.file ||
+            file === normalized + '/rule-hits.json' ||
+            nestedReport(normalized, file),
+        )
+      ) {
+        const affected = copyScope(ruleCache.node, baseline.change);
+        if (affected && result.code === 0 && completeCopyCheck(result.output, 'h5')) historical = 0;
+        const issues = affected && result.code === 1 && coverageIssues(result.output, affected);
+        if (affected && issues) {
+          const files = ['pp-d2c.config.json', ...(await list())];
+          if (files.includes(baseline.file)) {
+            const view = await createRulesWorkspace({
+              workspace: restored.workspace,
+              directory: restored.directory,
+              product: normalized,
+              files,
+              images,
+              signal: input.signal,
+              baseline,
+            });
+            try {
+              const previous = await runRulesReport(() => runRules(view.product, view.directory));
+              await view.assertUnchanged(['pp-d2c.config.json', ...(await list())]);
+              if (previous?.code === 1)
+                historical = unchangedCoverage(
+                  previous.output.replaceAll(view.directory, restored.workspace),
+                  issues,
+                  affected,
+                );
+            } finally {
+              await view.dispose();
+            }
+            await input.assertLease();
+            input.signal.throwIfAborted();
+            if (
+              mutation !== checkedMutation ||
+              originalAssetUrls !== JSON.stringify(input.assetUrls?.() ?? {})
+            )
+              throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+          }
+        }
+      }
       measured.add('RULES_REPORT_INVALID');
       input.ruleRecord?.report(result.output, mode, [...measured]);
       if (mode === 'merge') {
         await saveRuleResult(normalized, checkedMutation, result);
+        if (baseline && historical !== undefined && mutation === checkedMutation)
+          localEvidence = {
+            entry: baseline.file,
+            change: baseline.change,
+            historical,
+            mutation,
+            inputs: ruleInputs(),
+          };
       }
       if (result.code === 1)
         return JSON.stringify({
@@ -3107,6 +3588,67 @@ export async function createGenerationTools(input: {
     scriptQueue = pending.catch(() => {});
     return pending;
   }
+  // 一轮内文件与规则包不可跨会话共享。检查输出本身不构成下一次检查的输入。
+  const evidenceKey = () =>
+    digestText(
+      JSON.stringify([
+        nativeRuleScanRevision,
+        restored.configHash,
+        restored.bundleHash,
+        input.target,
+        designs.current()?.figmaUrl,
+        input.assetUrls?.(),
+        input.sliceIssues?.(),
+        [...synced]
+          .filter(([file]) => !file.endsWith('/check-report.json') && !isExecutionDocument(file))
+          .sort(),
+      ]),
+    );
+  let analysis: { key: string; scope: AcceptanceScope } | undefined;
+  /** 与保存动作串行获取一致快照。语法检查在隔离线程中执行，扫描报告变更不会引起重新解析。 */
+  async function acceptanceSnapshot() {
+    if (!acceptanceChanges.size && !changedSources.size) return;
+    input.signal.throwIfAborted();
+    const entries = [...synced]
+      .filter(
+        ([file]) =>
+          !file.startsWith('.') &&
+          !isExecutionDocument(file) &&
+          !file.endsWith('/rule-hits.json') &&
+          !file.startsWith('design-reference/'),
+      )
+      .sort();
+    const sourceKey = digestText(JSON.stringify([entries, input.assetUrls?.()]));
+    if (analysis?.key !== sourceKey) {
+      const files: AcceptanceScopeInput['files'][number][] = [];
+      let bytes = 0;
+      for (const [file, sha256] of entries) {
+        if (/\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(file) && bytes <= 2 * 1024 * 1024) {
+          const content = await fs.readFile(
+            await resolveWorkspacePath(restored.workspace, file),
+            'utf8',
+          );
+          bytes += Buffer.byteLength(content);
+          files.push({ path: file, sha256, content });
+        } else files.push({ path: file, sha256 });
+      }
+      const baseline = input.savedFiles
+        ?.filter((f) => !f.path.startsWith('design-reference/'))
+        .map(({ path, kind, sha256 }) => ({ path, kind, sha256, content: originals.get(path) }));
+      const scope = await analyzeAcceptanceScopeAsync(
+        { files, baseline, changed: [...acceptanceChanges] },
+        input.signal,
+      );
+      analysis = { key: sourceKey, scope };
+    }
+    return {
+      key: evidenceKey(),
+      sourceKey,
+      design: !!fileKey,
+      target: input.target,
+      scope: analysis.scope,
+    };
+  }
   const scriptTools = {
     editMany: (...args: Parameters<NonNullable<GenerationTools['editMany']>>) =>
       runScriptAction(() => tools.editMany!(...args)),
@@ -3254,6 +3796,31 @@ export async function createGenerationTools(input: {
       ),
       onlyWroteBlock: (directory: string) =>
         runScriptAction(async () => writtenBlock === directory),
+      acceptanceSnapshot: () => runScriptAction(acceptanceSnapshot),
+      localPreviewTarget: () =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          if (!input.trackLocalEditEvidence || !ruleWritePaths.size) return;
+          const entries = [...synced.keys()].filter((file) =>
+            /^(?:src\/)?pages\/[^/]+\/index\.[jt]sx$/i.test(file),
+          );
+          const changed = [...ruleWritePaths];
+          const candidates = entries.filter((entry) => {
+            const prefix = path.posix.dirname(entry) + '/';
+            return changed.every((file) => file.startsWith(prefix));
+          });
+          if (
+            candidates.length !== 1 ||
+            !changed.some((file) => /\.(?:[jt]sx?|s?css|sass)$/i.test(file))
+          )
+            return;
+          const entry = candidates[0];
+          return {
+            entry,
+            design: !!fileKey,
+            ...(fileKey && entryAfterBlock(entry) === 'needsMerge' ? { needsPageMerge: true } : {}),
+          };
+        }),
       localSelfCheckEligible: () =>
         runScriptAction(async () => {
           input.signal.throwIfAborted();
@@ -3283,9 +3850,50 @@ export async function createGenerationTools(input: {
           }
           return directory;
         }),
-      localRulesPassed: (entry: string) =>
+      localCopyEvidence: (entry: string) =>
         runScriptAction(async () => {
           input.signal.throwIfAborted();
+          if (
+            localEvidence?.entry === entry &&
+            localEvidence.mutation === mutation &&
+            localEvidence.inputs === ruleInputs() &&
+            !input.sliceIssues?.() &&
+            !(await input.pendingGuidance?.())
+          )
+            return { change: { ...localEvidence.change }, historical: localEvidence.historical };
+        }),
+      localRuleIssue: (entry: string) =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          if (entryAfterBlock(entry) === 'needsMerge')
+            return '区块检查已通过，页面入口已修改，仍需本修订的整页合并检查。';
+          if (
+            !report ||
+            report.passed ||
+            report.path !== path.posix.dirname(entry) ||
+            report.mutation !== mutation
+          )
+            return;
+          const checked = passingRuleCheck;
+          if (
+            checked?.mode === 'block' &&
+            checked.mutation === mutation &&
+            checked.inputs === ruleInputs() &&
+            (checked.path === report.path || checked.path.startsWith(report.path + '/blocks/'))
+          )
+            return '区块检查已通过，整页合并检查仍未通过。请复核整页失败项。';
+          if (report.inputs === ruleInputs()) return '当前修订的整页合并检查未通过。';
+        }),
+      localRulesPassed: (entry: string, requireMerge = false) =>
+        runScriptAction(async () => {
+          input.signal.throwIfAborted();
+          if (requireMerge)
+            return (
+              !!report?.complete &&
+              report.mutation === mutation &&
+              report.inputs === ruleInputs() &&
+              report.path === path.posix.dirname(entry)
+            );
           const checked = passingRuleCheck;
           if (
             !checked ||
@@ -3295,10 +3903,13 @@ export async function createGenerationTools(input: {
           )
             return false;
           const entryDir = path.posix.dirname(entry);
-          return checked.mode === 'block'
-            ? writtenBlock === checked.path && entryDir === checked.path.split('/blocks/')[0]
-            : entryDir === checked.path &&
-                [...ruleWritePaths].every((file) => file.startsWith(checked.path + '/'));
+          if (checked.mode === 'block' && !ruleWritePaths.has(entry))
+            return writtenBlock === checked.path && entryDir === checked.path.split('/blocks/')[0];
+          const merged =
+            checked.mode === 'merge'
+              ? entryDir === checked.path
+              : entryAfterBlock(entry) === 'passed';
+          return merged && [...ruleWritePaths].every((file) => file.startsWith(entryDir + '/'));
         }),
       rules: guarded('check_rules', scriptTools.rules),
       scanRules: guarded('check_rules', (relative: string, nodeId?: string) =>
@@ -3318,13 +3929,15 @@ export async function createGenerationTools(input: {
         let cacheValid = activeSlices.size > 0 && activeSlices.size === sliceClaims.size;
         for (const [slug, design] of activeSlices)
           cacheValid = !!(await reuseSlices(slug, design)) && cacheValid;
-        const imagesValid = input.target !== 'rn' || (await checkRnImageCoverage()).length === 0;
+        const imagesValid =
+          input.target !== 'rn' || (await checkRnImageCoverage(report?.path)).length === 0;
         const passed =
           !input.sliceIssues?.() &&
           imagesValid &&
           cacheValid &&
           !!report?.passed &&
           report.mutation === mutation &&
+          report.inputs === ruleInputs() &&
           source.length > 0 &&
           source.every((relative) => relative.startsWith(report!.path + '/'));
         return {
@@ -3332,7 +3945,7 @@ export async function createGenerationTools(input: {
             ? 'passed'
             : !report
               ? 'not_checked'
-              : report.mutation !== mutation
+              : report.mutation !== mutation || report.inputs !== ruleInputs()
                 ? 'stale'
                 : 'failed',
           sourceFiles: source.length,

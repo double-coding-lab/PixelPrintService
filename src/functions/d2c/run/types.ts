@@ -67,6 +67,10 @@ export type SliceDesign = {
 
 /** 文件与脚本能力由执行器提供，执行内核不持有数据库连接或 Figma 凭据。 */
 export interface GenerationTools {
+  /** 仅平台编排读取；不注册成模型工具。 */
+  acceptanceSnapshot?(): Promise<
+    import('./agent/acceptanceController').AcceptanceSnapshot | undefined
+  >;
   /** 由主 Agent 导入用户指定的动画；工具回执只包含定位与数量。 */
   importLottie?(source: { url?: string; path?: string; name?: string }): Promise<string>;
   /** 平台子任务记录委派时目标，后续变化不能静默替换正在处理的设计稿。 */
@@ -127,7 +131,17 @@ export interface GenerationTools {
   ): Promise<string>;
   /** 本轮实际保存的产物是否全部源自指定区块，供主 Agent 分派规则工具。 */
   onlyWroteBlock?(directory: string): Promise<boolean>;
-  localRulesPassed?(entry: string): Promise<boolean>;
+  /** 仅证明当前单节点修改和整页检查关系，不改变整页验收状态。 */
+  localCopyEvidence?(
+    entry: string,
+  ): Promise<{ change: import('./ruleScan/copyEdit').CopyChange; historical: number } | undefined>;
+  /** 同修订的规则失败说明，供最终结论与下一步补验使用。 */
+  localRuleIssue?(entry: string): Promise<string | undefined>;
+  localRulesPassed?(entry: string, requireMerge?: boolean): Promise<boolean>;
+  /** 仅从本轮已保存文件确定唯一页面及是否具备绑定主稿。 */
+  localPreviewTarget?(): Promise<
+    { entry: string; design: boolean; needsPageMerge?: boolean } | undefined
+  >;
   localSelfCheckEligible?(): Promise<boolean>;
   /** 当前轮次仅修改一个真实区块时返回其目录，页面及多区块修改保持原范围。 */
   localRuleDirectory?(): Promise<string | undefined>;
@@ -144,6 +158,10 @@ export interface GenerationTools {
     build(entryPath?: string): Promise<string>;
     inspect(entryPath?: string, options?: PreviewInspectionOptions): Promise<string>;
     needsInspection(): Promise<boolean>;
-    latestPassingCapture?(): { entry: string; page: boolean; interaction: boolean } | undefined;
+    inspectionIssue?(entry: string): string | undefined;
+    minimum?(entry: string): import('../preview/editAcceptance').EditMinimum | undefined;
+    latestPassingCapture?():
+      | { revision?: number; entry: string; page: boolean; interaction: boolean }
+      | undefined;
   };
 }

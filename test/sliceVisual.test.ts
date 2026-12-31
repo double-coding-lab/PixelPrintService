@@ -185,8 +185,12 @@ test(
         target: 'h5',
         signal: AbortSignal.timeout(45000),
         sliceTargets: targets,
+        inspection: {
+          actions: [{ type: 'expect', state: 'visible', selector: '[data-node-id="hit"]' }],
+        },
         files: [{ path: 'index.html', mimeType: 'text/html', content: Buffer.from(html) }],
       });
+      assert.equal(result.interaction?.passed, true);
       const report = result.sliceAudit!;
       assert.equal(report.checked, 6, JSON.stringify(result.errors));
       assert.doesNotMatch(JSON.stringify(report), /private text|https:|base64/);

@@ -12,7 +12,7 @@
     "pixelprint:update": "node scripts/update-pixelprint.mjs",
     "dev": "npm run build:web && node scripts/dev.mjs",
     "build:web": "vite build",
-    "build:server": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js --sourcemap",
+    "build:server": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js --sourcemap && esbuild src/functions/d2c/run/agent/acceptanceScope.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/acceptanceScope.js --sourcemap",
     "build": "npm run build:web && npm run build:server",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json",

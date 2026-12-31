@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { browserTimingSchema, measureToolPhase } from '../run/toolTiming';
 import {
   auditSlices,
   sliceProbeSchema,
@@ -37,6 +39,7 @@ const MAX_HEIGHT = 12_000;
 const MAX_ASSETS = 2000;
 
 export interface PreviewCaptureResult {
+  timing?: { screenshotMs?: number; actionsMs?: number };
   image: Buffer;
   mimeType: 'image/png';
   width: number;
@@ -212,18 +215,44 @@ function enumerateCdn(literals: Iterable<string>, limit = MAX_ASSETS) {
   return { urls: [...urls], limited };
 }
 
+/** 只在浏览器启动操作前补取瞬时失败的图片，共用单图时限、总预算和取消信号。 */
+async function fetchImage(url: URL, signal: AbortSignal, retries: { remaining: number }) {
+  const init = {
+    method: 'GET',
+    redirect: 'error',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { Accept: 'image/*' },
+    signal,
+  } as const;
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    const response = await fetch(url, init).catch((error: unknown) => {
+      const code = (error as { cause?: { code?: string } })?.cause?.code;
+      if (!code || !['ECONNRESET', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_SOCKET'].includes(code))
+        throw error;
+      return undefined;
+    });
+    if (response && ![408, 502, 503, 504].includes(response.status)) return response;
+    await response?.body?.cancel().catch(() => {});
+    if (attempt || retries.remaining <= 0) return;
+    retries.remaining--;
+    await delay(150, undefined, { signal });
+  }
+}
+
 /** 两轮合用下载时限、字节和数量上限。只下载调用侧已校验的地址。 */
 async function prefetchCdn(
   { urls, limited }: ReturnType<typeof enumerateCdn>,
   signal: AbortSignal,
   budget: AbortSignal,
-  usedBytes = 0,
+  bytes: { remaining: number; retries: { remaining: number } },
 ) {
   const assets: Array<{ url: string; content: string; mimeType: string }> = [];
   const missingAssets: string[] = [];
   const errors = new Set<string>(limited ? ['CDN_ENUMERATION_LIMIT'] : []);
   let index = 0;
-  let total = usedBytes;
+
   /** Bound each fetch and cancel unread response bodies, including invalid headers and redirects. */
   async function worker() {
     while (index < urls.length) {
@@ -237,20 +266,27 @@ async function prefetchCdn(
           code = 'CDN_PREFETCH_TIMEOUT';
           throw new Error();
         }
-        if (total >= 64 * 1024 * 1024) {
+        if (bytes.remaining <= 0) {
           code = 'CDN_TOTAL_LIMIT';
           throw new Error();
         }
-        response = await fetch(url, {
-          method: 'GET',
-          redirect: 'error',
-          credentials: 'omit',
-          referrerPolicy: 'no-referrer',
-          headers: { Accept: 'image/*' },
-          signal: AbortSignal.any([signal, budget, AbortSignal.timeout(8000)]),
-        });
-        if (!response.ok || response.redirected || (response.url && response.url !== url))
+        const deadline = AbortSignal.any([signal, budget, AbortSignal.timeout(8000)]);
+        response = await fetchImage(new URL(url), deadline, bytes.retries).catch(
+          (error: unknown) => {
+            if (deadline.aborted) code = 'CDN_PREFETCH_TIMEOUT';
+            throw error;
+          },
+        );
+        if (
+          !response ||
+          !response.ok ||
+          response.redirected ||
+          (response.url && response.url !== url)
+        ) {
+          if (!response) code = 'CDN_ASSET_UNAVAILABLE';
+          else if ([404, 410].includes(response.status)) code = 'CDN_ASSET_NOT_FOUND';
           throw new Error();
+        }
         const mimeType = (response.headers.get('content-type') ?? '')
           .split(';')[0]
           .trim()
@@ -264,7 +300,7 @@ async function prefetchCdn(
           code = 'CDN_ASSET_SIZE_LIMIT';
           throw new Error();
         }
-        if (length > 64 * 1024 * 1024 - total) {
+        if (length > bytes.remaining) {
           code = 'CDN_TOTAL_LIMIT';
           throw new Error();
         }
@@ -280,11 +316,11 @@ async function prefetchCdn(
             code = 'CDN_ASSET_SIZE_LIMIT';
             throw new Error();
           }
-          if (total + value.byteLength > 64 * 1024 * 1024) {
+          if (value.byteLength > bytes.remaining) {
             code = 'CDN_TOTAL_LIMIT';
             throw new Error();
           }
-          total += value.byteLength;
+          bytes.remaining -= value.byteLength;
           chunks.push(Buffer.from(value));
         }
         if (!size) throw new Error();
@@ -303,7 +339,7 @@ async function prefetchCdn(
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, urls.length) }, worker));
-  return { assets, missingAssets, errors, total };
+  return { assets, missingAssets, errors };
 }
 
 /** Validate the bounded, trusted browser protocol before exposing the original PNG bytes. */
@@ -311,7 +347,7 @@ function decode(
   output: Buffer,
   width: number,
   nodeId?: string,
-): PreviewCaptureResult & { sliceProbe?: SliceProbe } {
+): PreviewCaptureResult & { sliceProbe?: SliceProbe; pageResourcesReady?: boolean } {
   const fail = () => new PreviewCaptureError('PREVIEW_CAPTURE_INVALID_OUTPUT');
   let value;
   try {
@@ -404,7 +440,10 @@ function decode(
     image.readUInt32BE(20) !== value.height
   )
     throw fail();
+  const timing = browserTimingSchema.safeParse(value.timing);
   return {
+    ...(timing.success ? { timing: timing.data } : {}),
+    pageResourcesReady: value.pageResourcesReady === true,
     image,
     mimeType: 'image/png',
     width: value.width,
@@ -493,22 +532,31 @@ async function runCapture(
   try {
     const budget = AbortSignal.timeout(30_000);
     const references = enumerateCdn(imageReferences(input.files, MAX_ASSETS));
-    const cdn = await prefetchCdn(references, controller.signal, budget);
-    const fonts = await prefetchFontAssets(
-      input.files,
-      input.fontFaces,
-      controller.signal,
-      64 * 1024 * 1024 - cdn.total,
-      input.fontProxyUrl,
-    );
+    const bytes = { remaining: 64 * 1024 * 1024, retries: { remaining: 4 } };
+    const [cdn, fonts] = await Promise.all([
+      prefetchCdn(references, controller.signal, budget, bytes),
+      prefetchFontAssets(
+        input.files,
+        input.fontFaces,
+        controller.signal,
+        bytes,
+        input.fontProxyUrl,
+      ),
+    ]);
     cdn.assets.push(...fonts.assets);
-    cdn.missingAssets.push(...fonts.missingAssets);
-    for (const error of fonts.errors) cdn.errors.add(error);
     if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
     const region = input.region;
     const { fullPage, ...options } = inspection.data;
-    const targets = width === 375 && !options.actions?.length ? input.sliceTargets : undefined;
+    const targets =
+      width === 375 && !options.actions?.some((action) => action.type !== 'expect')
+        ? input.sliceTargets
+        : undefined;
     const sliceIds = targets?.slice(0, 96).map((t) => t.id);
+    const files = input.files.map((file) => ({
+      path: file.path,
+      mimeType: file.mimeType,
+      content: file.content.toString('base64'),
+    }));
     const attempt = async (local: boolean, scoped = true) => {
       const payload = JSON.stringify({
         assets: cdn.assets,
@@ -530,13 +578,11 @@ async function runCapture(
         assetBase: previewAssetBase(),
         width,
         target: input.target,
-        files: input.files.map((file) => ({
-          path: file.path,
-          mimeType: file.mimeType,
-          content: file.content.toString('base64'),
-        })),
+        files,
       });
-      const output = await transport(payload, controller.signal);
+      const output = await measureToolPhase('browserMs', () =>
+        transport(payload, controller.signal),
+      );
       if (controller.signal.aborted) throw new PreviewCaptureError('PREVIEW_CAPTURE_CANCELLED');
       return decode(output, width, local ? region?.nodeId : undefined);
     };
@@ -570,10 +616,7 @@ async function runCapture(
         Math.max(0, MAX_ASSETS - references.urls.length - fonts.assets.length),
       );
       if (extra.urls.length) {
-        const used =
-          cdn.total +
-          fonts.assets.reduce((sum, asset) => sum + Buffer.byteLength(asset.content, 'base64'), 0);
-        const recovered = await prefetchCdn(extra, controller.signal, budget, used);
+        const recovered = await prefetchCdn(extra, controller.signal, budget, bytes);
         for (const error of recovered.errors) cdn.errors.add(error);
         if (recovered.assets.length) {
           cdn.assets.push(...recovered.assets);
@@ -599,6 +642,26 @@ async function runCapture(
       )
         throw new PreviewCaptureError('PREVIEW_CAPTURE_INVALID_OUTPUT');
     }
+    // 构建产物含未激活分支的静态地址。仅在新采集器确认当前整页资源齐备时区分未使用的预取失败。
+    // 字体、预算上限、实际缺失和切图核验仍独立生效。
+    if (
+      input.inspection &&
+      result.pageResourcesReady &&
+      result.coverage?.mode === 'page' &&
+      !result.coverage.reason &&
+      !result.truncated &&
+      !result.errors.length &&
+      !result.missingAssets.length &&
+      [...cdn.errors].every((code) =>
+        ['CDN_ASSET_FETCH_FAILED', 'CDN_ASSET_UNAVAILABLE', 'CDN_ASSET_NOT_FOUND'].includes(code),
+      )
+    ) {
+      cdn.errors.clear();
+      cdn.missingAssets.length = 0;
+    }
+    delete result.pageResourcesReady;
+    cdn.missingAssets.push(...fonts.missingAssets);
+    for (const error of fonts.errors) cdn.errors.add(error);
     result.errors = [...new Set([...cdn.errors, ...result.errors.map((item) => item.code)])]
       .slice(0, 100)
       .map((code) => ({ code }));
