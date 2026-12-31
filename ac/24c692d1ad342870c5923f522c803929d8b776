@@ -1,0 +1,152 @@
+src/functions/d2c/run/agent/acceptanceStatic.ts
+  s_a4e26e740c8ebc::t_ee0897e3003a73 1-78
+src/functions/d2c/preview/service.ts
+  s_f084de538b079d::t_da6acd57cf8667 652-653,656-662,731-733,1112,1114-1117
+  s_f084de538b079d::t_2e534db98a7ec7 649-651,1108,1113,1123
+  s_f084de538b079d::t_2d30dcc0dda087 647-648,654-655,663-672,738,912,1118
+src/functions/d2c/run/ruleScan/index.ts
+  s_f084de538b079d::t_f80ad7475b7d3b 40-56,104-133,144-146,576-625,627-774
+preview-browser/capture.mjs
+  s_a4e26e740c8ebc::t_3bc7ccbbbe6752 12,15-19,357-367,378-429,463,729,738,804,808-813,823,830,836,873,876-877,879,888,893,921-928
+src/functions/d2c/run/agent/interactionRules.ts
+  s_e16f52fd1de115::t_606279f184359b 1-108
+src/functions/d2c/preview/editAcceptance.ts
+  s_a4e26e740c8ebc::t_9bf2afd74dc01a 1-165
+src/functions/d2c/run/agent/firstEditSource.ts
+  s_e16f52fd1de115::t_735facf8918ec2 39-54
+src/functions/d2c/run/agent/images.ts
+  s_e16f52fd1de115::t_e17fdd632d3870 90-95,207
+src/functions/d2c/preview/inspection.ts
+  s_cf05011a651109::t_6731f854807a02 1,4,19,51,68-69,71,73,257,323-328,348-350,352-354,358-362,365,372-378,384,391-395,403-406,420,455-464,488,495,497-508,512-514,526-537,539,544-550,562,597-612,615-617,620-635,660,677-695,721-730,732-747,756,771
+src/functions/d2c/preview/capture.ts
+  s_f084de538b079d::t_6db34c84ca7453 1-2,42,218-243,249,255,269,273-287,289,303,319,323,342,350,443,445-446,535-545,550-553,555-559,581,583-585,619,645-664
+.Knowledge/topics/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_4a32f7859f9305 3,512-520
+  s_cf05011a651109::t_d9378d62db2784 506-511
+.Knowledge/matchers/m-d2c-preview-editing.json
+  s_f084de538b079d::t_f1cbdeae5ba416 6-7
+  s_cf05011a651109::t_87034d805aec8a 12
+  s_a4e26e740c8ebc::t_605d5328c9ee99 8-11
+.Knowledge/topics/d2c-preview-editing.md
+  s_cf05011a651109::t_fd540c0f94f55d 304-308
+  s_f084de538b079d::t_189ef2c2d5d6da 47
+  s_cf05011a651109::t_44adc7d358c914 3
+  s_a4e26e740c8ebc::t_644a38ffa060aa 309-315
+src/functions/d2c/run/agent/delivery.ts
+  s_e16f52fd1de115::t_1b459a12486dc0 52-53
+.Knowledge/index.md
+  s_f084de538b079d::t_f1cbdeae5ba416 48
+  s_a4e26e740c8ebc::t_8e8e58b3645bdd 47
+preview-browser/captureResources.test.mjs
+  s_f084de538b079d::t_b960cac10aa38c 1-118
+src/functions/d2c/preview.ts
+  s_f084de538b079d::t_da6acd57cf8667 68-72,74-76
+  s_f084de538b079d::t_2d30dcc0dda087 66-67,77
+  s_f084de538b079d::t_2e534db98a7ec7 73
+src/functions/d2c/run/instructions.ts
+  s_f084de538b079d::t_88372404a57542 51
+src/functions/d2c/run/agent/incrementalVerification.ts
+  s_e16f52fd1de115::t_b423ea635dc75c 1,9-15,173-176,183,187-195,260,303-308,312,315-316,352-356,366-369,385,391,398-406,439,462-468,472-519,530-532,535-558,563-564,640-644,674-677,679-700,702-715,741-755,774-785,788,807,827-828,834-836,855,857-864,872-874,878,880-886,888-912,927,938-939,947,957-1062,1086-1091,1093-1094,1102,1127-1128,1137,1146,1168-1173
+src/functions/d2c/run/agent/localHistoryIndex.ts
+  s_e16f52fd1de115::t_02101a22f4de01 1-129
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_cf05011a651109::t_a52eae84a9e4c8 12-13
+  s_a4e26e740c8ebc::t_11c846b0e3a5cd 6-11
+src/functions/d2c/run/tools.ts
+  s_cf05011a651109::t_b971bf4f01e129 311-326,329,333,344,351-360,362,364-381,910,912-915,917,919,924-927,1089-1154,1156-1160,1198-1199,1201-1203,1205,1246-1316,1318-1339,1343-1345,1349-1350,1396-1403,1511-1530,1532-1539,1543,1552,1554-1616,1655-1668,1810,2497-2499,2586,2598,2661,2667-2680,2714-2732,2766-2814
+test/previewLocalRecovery.test.ts
+  s_f084de538b079d::t_12f65ff56f044d 198-199
+  s_f084de538b079d::t_da6acd57cf8667 4-5,142-145,147-169,176-180,182,184-197
+  s_f084de538b079d::t_2e534db98a7ec7 146,181,183
+  s_f084de538b079d::t_60d84291e5d472 170-175
+src/functions/d2c/run/agent/followupScope.ts
+  s_cf05011a651109::t_9a371cab17cdf8 9-14,37
+  s_a4e26e740c8ebc::t_0f9a6fb652fdf1 15
+test/localDesignReview.test.ts
+  s_cf05011a651109::t_ac0b303f838c5e 2-249
+src/functions/d2c/preview/fontAssets.ts
+  s_f084de538b079d::t_a45c295ca5a642 9,23,80,91-93
+src/functions/d2c/run/agent/agent.ts
+  s_f084de538b079d::t_7a0dc6cbc0f997 1328,1365-1367,1375
+  s_a4e26e740c8ebc::t_13812c3f09b456 2-10,30-39,88,95,149-150,235,238-252,266,271-280,304,373,376,500-506,722,725-726,732,737-742,751,755-756,759-766,964-965,1202-1205,1213,1258,1284-1287,1291-1293,1433-1439,1441-1442,1508,1513-1515,1519-1525,1667,1775,1780-1785,1803-1809,2060-2062,2072-2082,2086-2087,2194-2196,2198,2214-2418,2427-2430,2437,2440-2441,2444-2447,2523,2564-2612,2618,2627,2640,2642-2644,2648-2690,2692,2760-2763,2774-2782,2786-2794,2838,2843,2853-2861,2888-2899,2903-2918,3002-3031,3043-3049,3059-3061,3106-3107,3118-3121,3130-3133,3149-3152,3156-3163,3168,3170,3289-3302,3317,3321-3325,3328,3336-3353,3383-3392,3396-3400,3420-3439,3543-3544,3581-3585,3589,3603-3616,3629,3664-3666,3715-3719,3724-3728,3741-3746,3753-3778,3780-3781,3848-3851,4049-4057
+src/functions/d2c/run/agent/acceptanceMetrics.ts
+  s_a4e26e740c8ebc::t_fde71ca3b1f403 1-270
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_a4e26e740c8ebc::t_17ee9424da91f2 344-352
+  s_cf05011a651109::t_4398aea7807372 336-343
+src/functions/d2c/run/agent/archive.ts
+  s_e16f52fd1de115::t_708efa1f7680ee 7,13-33,49,128-140,158-161,192-203
+src/functions/d2c/run/agent/acceptanceController.ts
+  s_a4e26e740c8ebc::t_9c267c341da889 1-532
+src/functions/d2c/run/agent/interactionRoundTrip.ts
+  s_e16f52fd1de115::t_2dc54f14bf1c9c 1-84
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_21cf87821bf568 2-3
+src/functions/d2c/preview/editRegion.ts
+  s_a4e26e740c8ebc::t_e74b5b85487c2f 10,278,293,298-303
+src/functions/d2c/run/ruleScan/report.ts
+  s_f084de538b079d::t_759182d0b9a39e 3,82-102,108-131,151-152,155,161-163,205,214-226,228-233,238,246,248,256-257,262,266-270,279-281,283,285-310
+test/previewScenes.test.ts
+  s_cf05011a651109::t_9aa06f803e649a 22,53,197-198,218-225
+test/sessionPreviewLoadingBrowser.test.ts
+  s_f084de538b079d::t_da6acd57cf8667 83-91,120-126,148-150,317-324,328-332,337-340
+.Knowledge/stock-docs/d2c-preview-editing.md
+  s_a4e26e740c8ebc::t_e2bf6f8dc602a2 207-213
+  s_f084de538b079d::t_b109757a9996d1 44
+  s_cf05011a651109::t_91ad6e9d7a1fe9 200-206
+  s_f084de538b079d::t_dc5b31cc1a509a 43
+src/functions/d2c/preview/resourceEvidence.ts
+  s_a4e26e740c8ebc::t_3ed949ab58b16a 1-28
+web/src/workspace/SessionPreviewPanel.tsx
+  s_f084de538b079d::t_da6acd57cf8667 102-104,113-114,125-127,477-482,486-490,499
+  s_f084de538b079d::t_d42d01d5fd3f39 5,86-101,105-112,115-124,128-132,311,483-485,491-494,497-498
+  s_f084de538b079d::t_2e534db98a7ec7 495-496
+web/src/workspace/sessionPreview.ts
+  s_f084de538b079d::t_2d30dcc0dda087 20
+src/functions/d2c/run/agent/contextEvidence.ts
+  s_e16f52fd1de115::t_f9241d8da51029 1-91
+src/functions/d2c/run/agent/acceptanceScope.ts
+  s_a4e26e740c8ebc::t_21f031f37fb78b 1-654
+package.json
+  s_cf05011a651109::t_19823e2e4cf962 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "ac24c692d1ad342870c5923f522c803929d8b776",
+  "prompts": {},
+  "sessions": {
+    "s_a4e26e740c8ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a17c5d-a8a9-7e90-8b85-0ffe53c5e35f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_e16f52fd1de115": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c7b0-40f3-7e81-a139-8f8d612ae806",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    },
+    "s_f084de538b079d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19aff-fd13-7993-9b73-a3179aabdd00",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
