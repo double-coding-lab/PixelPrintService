@@ -38,3 +38,50 @@ export function withElements(text: string, elements: ElementReference[], selecto
     blocks.push(prefix + JSON.stringify(selector) + ' ');
   return [text, ...blocks].filter(Boolean).join('\n');
 }
+
+/** 提取聊天记录中的独立引用行，允许历史换行方式，保留代码示例和不完整的引用。 */
+export function messageElements(value: string) {
+  const elements: ElementReference[] = [];
+  if (!value.includes('预览元素')) return { text: value, elements };
+  const body: string[] = [];
+  let fence = '';
+  for (const line of value.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = '';
+    }
+    const match = !fence && /^预览元素\s*（仅供定位）\s*(\{.*\})\s*$/.exec(line);
+    if (match) {
+      try {
+        const data = JSON.parse(match[1]);
+        if (
+          typeof data.selector === 'string' &&
+          data.selector.trim() &&
+          typeof data.entry === 'string' &&
+          typeof data.revision === 'number' &&
+          data.rect &&
+          data.styles
+        ) {
+          elements.push({
+            label: elementLabel(data.selector),
+            title: data.selector + ' · ' + data.entry + ' r' + data.revision,
+            block: line,
+          });
+          continue;
+        }
+      } catch {
+        // 用户粘贴的普通文本保留原样。
+      }
+    }
+    if (!fence && line.startsWith(prefix)) {
+      const ref = splitElements(line).elements[0];
+      if (ref) {
+        elements.push(ref);
+        continue;
+      }
+    }
+    body.push(line);
+  }
+  return { text: elements.length ? body.join('\n').trimEnd() : value, elements };
+}

@@ -1,3 +1,5 @@
+import { messageElements } from './elementReference';
+import { ElementTags } from './UserMessageBody';
 import React from 'react';
 import { Alert, Button } from 'antd';
 import type { QueuedMessage } from './useMessageQueue';
@@ -50,54 +52,58 @@ export default function MessageQueue({
         </div>
       )}
       <ol>
-        {items.map((item) => (
-          <li
-            key={item.queueId}
-            className={item.status === 'guidance_pending' ? 'is-guidance' : undefined}
-          >
-            <div className="queued-message-content">
-              <span title={item.content}>{item.content || '图片消息'}</span>
-              {(!!item.attachmentIds?.length || item.status === 'guidance_pending') && (
-                <div className="queued-message-meta">
-                  {!!item.attachmentIds?.length && (
-                    <small>
-                      <Icon name="file" />
-                      {item.attachmentIds.length} 张图片
-                    </small>
-                  )}
-                  {item.status === 'guidance_pending' && (
-                    <small role="status" className="queued-message-status">
-                      补充当前任务
-                    </small>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="queued-message-actions">
-              {item.status === 'queued' && (
+        {items.map((item) => {
+          const { text, elements } = messageElements(item.content);
+          return (
+            <li
+              key={item.queueId}
+              className={item.status === 'guidance_pending' ? 'is-guidance' : undefined}
+            >
+              <div className="queued-message-content">
+                <span title={text}>{text || (!elements.length && '图片消息')}</span>
+                <ElementTags elements={elements} />
+                {(!!item.attachmentIds?.length || item.status === 'guidance_pending') && (
+                  <div className="queued-message-meta">
+                    {!!item.attachmentIds?.length && (
+                      <small>
+                        <Icon name="file" />
+                        {item.attachmentIds.length} 张图片
+                      </small>
+                    )}
+                    {item.status === 'guidance_pending' && (
+                      <small role="status" className="queued-message-status">
+                        补充当前任务
+                      </small>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="queued-message-actions">
+                {item.status === 'queued' && (
+                  <Button
+                    size="small"
+                    type="text"
+                    className="queued-message-send"
+                    disabled={pending}
+                    aria-label="立即发送"
+                    title="立即发送，作为当前任务引导"
+                    icon={<Icon name="arrow" style={{ transform: 'rotate(-90deg)' }} />}
+                    onClick={() => onSendNow(item.queueId)}
+                  />
+                )}
                 <Button
                   size="small"
                   type="text"
-                  className="queued-message-send"
                   disabled={pending}
-                  aria-label="立即发送"
-                  title="立即发送，作为当前任务引导"
-                  icon={<Icon name="arrow" style={{ transform: 'rotate(-90deg)' }} />}
-                  onClick={() => onSendNow(item.queueId)}
+                  aria-label={`删除待发送消息：${text || elements[0]?.label || '图片消息'}`}
+                  title="删除"
+                  icon={<Icon name="trash" />}
+                  onClick={() => onRemove(item.queueId)}
                 />
-              )}
-              <Button
-                size="small"
-                type="text"
-                disabled={pending}
-                aria-label={`删除待发送消息：${item.content || '图片消息'}`}
-                title="删除"
-                icon={<Icon name="trash" />}
-                onClick={() => onRemove(item.queueId)}
-              />
-            </div>
-          </li>
-        ))}
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

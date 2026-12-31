@@ -30,3 +30,30 @@ test('同名目标保留独立选择器，单独移除不会影响另一条和�
   assert.equal(withElements(text, []), text);
   assert.equal(splitElements('预览元素 示例').text, '预览元素 示例');
 });
+
+test('历史气泡显示元素引用短标签，单换行、后续正文和代码示例可共存', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { UserMessageBody } = await import('../web/src/workspace/UserMessageBody');
+  const selector = '#root > div.home-page > button.home-testToggle';
+  const line =
+    '预览元素（仅供定位）' +
+    JSON.stringify({
+      entry: 'pages/home/index.jsx',
+      revision: 245,
+      selector,
+      rect: { width: 239 },
+      styles: { position: 'fixed' },
+    });
+  const value = ['移除页面上的这个按钮', line, '添加到测试场景中去'].join('\r\n');
+  const html = renderToStaticMarkup(createElement(UserMessageBody, { value }));
+  assert.match(html, /元素引用 · button\.home-testToggle/);
+  assert.match(html, /移除页面上的这个按钮/);
+  assert.match(html, /添加到测试场景中去/);
+  assert.doesNotMatch(html, /仅供定位|position|&quot;rect&quot;/);
+  const code = renderToStaticMarkup(
+    createElement(UserMessageBody, { value: ['```text', line, '```'].join('\n') }),
+  );
+  assert.match(code, /仅供定位/);
+  assert.doesNotMatch(code, /composer-elements/);
+});

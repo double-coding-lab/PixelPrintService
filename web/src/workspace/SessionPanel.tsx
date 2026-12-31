@@ -1,3 +1,4 @@
+import { ElementTags, UserMessageBody } from './UserMessageBody';
 import { splitElements, withElements } from './elementReference';
 import { PreviewSpaceContext, usePreviewSplit } from './previewSplit';
 import { BrowserAdvice } from './BrowserAdvice';
@@ -28,7 +29,7 @@ import React, {
   useState,
   type CSSProperties,
 } from 'react';
-import { Alert, Button, Input, Skeleton, Tag } from 'antd';
+import { Alert, Button, Input, Skeleton } from 'antd';
 import { data, errorMessage, id, loadFailure, type LoadFailure } from './api';
 import {
   applySessionEvent,
@@ -94,13 +95,11 @@ export function TimelineEvent({
     const { text: rawMessage, files } = splitUploads(
       typeof entry.data.text === 'string' ? entry.data.text : '',
     );
-    const { text, elements } = splitElements(rawMessage);
     return (
       <>
         <MessageImages attachments={entry.data.attachments} onLoad={onLayoutChange} />
         <UploadCards files={files} />
-        <ElementTags elements={elements} />
-        {text && <MarkdownMessage text={text} onLayoutChange={onLayoutChange} />}
+        <UserMessageBody value={rawMessage} onLayoutChange={onLayoutChange} />
       </>
     );
   }
@@ -1458,35 +1457,5 @@ export default function SessionPanel({
         )}
       </div>
     </section>
-  );
-}
-
-/** 输入区和已发送消息共用短标签，只有草稿允许移除。 */
-function ElementTags({
-  elements,
-  onRemove,
-}: {
-  elements: ReturnType<typeof splitElements>['elements'];
-  onRemove?: (index: number) => void;
-}) {
-  if (!elements.length) return null;
-  return (
-    <div className="composer-elements">
-      {elements.map((element, index) => (
-        <Tag
-          key={element.block}
-          title={element.title}
-          closable={!!onRemove}
-          onClose={(event) => {
-            event.preventDefault();
-            onRemove?.(index);
-          }}
-          color="blue"
-        >
-          <Icon name="pointer" />
-          <span>{element.label}</span>
-        </Tag>
-      ))}
-    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { UserMessageBody } from './UserMessageBody';
 import PandaErrorState from '../components/PandaErrorState';
 import PandaLoading, { PandaSkeleton } from '../components/PandaLoading';
 import DeleteSavedItem from './DeleteSavedItem';
@@ -316,7 +317,9 @@ function PublicMessage({ entry }: { entry: TimelineEntry }) {
   return (
     <>
       <MessageImages attachments={entry.data.attachments} />
-      {entry.kind === 'message' || entry.kind === 'text_delta' ? (
+      {entry.kind === 'message' && entry.data.role === 'user' ? (
+        <UserMessageBody value={entry.data.text ?? ''} />
+      ) : entry.kind === 'message' || entry.kind === 'text_delta' ? (
         <MarkdownMessage text={entry.data.text ?? ''} />
       ) : (
         <span className="event-content">{describeEvent(entry)}</span>
