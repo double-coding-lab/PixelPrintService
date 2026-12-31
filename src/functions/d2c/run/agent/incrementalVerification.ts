@@ -15,6 +15,7 @@ import {
 } from './interactionRules';
 import { readToolFeedback } from '../toolFeedback';
 import { localInteractionChange } from './followupScope';
+import { interactionStatus, interactionStep, needsImplementation } from './acceptanceController';
 
 /** 已有页面的交互调整采用定点动作验收；明确整页重做和普通讨论沿用各自入口。 */
 export function interactionChange(text: string, hasSourceFiles: boolean) {
@@ -25,7 +26,7 @@ export function isInteractionSourceWrite(call: { name: string; args: Record<stri
   return (
     ['write_file', 'edit_file', 'delete_file'].includes(call.name) &&
     typeof call.args.path === 'string' &&
-    /\.(?:[jt]sx?|s?css|sass)$/.test(call.args.path)
+    /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(call.args.path)
   );
 }
 
@@ -177,6 +178,8 @@ const checkpointSchema = z.object({
   inspectedEntry: z.string().max(512).optional(),
   bestMatchedAssertions: z.number().int().nonnegative().default(0),
   reminders: z.number().int().nonnegative().default(0),
+  implementationReminded: z.boolean().default(false),
+  recoveryAttempted: z.boolean().default(false),
   sinceInspection: z.number().int().nonnegative().default(0),
   progress: z.array(z.string()).default([]),
   passed: z.boolean().default(false),
@@ -196,6 +199,7 @@ const checkpointSchema = z.object({
   pendingEdits: z.array(deferredEdit).max(32).optional(),
   pendingEditInspection: inspectionArgs.optional(),
   sourceChanged: z.boolean().default(false),
+  writeUnconfirmed: z.boolean().default(false),
   baselineAttempted: z.boolean().default(false),
   visualBaseline: visualSnapshot.optional(),
   visualCandidate: visualSnapshot.optional(),
@@ -213,7 +217,7 @@ const schema = checkpointSchema.transform((state) => ({
 export const incrementalVerificationStateSchema = z.object({
   _pixelprintIncrementalVerification: schema.optional(),
 });
-type Verification = z.infer<typeof schema>;
+export type Verification = z.infer<typeof schema>;
 
 /** 只统计失败前同一步真实观测通过的不同断言；动作上限使这一进度有界。 */
 function matchedAssertions(actions: Record<string, unknown>[], steps: unknown) {
@@ -453,6 +457,14 @@ function interactionLabel(text: string) {
 /** 自动结束时只报告已经核实的范围，不把动作成功当成整页验收。 */
 function verificationSummary(state: Verification) {
   const label = interactionLabel(state.text);
+  if (state.writeUnconfirmed)
+    return '此前编辑的保存结果未确认，已停止自动重放。请先核对当前源码和版本。';
+  if (needsImplementation(state))
+    return (
+      '本轮未确认保存源码修改，需求尚未完成。' +
+      (state.problems[0] ?? '未取得有效的写入回执。') +
+      `${label}尚未通过验证。`
+    );
   const saved = state.sourceChanged ? '修改已保存。' : '';
   const reason = state.problems[0];
   const missing =
@@ -465,7 +477,8 @@ function verificationSummary(state: Verification) {
       ? `已在预览中验证${label}。`
       : state.assetBlocked
         ? '本次操作断言通过。' + missing + '视觉验收待确认，整体尚未通过验证。'
-        : `${label}尚未通过验证。${missing}请在运行预览中手动确认。`;
+        : `${label}尚未通过验证。${missing}` +
+          (state.confirmedDefect ? '仍需修复上述问题。' : '请在运行预览中手动确认。');
   const visual =
     state.visualConclusion ??
     (state.visualBaseline && state.sourceChanged ? '改动前后的外观还未确认。' : '');
@@ -507,10 +520,13 @@ function invalidateVerification(current: Verification, files: string[]) {
   current.beforeSaveRevision =
     current.latestRevision ?? current.actionRevision ?? current.visualBaseline?.fileRevision;
   current.sourceChanged = true;
+  current.writeUnconfirmed = false;
   current.motionObserved = false;
   current.refreshedRoundTrip = false;
   current.passedPlans = [];
   current.supplemented = false;
+  current.verificationOnly = false;
+  current.reminders = 0;
   current.problems = [];
   current.passed = false;
   current.awaitingRules = false;
@@ -529,6 +545,7 @@ export function createIncrementalVerificationMiddleware(input: {
   hasSourceFiles: boolean;
   requirements?: () => Promise<{ entry: string; rulesReady: boolean } | undefined>;
   needsInspection?: () => Promise<boolean>;
+  canContinue?: () => boolean;
   finalCheck?: (entry?: string, revision?: number) => Promise<string | undefined>;
   finish: (message: AIMessage) => Promise<void>;
 }) {
@@ -537,22 +554,8 @@ export function createIncrementalVerificationMiddleware(input: {
       state.passed && state.sourceChanged
         ? await input.finalCheck?.(state.inspectedEntry, state.actionRevision)
         : undefined;
-    const visualPending = state.visualConclusion && !state.visualConclusion.startsWith('视觉一致');
-    const motion =
-      !state.motionObserved && /动画|动效|过渡|animation|transition/iu.test(state.text);
     const status =
-      explicit?.response_metadata.platformAcceptance ??
-      ((state.confirmedDefect && !state.passed) ||
-      state.visualConclusion?.startsWith('发现视觉变化')
-        ? 'failed'
-        : state.passed &&
-            !state.outstandingRules.length &&
-            !check &&
-            !visualPending &&
-            !motion &&
-            (!state.visualBaseline || !!state.visualConclusion)
-          ? 'passed'
-          : 'pending');
+      explicit?.response_metadata.platformAcceptance ?? interactionStatus(state, check);
     const summary = verificationSummary(state) + (check ?? '');
     const label =
       status === 'passed' ? '验收通过。' : status === 'failed' ? '验收失败。' : '待验证。';
@@ -570,6 +573,39 @@ export function createIncrementalVerificationMiddleware(input: {
       jumpTo: 'end' as const,
     };
   };
+  /** 恢复开发保留正常工具集和原需求。提醒次数跨检查点保存，重复空答不循环。 */
+  const resumeWork = (current: Verification, step: 'implement' | 'recover') => {
+    const implementing = step === 'implement';
+    const reason = current.problems[0] ?? '未取得可执行的浏览器动作计划。';
+    return {
+      _pixelprintIncrementalVerification: {
+        ...current,
+        // 旧修订的动作证据仍可用于定位，实际写入时由 invalidateVerification 统一失效。
+        verificationOnly: false,
+        sinceInspection: 0,
+        implementationReminded: implementing || current.implementationReminded,
+        recoveryAttempted: !implementing || current.recoveryAttempted,
+      },
+      messages: [
+        new HumanMessage({
+          content:
+            '平台交付核对：' +
+            (implementing
+              ? '本轮修改需求尚无源码保存回执。先核对已有源码，完成用户要求并实际保存，再验证最新修订。已有页面的操作结果不能证明本轮修改。'
+              : `本轮已有保存回执。${reason}请核对实际源码和回执，缺少实现时继续修复，否则只补缺失的操作断言。不要重复已完成的修改。`),
+        }),
+      ],
+    };
+  };
+  const incomplete = (current: Verification) =>
+    terminal({
+      ...current,
+      passed: false,
+      problems:
+        current.problems.length || needsImplementation(current)
+          ? current.problems
+          : ['未取得有效的浏览器操作回执。'],
+    });
   return createMiddleware({
     name: 'PixelPrintIncrementalVerification',
     stateSchema: incrementalVerificationStateSchema,
@@ -613,6 +649,8 @@ export function createIncrementalVerificationMiddleware(input: {
         }
         if (!current.enabled) return { _pixelprintIncrementalVerification: current };
         if (current.stopped) return terminal(current);
+        // 续作旧检查点时也要恢复尚未实现的请求的读写能力。
+        if (needsImplementation(current)) current.verificationOnly = false;
         if (current.pendingEdits?.length) {
           const issued = new Set(
             state.messages.flatMap((message) =>
@@ -650,6 +688,8 @@ export function createIncrementalVerificationMiddleware(input: {
                 _pixelprintIncrementalVerification: {
                   ...current,
                   sourceChanged: true,
+                  writeUnconfirmed: true,
+                  implementationReminded: true,
                   passed: false,
                   visualCandidate: undefined,
                   verificationOnly: false,
@@ -937,7 +977,8 @@ export function createIncrementalVerificationMiddleware(input: {
                   current.supplemented = true;
                   if (validPlan || requiresClickReturn(current.text))
                     current.pendingInspection = supplementToggleCheck(call.args, current.text);
-                  if (!current.pendingInspection) current.verificationOnly = true;
+                  if (!current.pendingInspection && !needsImplementation(current))
+                    current.verificationOnly = true;
                 }
               }
             } catch {
@@ -997,6 +1038,7 @@ export function createIncrementalVerificationMiddleware(input: {
             current.requiredPlans === 1 &&
             !mutated &&
             !current.guidance.length &&
+            !needsImplementation(current) &&
             (!current.sourceChanged ||
               (await input.requirements?.())?.entry === current.inspectedEntry)
           ) {
@@ -1064,6 +1106,17 @@ export function createIncrementalVerificationMiddleware(input: {
         if (mutated && current.pendingInspection) {
           current.problems = ['已保存修改，正在等待最新修订的浏览器检查。'];
         }
+        const step = interactionStep(
+          current,
+          'tools',
+          plainHorizontalScroll(current.text),
+          actionResults,
+        );
+        if (step === 'implement' || step === 'recover')
+          return input.canContinue?.() === false ? incomplete(current) : resumeWork(current, step);
+        if (step === 'finish' && (!current.passed || needsImplementation(current)))
+          return incomplete(current);
+        if (needsImplementation(current)) return { _pixelprintIncrementalVerification: current };
         if (current.passed) {
           if (
             current.visualBaseline &&
@@ -1099,18 +1152,7 @@ export function createIncrementalVerificationMiddleware(input: {
           if (current.guidance.length) return { _pixelprintIncrementalVerification: current };
           return terminal(current);
         }
-        if (current.repairPending && current.repairRounds >= 2) return terminal(current);
-        if (plainHorizontalScroll(current.text) && current.repeatedFailures >= 2)
-          return terminal(current);
-        if (current.repeatedFailures >= 3) return terminal(current);
-        if (current.sinceInspection >= 8) {
-          if (current.supplemented && !current.pendingInspection && !current.verificationOnly)
-            return terminal(current);
-          if (current.verificationOnly && !current.pendingInspection)
-            return terminal({
-              ...current,
-              problems: ['自动检查未能启动。'],
-            });
+        if (step === 'verify') {
           current.verificationOnly = true;
           current.supplemented = true;
         }
@@ -1124,9 +1166,13 @@ export function createIncrementalVerificationMiddleware(input: {
         const last = state.messages.at(-1);
         if (!current?.enabled || !last || !AIMessage.isInstance(last) || last.tool_calls?.length)
           return;
-        if (last.response_metadata.platformAcceptance && input.finalCheck)
+        if (
+          last.response_metadata.platformAcceptance &&
+          input.finalCheck &&
+          !needsImplementation(current)
+        )
           return terminal(current, last);
-        if (current.passed) {
+        if (current.passed && !needsImplementation(current)) {
           if (current.visualCandidate) {
             const prefix = /^(视觉一致|发现视觉变化|无法对比)[：:](.{1,240})$/u.exec(
               last.text.trim(),
@@ -1165,16 +1211,10 @@ export function createIncrementalVerificationMiddleware(input: {
           if (current.guidance.length && last.text.trim()) return;
           return terminal(current);
         }
-        if (
-          current.awaitingRules ||
-          current.supplemented ||
-          current.verificationOnly ||
-          current.reminders >= 1
-        )
-          return terminal({
-            ...current,
-            problems: current.problems.length ? current.problems : ['自动检查未能启动。'],
-          });
+        const step = interactionStep(current, 'answer', plainHorizontalScroll(current.text));
+        if (step === 'finish' || input.canContinue?.() === false) return incomplete(current);
+        if (step === 'implement' || step === 'recover')
+          return { ...resumeWork(current, step), jumpTo: 'model' as const };
         return {
           _pixelprintIncrementalVerification: {
             ...current,

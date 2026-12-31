@@ -8,6 +8,8 @@ import { previewCoverageSchema } from '../../preview/interaction';
 import { resourceIssue } from '../../preview/resourceEvidence';
 import { reviewBudgetSchema } from './ruleReviewBudget';
 import { inspectionPlan } from './localVerification';
+import { interactionIntent } from './followupScope';
+import type { Verification } from './incrementalVerification';
 
 export type AcceptanceSnapshot = {
   /** key 包含设计、规则及报告，sourceKey 只描述实际运行产物。 */
@@ -18,6 +20,62 @@ export type AcceptanceSnapshot = {
   scope: AcceptanceScope;
 };
 export type AcceptanceStatus = 'passed' | 'failed' | 'pending';
+const maxRepairs = 2;
+
+/** 当前请求的改动只能由本轮写入证明，旧页面动作通过不能代替实现。 */
+export function needsImplementation(state: Verification) {
+  return (
+    state.writeUnconfirmed || (!state.sourceChanged && interactionIntent(state.text) === 'change')
+  );
+}
+
+/** 交互中间件负责收集证据，补实现、补验和停止统一在此判定。 */
+export function interactionStep(
+  state: Verification,
+  event: 'tools' | 'answer',
+  horizontal: boolean,
+  actionResults = 0,
+) {
+  const stalled = state.sinceInspection >= 8;
+  if (state.repairPending && state.repairRounds >= maxRepairs) return 'finish';
+  if (state.repeatedFailures >= (horizontal ? 2 : 3)) return 'finish';
+  if (state.pendingEdits?.length || state.pendingInspection) return 'continue';
+  if (needsImplementation(state)) {
+    if (event === 'tools' && !stalled && !(state.passed && actionResults)) return 'continue';
+    return state.implementationReminded ? 'finish' : 'implement';
+  }
+  if (state.passed) return 'finish';
+  if (event === 'tools' && !stalled) return 'continue';
+  if (state.awaitingRules) return 'finish';
+  if (
+    state.sourceChanged &&
+    !state.recoveryAttempted &&
+    (state.repairPending || state.verificationOnly)
+  )
+    return 'recover';
+  if (state.supplemented || state.verificationOnly || state.reminders >= 1) return 'finish';
+  return 'verify';
+}
+
+/** 缺少同修订证据时保留待验证；确认的缺陷和缺失证据分别报告。 */
+export function interactionStatus(state: Verification, check?: string): AcceptanceStatus {
+  if (needsImplementation(state)) return 'pending';
+  if (
+    (state.confirmedDefect && !state.passed) ||
+    state.visualConclusion?.startsWith('发现视觉变化')
+  )
+    return 'failed';
+  const motion = !state.motionObserved && /动画|动效|过渡|animation|transition/iu.test(state.text);
+  return state.passed &&
+    !state.outstandingRules.length &&
+    !check &&
+    !motion &&
+    (!state.visualConclusion || state.visualConclusion.startsWith('视觉一致')) &&
+    (!state.visualBaseline || !!state.visualConclusion)
+    ? 'passed'
+    : 'pending';
+}
+
 type Calls = NonNullable<AIMessage['tool_calls']>;
 type Result = { status: AcceptanceStatus; reason: string };
 type Decision =
@@ -222,7 +280,8 @@ export function createAcceptanceController(admission: string) {
   const seen = new Set<string>();
   const issued = new Set<string>();
   function repair(key: string, reason: string): Decision {
-    if (budget.repairs >= 2 || budget.failedKeys.includes(key)) return finish(failed(reason));
+    if (budget.repairs >= maxRepairs || budget.failedKeys.includes(key))
+      return finish(failed(reason));
     budget.repairs++;
     budget.failedKeys.push(key);
     repairing = key;

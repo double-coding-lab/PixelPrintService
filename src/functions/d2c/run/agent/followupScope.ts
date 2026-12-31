@@ -43,6 +43,57 @@ export function localDesignChange(scope: string) {
   );
 }
 
+/** 解释、分析不触发交互补验或强制保存。 */
+function consultation(scope: string) {
+  return /^(?:请帮我|请|帮我)?(?:解释|说明|为什么|如何|怎么|告诉我|请问|介绍|分析)|只(?:讨论|分析|解释)|^(?:what|why|how|explain|describe)\b/iu.test(
+    scope,
+  );
+}
+
+/** 先区分纯核验、明确开发和仅描述操作的请求。修改后再验证仍然需要本轮写入。 */
+export function interactionIntent(text: string) {
+  const scope = followupScopeText(text);
+  if (
+    /(?:不要|无需|不用|先不)(?:再)?(?:修改|改动|改写|改)(?:代码|源码|文件)|^(?:请|帮我|请帮我)?(?:只|仅)(?:做|进行)?(?:验收|验证|检查|测试|复测|确认)|\b(?:verify|check|test) only\b/iu.test(
+      scope,
+    )
+  )
+    return 'verify';
+  const edit =
+    /实现|改|调整|修复|修好|新增|添加|增加|加上|补上|做到|做成|替换|换成|设置为|加粗|增大|减小|\b(?:implement|fix|change|add|update|enable|make|rename)\b/iu.test(
+      scope,
+    );
+  if (
+    !edit &&
+    /^(?:请|帮我|请帮我)?(?:验收|验证|检查|测试|复测|确认)|^(?:verify|test|check)\b/iu.test(scope)
+  )
+    return 'verify';
+  return edit ||
+    /支持|需要|应该|无法|不能|没反应|不生效|不起作用|失效|不工作|(?:点击|轻触|按下|click|tap).{0,40}(?:打开|关闭|弹出|显示|隐藏|弹窗|对话框|面板|dialog|modal)/iu.test(
+      scope,
+    )
+    ? 'change'
+    : 'action';
+}
+
+/** 组件名和引号内的目标文案本身不构成操作要求。混合需求保留真实动作验收。 */
+export function presentationOnly(text: string) {
+  const scope = followupScopeText(text).replace(/「[^」]*」|“[^”]*”|"[^"]*"/gu, '');
+  return (
+    !consultation(scope) &&
+    !/不要改|无需改|不用改|先不改|不要修改|无需修改|不用修改|先不修改|只读|只看|不执行/u.test(
+      scope,
+    ) &&
+    /标题|文案|文字|名称|命名|样式|颜色|字号|字体|字色|间距|背景色|圆角|宽度|高度|title|label|font|color/iu.test(
+      scope,
+    ) &&
+    /改|替换|换成|调整|设置|变成|增大|减小|加粗|修改|update|change|rename/iu.test(scope) &&
+    !/点击|轻触|滑动|拖动|拖拽|滚动|勾选|切换|交互|展开|收起|打开|关闭|弹出|显隐|显示|隐藏|动画|动效|click|tap|toggle|open|close|swipe|scroll/iu.test(
+      scope,
+    )
+  );
+}
+
 /** 局部循环只适用于既有页面；跨模块、后端和整页工作保持完整流程。 */
 export function localInteractionChange(text: string, hasSourceFiles: boolean) {
   const scope = followupScopeText(text);
@@ -50,9 +101,8 @@ export function localInteractionChange(text: string, hasSourceFiles: boolean) {
     hasSourceFiles &&
     scope.length > 0 &&
     scope.length <= 600 &&
-    !/^(?:请|帮我)?(?:解释|说明|为什么|如何|怎么|告诉我|请问|介绍)|只(?:讨论|分析)|^(?:what|why|how|explain|describe)\b/iu.test(
-      scope,
-    ) &&
+    !presentationOnly(text) &&
+    !consultation(scope) &&
     !/(?:整页|全页|全量|(?:整个|所有|全部)(?:的)?(?:页面|界面|模块|组件|项目|功能|交互|布局|设计稿)|重新生成|重做|重构|重建|响应式|适配|架构|状态管理|接口|后端|数据库|登录|支付|权限|路由|跨(?:文件|模块|组件)|多个(?:文件|模块|组件)|(?:新增|创建|生成|开发|搭建|实现).{0,12}(?:页面|网站)|\b(?:all|whole|entire)\s+(?:the\s+)?(?:pages?|modules?|components?|project|layout|interactions?)\b|布局|\b(?:layout|responsive|architecture|backend|database|auth|payment|routing|refactor)\b|cross[- ]|multi[- ])/iu.test(
       scope,
     ) &&

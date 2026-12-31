@@ -181,7 +181,7 @@ async function scenario(
         ? tool('read_file', { path: 'page.tsx', length: 2000, offset: 0 })
         : kind === 'no-actions'
           ? new AIMessage('已经完成')
-          : kind === 'mutated' && calls === 1
+          : (kind === 'mutated' && calls === 1) || (kind === 'guided-result' && calls === 2)
             ? new AIMessage({
                 content: '',
                 tool_calls: [
@@ -678,6 +678,7 @@ test('恢复时核对完整历史，已发出的编辑不会因继续消息遮�
       assert.equal(result._pixelprintIncrementalVerification.pendingInspection, undefined);
       if (!known) {
         assert.equal(result._pixelprintIncrementalVerification.sourceChanged, true);
+        assert.equal(result._pixelprintIncrementalVerification.writeUnconfirmed, true);
         assert.equal(result._pixelprintIncrementalVerification.passed, false);
         assert.match(result.messages[0].text, /结果未确认/);
       }
@@ -845,6 +846,7 @@ test('独立补验超时会取消模型调用且保留未通过结论', async (t
 
 test('追加交互验证通过后，回到原任务并保留合并总结', async () => {
   const f = await scenario('guided-result');
+  assert.equal(f.mutations, 1);
   assert.equal(f.inspections, 2);
   assert.equal(f.calls, 3);
   assert.equal(f.result.output, '已更新图片，并验证了选项切换。');

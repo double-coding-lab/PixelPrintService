@@ -4,6 +4,7 @@ import {
   createAcceptanceController,
   acceptanceState,
   lastChecks,
+  needsImplementation,
   type AcceptanceStatus,
 } from './acceptanceController';
 import { reserveRuleReview, RuleReviewLimit, type ReviewBudget } from './ruleReviewBudget';
@@ -42,8 +43,10 @@ import { localRuleArguments } from './linkedEditBlock';
 import { createFileVersions } from './fileVersions';
 import {
   followupExecutionPrompt,
+  interactionIntent,
   localInteractionChange,
   needsFollowupVisualBaseline,
+  presentationOnly,
 } from './followupScope';
 import { editArgumentDetail, editFileSchema, singleEditFileSchema } from '../editFile';
 import { toolArgumentDetail } from './argumentFeedback';
@@ -256,6 +259,13 @@ export async function runAgent(input: AgentRunInput): Promise<{
   const currentInputId = input.messages.filter(HumanMessage.isInstance).at(-1)?.id;
   const userEditText =
     input.reasoningUserText ?? input.messages.filter(HumanMessage.isInstance).at(-1)?.text ?? '';
+  const presentationEdit =
+    !!program &&
+    input.reasoningContext?.hasSourceFiles === true &&
+    !input.resume &&
+    presentationOnly(userEditText) &&
+    interactionIntent(userEditText) === 'change';
+  let promptedForSave = false;
   const localEditAdmission =
     !input.specialist &&
     !input.resume &&
@@ -2138,7 +2148,12 @@ export async function runAgent(input: AgentRunInput): Promise<{
     preparation = createModelPreparation();
     await guard();
     const followup = incrementalVerification(request.state);
-    if (followup?.passed && followup.guidance.length && !followup.visualCandidate) {
+    if (
+      followup?.passed &&
+      !needsImplementation(followup) &&
+      followup.guidance.length &&
+      !followup.visualCandidate
+    ) {
       request = {
         ...request,
         systemMessage: request.systemMessage.concat(
@@ -2211,6 +2226,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
     await flushBackgroundObservations();
     timing.mark('backgroundMs');
     const interaction = incrementalVerification(request.state);
+    const checkOnly = !!interaction && interactionIntent(interaction.text) === 'verify';
     const controlled = program;
     if (controlled && !budgetRestored) {
       controlled.restore(request.state._pixelprintAcceptance);
@@ -2275,13 +2291,13 @@ export async function runAgent(input: AgentRunInput): Promise<{
       await input.onMessage?.(message);
       return message;
     };
-    const end = async (result: { status: AcceptanceStatus; reason: string }) => {
+    const end = async (result: { status: AcceptanceStatus; reason: string }, saved = true) => {
       await guard();
       archive?.assertHealthy();
       status = result.status;
       const label = { passed: '验收通过', failed: '验收失败', pending: '待验证' }[status];
       const message = new AIMessage({
-        content: '修改已保存。' + label + '。' + result.reason,
+        content: (saved ? '修改已保存。' : '') + label + '。' + result.reason,
         response_metadata: { platformAcceptance: status },
       });
       if (!interaction) {
@@ -2355,7 +2371,8 @@ export async function runAgent(input: AgentRunInput): Promise<{
       !interaction?.pendingEdits &&
       !interaction?.pendingInspection &&
       (checksReady || controlled.active()) &&
-      (!interaction || interaction.awaitingRules) &&
+      (!interaction ||
+        (interaction.awaitingRules && !needsImplementation(interaction) && !checkOnly)) &&
       !backgroundDelegations.hasUnobserved()
     ) {
       if (continuation?.kind === 'review') review = continuation;
@@ -2610,7 +2627,19 @@ export async function runAgent(input: AgentRunInput): Promise<{
         return finish;
       }
     }
-    if (localEditAdmission) {
+    if (checkOnly) {
+      request = {
+        ...request,
+        tools: request.tools.filter(
+          (tool) =>
+            'name' in tool &&
+            ['read_file', 'list_files', 'inspect_preview', 'check_rules'].includes(
+              String(tool.name),
+            ),
+        ),
+        systemMessage: request.systemMessage.concat('\n本轮仅核验已有页面，保留原源码。'),
+      };
+    } else if (localEditAdmission) {
       const capture = input.tools.preview?.latestPassingCapture?.();
       const needsInteraction = localInteractionChange(userEditText, true);
       const selfCheck = mayUseLocalSelfCheck && (await input.tools.localSelfCheckEligible?.());
@@ -2784,11 +2813,13 @@ export async function runAgent(input: AgentRunInput): Promise<{
     const selectedModel: BaseChatModel =
       decision && input.reasoningModels ? input.reasoningModels[decision.effort] : input.model;
     // 已公开的分片无法撤回。交互待验期间，正文和思考都等平台核对，工具事件仍正常展示。
-    const awaitingVerification = interaction && !interaction.passed;
+    const awaitingVerification =
+      interaction && (!interaction.passed || needsImplementation(interaction));
     const streamId =
       accepting ||
       (controlled && controlled.active()) ||
       awaitingVerification ||
+      presentationEdit ||
       (verdict && !verdict.passed)
         ? undefined
         : (textStream?.open() ?? reasoningStream?.open());
@@ -3040,6 +3071,15 @@ export async function runAgent(input: AgentRunInput): Promise<{
       });
     } else if (interaction) {
       const calls = completed.tool_calls ?? [];
+      if (
+        checkOnly &&
+        calls.some(
+          (call) => !request.tools.some((tool) => 'name' in tool && tool.name === call.name),
+        )
+      ) {
+        await closeStreams(true);
+        return new AIMessage('本轮仅验证，未执行超出核验范围的工具。');
+      }
       const checks = calls.filter((call) => call.name === 'inspect_preview');
       const plans = inspectionPlan.array().safeParse(checks.map((call) => call.args));
       const first = plans.success
@@ -3298,6 +3338,28 @@ export async function runAgent(input: AgentRunInput): Promise<{
         if (action.kind === 'execute') return dispatch(action.calls);
         if (action.kind === 'finish') return end(action);
         return guardModelCall(originalRequest, handler, repairAttempts, outputAttempts, 0, action);
+      }
+      // 纯展示修改走普通验收。无变更快照时保留开发工具，避免把模型空答当成交付。
+      if (presentationEdit) {
+        await closeStreams(true);
+        if (promptedForSave || turns >= input.maxTurns)
+          return end(
+            { status: 'pending', reason: '本轮未确认保存源码修改，需求尚未完成。' },
+            false,
+          );
+        promptedForSave = true;
+        return guardModelCall(
+          {
+            ...originalRequest,
+            messages: [
+              ...originalRequest.messages,
+              new HumanMessage(
+                '平台交付核对：尚无本轮源码变更。先核对目标内容，完成要求并保存，再验收受影响页面。',
+              ),
+            ],
+          },
+          handler,
+        );
       }
     }
     /** 收尾前由平台补入真实检查调用；检查结果仍经正常工具配对、租约和持久化。 */
@@ -3738,6 +3800,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
       ...(!input.specialist && input.tools.preview
         ? [
             createIncrementalVerificationMiddleware({
+              canContinue: () => turns < input.maxTurns,
               needsInspection: directInspection
                 ? () => input.tools.preview!.needsInspection()
                 : undefined,
