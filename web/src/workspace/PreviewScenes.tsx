@@ -85,7 +85,23 @@ function loadPresets(key: string): Preset[] {
   });
 }
 
-/** 只保存用户命名的参数组合；未应用的编辑不刷新预览。 */
+/** 粘贴完整链接时仅提取查询参数，不访问链接或复制路径、凭据和片段。 */
+function manualQuery(input: string) {
+  const text = input.trim();
+  if (!/^https?:\/\//i.test(text)) return sceneQuery(text);
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error('请检查链接格式');
+  }
+  if (url.username || url.password || /[\r\n]/.test(text))
+    throw new Error('请输入有效的单行链接，请勿包含登录信息');
+  if (!url.search) throw new Error('链接中没有可用的查询参数');
+  return sceneQuery(url.search);
+}
+
+/** 场景按钮只操作已生效的参数，手填草稿独立保存，直到用户明确应用。 */
 export default function PreviewScenes({
   previewId,
   entryPath,
@@ -103,7 +119,7 @@ export default function PreviewScenes({
   onApply: (query: string) => Promise<void>;
   onDraft?: (instruction: string) => void;
 }) {
-  const [draft, setDraft] = useState(query);
+  const [draft, setDraft] = useState('');
   const [info, setInfo] = useState<PreviewScenesData>();
   const [loadError, setLoadError] = useState(false);
   const [saved, setSaved] = useState<Preset[]>([]);
@@ -136,23 +152,23 @@ export default function PreviewScenes({
   let normalized = '',
     error = '';
   try {
-    normalized = sceneQuery(draft);
+    normalized = manualQuery(draft);
   } catch (e) {
     error = errorMessage(e);
   }
-  const params = new URLSearchParams(normalized);
-  const dirty = normalized !== query;
+  const params = new URLSearchParams(query);
   function edit(value: string) {
     setDraft(value);
     setNotice('');
   }
-  async function apply(value: string) {
+  async function apply(value: string, reset = false) {
     if (running) return;
-    edit(value);
+    setNotice('');
     setName(null);
     setRunning(true);
     try {
       await onApply(value);
+      if (reset) setDraft('');
     } catch (e) {
       setNotice(errorMessage(e));
     } finally {
@@ -237,12 +253,12 @@ export default function PreviewScenes({
                   <button
                     key={value}
                     title={group.key + '=' + value}
-                    disabled={!!error}
+                    disabled={running}
                     aria-pressed={selected}
                     onClick={() => {
                       if (selected) params.delete(group.key);
                       else params.set(group.key, value);
-                      edit(params.toString());
+                      void apply(params.toString());
                     }}
                   >
                     {selected && <span aria-hidden="true">✓ </span>}
@@ -258,17 +274,12 @@ export default function PreviewScenes({
             <h4>交互测试</h4>
             <div className="pp-scene-buttons">
               {info.actions.map((label) => (
-                <button
-                  key={label}
-                  disabled={running || dirty || !!error}
-                  onClick={() => void click(label)}
-                >
+                <button key={label} disabled={running} onClick={() => void click(label)}>
                   <span aria-hidden="true">▷ </span>
                   {label}
                 </button>
               ))}
             </div>
-            {dirty && <p>请先应用参数，再测试页面交互。</p>}
           </section>
         )}
         <details open={expanded ?? !info?.groups.length}>
@@ -287,9 +298,20 @@ export default function PreviewScenes({
             maxLength={2048}
             value={draft}
             onChange={(e) => edit(e.target.value)}
-            placeholder="status=claimed&user=new"
+            placeholder="输入参数或粘贴带参数的链接"
+            disabled={running}
           />
-          <p>仅在预览中切换，不修改源码，不调用模型。请勿填写敏感信息。</p>
+          <p>应用后将替换当前场景参数。仅提取链接中的参数，请勿填写敏感信息。</p>
+          {error && <p role="alert">{error}</p>}
+          {draft.trim() && (
+            <button
+              className="pp-apply"
+              disabled={running || !!error || !normalized || normalized === query}
+              onClick={() => void apply(normalized)}
+            >
+              应用
+            </button>
+          )}
         </details>
         {onDraft && query && (
           <button
@@ -308,16 +330,16 @@ export default function PreviewScenes({
         )}
       </div>
       <footer>
-        {(notice || error) && <p role="status">{error || notice}</p>}
+        {notice && <p role="status">{notice}</p>}
         {name !== null && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!name.trim() || error || !normalized) return;
+              if (!name.trim() || running || !query) return;
               if (saved.some((item) => item.name === name.trim()))
                 return setNotice('场景名称已存在，请更换名称');
               if (saved.length >= 20) return setNotice('最多保存 20 个场景，请先删除旧场景');
-              persist([...saved, { name: name.trim(), query: normalized }]);
+              persist([...saved, { name: name.trim(), query }]);
             }}
           >
             <input
@@ -328,7 +350,7 @@ export default function PreviewScenes({
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <button type="submit" disabled={!name.trim() || !!error || !normalized}>
+            <button type="submit" disabled={!name.trim() || running || !query}>
               保存
             </button>
             <button type="button" onClick={() => setName(null)}>
@@ -337,24 +359,17 @@ export default function PreviewScenes({
           </form>
         )}
         <div>
-          <button disabled={running} onClick={() => apply('')}>
+          <button disabled={running} onClick={() => void apply('', true)}>
             <span aria-hidden="true">↺ </span>恢复默认
           </button>
           <button
-            disabled={!info || !normalized || !!error || name !== null}
+            disabled={!info || !query || running || name !== null}
             onClick={() => {
               setNotice('');
               setName('');
             }}
           >
             保存场景
-          </button>
-          <button
-            className="pp-apply"
-            disabled={running || !!error}
-            onClick={() => apply(normalized)}
-          >
-            应用
           </button>
         </div>
       </footer>

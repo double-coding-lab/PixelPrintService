@@ -93,7 +93,7 @@ test('从惰性初始化参数中识别测试选项，保留默认行为，无�
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const playwright = resolve('preview-browser/node_modules/playwright-core/index.mjs');
 test(
-  '工作台场景组合、真实点击、命名恢复及参数重置不重新构建',
+  '工作台场景按钮即时生效，手填参数和链接独立应用，切换和恢复不导航',
   {
     skip:
       process.env.PIXELPRINT_BROWSER_TESTS !== '1' ||
@@ -197,10 +197,21 @@ test(
     await button('新用户').waitFor();
     assert.equal(loads, 1);
     assert.equal(await button('场景测试').getAttribute('aria-expanded'), 'true');
+    const input = page.getByLabel('自定义 URL 参数');
+    await page.locator('.pp-scenes summary').click();
+    assert.equal(await button('应用').count(), 0);
     await button('新用户').click();
-    await button('已领取').click();
+    await frame.getByText('?user=new', { exact: true }).waitFor();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await button('应用').count(), 0);
+    await button('老用户').click();
+    await frame.getByText('?user=old', { exact: true }).waitFor();
+    await button('老用户').click();
     await frame.getByText('默认').waitFor();
-    await button('应用').click();
+    await button('新用户').click();
+    await input.fill('count=3');
+    await button('已领取').click();
+    assert.equal(await input.inputValue(), 'count=3');
     await frame.getByText('?user=new&status=claimed').waitFor();
     await button('活动规则').click();
     await frame.getByText('已打开').waitFor();
@@ -217,9 +228,22 @@ test(
     await button('新客已领取').click();
     await frame.getByText('?user=new&status=claimed').waitFor();
     await page.locator('.pp-scenes summary').click();
-    await page.locator('.pp-scenes textarea').fill('count=3');
+    assert.equal(await input.inputValue(), '');
+    await input.fill('count=3');
+    assert.equal(await frame.locator('output').textContent(), '?user=new&status=claimed');
     await button('应用').click();
-    await frame.getByText('?count=3').waitFor();
+    await frame.getByText('?count=3', { exact: true }).waitFor();
+    await input.fill('https://example.test/path?token=bad');
+    assert.ok(await button('应用').isDisabled());
+    await button('待领取').click();
+    await frame.getByText('?count=3&status=available', { exact: true }).waitFor();
+    assert.equal(await input.inputValue(), 'https://example.test/path?token=bad');
+    await input.fill('https://example.test/path?city=上海&tag=1&tag=2#section');
+    await button('应用').click();
+    await frame.getByText('?city=%E4%B8%8A%E6%B5%B7&tag=1&tag=2', { exact: true }).waitFor();
+    // iframe 先渲染，工作台收到场景回执后才会更新选中项。
+    await page.getByRole('button', { name: '待领取', exact: true, pressed: false }).waitFor();
+    assert.equal(page.url(), origin + '/');
     for (const width of [920, 650, 460, 360]) {
       await page.setViewportSize({ width, height: 850 });
       const versions = page

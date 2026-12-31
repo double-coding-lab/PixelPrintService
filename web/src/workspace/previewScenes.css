@@ -138,6 +138,9 @@
   font-size: 12px;
   margin: 5px 0 12px;
 }
+.pp-scenes p[role='alert'] {
+  color: #c53636;
+}
 .pp-scenes .pp-to-chat,
 .pp-scenes footer > div button:first-child {
   border-color: transparent;
@@ -155,7 +158,8 @@
 .pp-scenes footer > div button:first-child {
   margin-right: auto;
 }
-.pp-scenes footer .pp-apply {
+.pp-scenes details .pp-apply {
+  width: 100%;
   background: #1856eb;
   color: #fff;
   border-color: #1856eb;
@@ -207,9 +211,6 @@
   }
   .pp-scenes footer > div button:first-child {
     margin: 0;
-  }
-  .pp-scenes footer .pp-apply {
-    grid-column: 1/-1;
   }
   .pp-scenes-body section {
     margin-bottom: 14px;
