@@ -1,0 +1,52 @@
+.Knowledge/.last-sync.json
+  s_b9e70f6e003157::t_0df8f1635f44f4 2
+  s_b9e70f6e003157::t_768ab867b527c5 3
+src/functions/d2c/run/agent/agent.ts
+  s_b9e70f6e003157::t_b78fc3bd6b663d 3074-3082
+  s_b9e70f6e003157::t_e05bb1f8dfe5c9 262-268
+  s_b9e70f6e003157::t_3e0d095dae2c9f 46,49
+  s_b9e70f6e003157::t_8d185de3430932 2294,2300
+  s_b9e70f6e003157::t_0a4aa91f66f7ee 3342-3363
+  s_b9e70f6e003157::t_d91feca8031cc9 2229
+  s_b9e70f6e003157::t_a6b4d01c7800c9 7
+  s_b9e70f6e003157::t_e7a7ac172d50ea 2374-2375
+  s_b9e70f6e003157::t_ac2a29018420d0 2816-2817,2822
+  s_b9e70f6e003157::t_edd5d14e881486 3803
+  s_b9e70f6e003157::t_cb830f0c17d0f9 2151-2156
+  s_b9e70f6e003157::t_e83c67facb12d0 2630-2642
+.Knowledge/topics/deep-agents-execution.md
+  s_b9e70f6e003157::t_3d82e19b859255 3
+  s_b9e70f6e003157::t_b923626566aa70 208-210
+.Knowledge/matchers/m-deep-agents-execution.json
+  s_b9e70f6e003157::t_f33e12e9752374 104-106
+.Knowledge/stock-docs/deep-agents-execution.md
+  s_b9e70f6e003157::t_c9baedae29125e 137
+test/incrementalInteraction.test.ts
+  s_b9e70f6e003157::t_cafb6c1b190c1a 681
+  s_b9e70f6e003157::t_aefceac6ed96e0 849
+  s_b9e70f6e003157::t_2a8677739007fa 184
+test/interactionImplementation.test.ts
+  s_b9e70f6e003157::t_d77c9714bfddc8 1
+src/functions/d2c/run/agent/acceptanceController.ts
+  s_b9e70f6e003157::t_82428ac72dd913 11-12,23-78,283-284
+src/functions/d2c/run/agent/followupScope.ts
+  s_b9e70f6e003157::t_3a1b09fe747b51 46-96,104-105
+src/functions/d2c/run/agent/incrementalVerification.ts
+  s_b9e70f6e003157::t_faba4137f0f851 18,29,181-182,202,220,460-467,480-481,523,528-529,548,558,576-608,652-653,691-692,980-981,1041,1109-1119,1155,1169-1173,1175,1214-1217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "a467ad2407d022de1f150e37054304d5e4ef067d",
+  "prompts": {},
+  "sessions": {
+    "s_b9e70f6e003157": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3aa585db-9e22-4171-a846-cf4d2c1cbb71",
+        "model": "headless"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
