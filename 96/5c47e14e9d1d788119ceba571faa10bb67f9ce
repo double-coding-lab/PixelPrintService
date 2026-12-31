@@ -1,0 +1,25 @@
+.Knowledge/.last-sync.json
+  s_cf05011a651109::t_21cf87821bf568 2-3
+test/previewScenes.test.ts
+  s_cf05011a651109::t_3157540c29f132 96,200-202,204-209,211-214,231-241,243-246
+web/src/workspace/PreviewScenes.tsx
+  s_cf05011a651109::t_36f0a6e13fe07b 88-104,122,155,159,164,166,171,256,261,277,301-302,304-314,333,338,342,353,362,366
+web/src/workspace/previewScenes.css
+  s_cf05011a651109::t_e075c045eac33c 141-143,161-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "965c47e14e9d1d788119ceba571faa10bb67f9ce",
+  "prompts": {},
+  "sessions": {
+    "s_cf05011a651109": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2436d-5ec0-7ba1-8668-6f0e8e86f2fd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Lands-1203 <61341868+Lands-1203@users.noreply.github.com>"
+    }
+  }
+}
