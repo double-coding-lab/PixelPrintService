@@ -17,6 +17,7 @@ export type SessionPreviewSummary = {
 export type SessionPreviewState = {
   current: SessionPreviewSummary | null;
   lastReady: SessionPreviewSummary | null;
+  restorePreviewId?: string;
   entries: string[];
   fileRevision: number;
 };

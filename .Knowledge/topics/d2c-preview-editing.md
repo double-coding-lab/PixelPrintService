@@ -1,6 +1,6 @@
 ---
 id: d2c-preview-editing
-revision: 70
+revision: 71
 summary: "本地Vite预览、缓存、截图、元素审查和在线编辑"
 primary: module
 confidence: inferred
@@ -44,6 +44,7 @@ sourceDoc: .Knowledge/stock-docs/d2c-preview-editing.md
 
 ## 缓存、等待文件与在线编辑
 
+- 仓库会话导入的 H5 页面沿用本地模板。文件内容回到已成功编译的输入时，直接复用匹配的页面。当前构建失败且有历史成功记录时，在同一会话、入口和构建环境内，按最近一次匹配的文件修订选择成功批次。恢复时复查会话权限，缓存缺失则按该批次的冻结输入重建，保留当前源码和构建错误。
 - 通用会话缓存位于 `.runtime/previews`，默认按最后使用时间约 30 天及 2 GiB 容量清理。命中需通过批次完整性校验；本机缓存缺失需按快照重建，多实例需考虑请求与缓存所在机器。
 - 已成功的会话预览在本机缓存缺失时按原快照重建。同一缓存键合并并发请求，输入准备或编译超时自动补试一次。首次限时 120 秒，补试最多 30 秒且受启动后 155 秒剩余预算限制。服务关闭、清理失败、源码错误以及对失败状态的显式恢复均不追加补试。
 - 补试期间保留已有画面，记录 PREVIEW_REBUILD_RETRY 和阶段耗时。最终失败记录 PREVIEW_REBUILD_FAILED，保留 30 秒冷却和手动刷新入口，数据库成功记录保持不变。回归见 test/previewLocalRecovery.test.ts。

@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "schema": "flow2spec.matcher.v1",
   "includeAny": [
+    "复用已编译页面",
+    "恢复上次成功预览",
     "截图资源就绪",
     "验收截图",
     "交互证据复用",

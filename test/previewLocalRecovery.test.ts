@@ -1,6 +1,8 @@
 import './helpers/projectFixture';
 import { PUBLIC_TEAM_ID } from '../src/shared/publicTeam';
 import assert from 'node:assert/strict';
+import Fastify from 'fastify';
+import previewRoutes from '../src/functions/d2c/preview';
 import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -135,6 +137,64 @@ test('共享仓库只编译一次，按成员签发预览链接并在访问撤�
   await assert.rejects(api.ticket('employee-b', previewId), { reason: 'WORKSPACE_NOT_FOUND' });
   await read(first);
   assert.equal(f.calls.length, 1);
+});
+
+test('仓库会话按最近使用的成功批次恢复预览，复用缓存并保留失败修订', async (t) => {
+  const f = await fixture(t);
+  const origin = f.instance('origin');
+  const local = f.instance('local');
+  const member = f.tables.D2cSession[0].createdUserId;
+  f.save('first');
+  const first = (await origin.createSession(member, f.id, entry)).current!;
+  await origin.work(signal());
+  f.save('second');
+  await origin.createSession(member, f.id, entry);
+  await origin.work(signal());
+  f.save('first');
+  assert.equal(
+    (await origin.createSession(member, f.id, entry)).current?.previewId,
+    first.previewId,
+  );
+  assert.equal(f.calls.length, 2);
+  f.save('broken');
+  const broken = (await origin.createSession(member, f.id, entry)).current!;
+  f.failures.add('origin');
+  await origin.work(signal());
+  const cold = await local.existingSession(member, f.id, entry);
+  assert.equal(cold.restorePreviewId, first.previewId);
+  assert.equal(cold.lastReady, null);
+  assert.equal(cold.current?.status, 'failed');
+  const db = JSON.stringify(f.tables.D2cPreview);
+  const app = Fastify();
+  let actor = member;
+  app.decorateRequest('getUser', async () => ({
+    userId: actor,
+    id: actor,
+    name: actor,
+    cname: actor,
+  }));
+  await app.register(previewRoutes, { service: async () => local });
+  t.after(() => app.close());
+  const restore = (previewId: string) =>
+    app.inject({ method: 'POST', url: `/previews/${previewId}/restore`, payload: {} });
+  actor = 'outsider';
+  assert.equal((await restore(first.previewId)).statusCode, 404);
+  actor = member;
+  assert.equal((await restore(broken.previewId)).statusCode, 409);
+  assert.equal(f.calls.length, 3);
+  assert.equal((await restore(first.previewId)).statusCode, 202);
+  assert.equal((await published(local, member, first.previewId)).status, 'ready');
+  const warm = await restore(first.previewId);
+  assert.equal(warm.statusCode, 200);
+  assert.equal(warm.json().data.previewId, first.previewId);
+  assert.deepEqual(
+    f.calls.filter((call) => call.name === 'local').map((call) => call.files[0].content.toString()),
+    ['first'],
+  );
+  const restored = await local.existingSession(member, f.id, entry);
+  assert.equal(restored.lastReady?.previewId, first.previewId);
+  assert.deepEqual(restored.current, cold.current);
+  assert.equal(JSON.stringify(f.tables.D2cPreview), db);
 });
 
 test('queued -> DB ready/local miss is read-only and explicit same-preview recovery coalesces', async (t) => {
