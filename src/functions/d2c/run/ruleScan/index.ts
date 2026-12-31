@@ -35,6 +35,23 @@ export type NativeRuleScanResult = {
   deterministicRules: string[];
   unsupportedRules: string[];
   fingerprint: string;
+  textProof?: { hashes: string[]; binding: string };
+  /** 仅供当前检查在内存中核对已保存报告，不能由补交 JSON 指定。 */
+  prior?: {
+    scan: NativeRuleScanResult;
+    digest: string;
+    invalidated: Set<string>;
+    method: 'v1' | 'v2' | 'textProof' | 'sameFingerprint';
+  };
+  reuseFailure?:
+    | 'origin_missing'
+    | 'unsupported_rules'
+    | 'text_node_unverified'
+    | 'invalid_report'
+    | 'invalid_fingerprint'
+    | 'invalid_text_proof'
+    | 'text_outside_edit'
+    | 'legacy_fingerprint_mismatch';
 };
 
 /** Serialize object keys canonically while preserving semantically significant array order. */
@@ -92,6 +109,7 @@ export function scanDesignRules(input: {
   block: string;
   cacheKey: string;
   generatedAt: string;
+  localReport?: { content: string; fingerprint: string };
 }): NativeRuleScanResult {
   if (input.target !== 'h5' && input.target !== 'rn')
     throw new Error('RULE_SCAN_UNSUPPORTED_TARGET');
@@ -521,29 +539,83 @@ export function scanDesignRules(input: {
         .sort(compare),
     },
   };
-  const fingerprint = sha(
-    stable({
-      revision: nativeRuleScanRevision,
-      target,
-      rootNodeId: input.rootNodeId,
-      block: input.block,
-      cacheKey: input.cacheKey,
-      config,
-      ruleSources: sources,
-      design: root.node,
-      facts: scoped.map((f) => ({
-        ...context(f),
-        hidden: f.hidden,
-        bakedBy: f.bakedBy,
-        duplicate: f.duplicate,
-      })),
-      hits,
-      pending,
-      constraints,
-      deferredChecks,
-      deterministicRules,
-      unsupportedRules,
-    }),
+  const inputs = {
+    revision: nativeRuleScanRevision,
+    target: input.target,
+    rootNodeId: input.rootNodeId,
+    block: input.block,
+    cacheKey: input.cacheKey,
+    config,
+    ruleSources: sources,
+    design: root.node,
+    facts: scoped.map((f) => ({
+      ...context(f),
+      hidden: f.hidden,
+      bakedBy: f.bakedBy,
+      duplicate: f.duplicate,
+    })),
+    hits,
+    pending,
+    constraints,
+    deferredChecks,
+    deterministicRules,
+    unsupportedRules,
+  };
+  const fingerprint = sha(stable(inputs));
+  const result: NativeRuleScanResult = {
+    report,
+    pending,
+    deterministicRules,
+    unsupportedRules,
+    fingerprint,
+  };
+  const local = input.localReport;
+  if (!local || unsupportedRules.length || local.fingerprint === fingerprint) return result;
+  const old = local.fingerprint;
+  const digest = sha(local.content);
+  const invalidated = new Set<string>();
+  const priorScan = { ...result, fingerprint: old };
+  const legacyHits = hits.map((hit) =>
+    hit.rule === 'R16'
+      ? {
+          ...hit,
+          trigger: 'non-image container contains TEXT; do not flatten',
+          expected: '含 TEXT 的非 img/bg 容器不得整体切图；按前缀展开文字与交互。',
+        }
+      : hit,
   );
-  return { report, pending, deterministicRules, unsupportedRules, fingerprint };
+  const legacyPending = pending.map((item) =>
+    item.rule === 'R11'
+      ? {
+          ...item,
+          reason:
+            'Composite geometry requires semantic judgment of CSS/RN expressibility and safe slicing.',
+        }
+      : item,
+  );
+  const v1 = { ...inputs, revision: 'native-rules-v1', hits: legacyHits, pending: legacyPending };
+  if (old !== sha(stable(v1))) return result;
+
+  // v2 新增装饰字合图判断。含可见文字的 R11 子树无法用旧语义证明，
+  // 无文字且几何、规则原文均已精确重验的判断可以保留。
+  const withText = new Set<string>();
+  for (const f of scoped) {
+    if (f.hidden || f.node.type !== 'TEXT') continue;
+    for (
+      let parent: Fact | undefined = f;
+      parent && !withText.has(parent.node.id);
+      parent = parent.parent
+    )
+      withText.add(parent.node.id);
+  }
+  for (const item of pending)
+    if (item.rule === 'R11' && item.nodeIds.some((id) => withText.has(id)))
+      for (const id of item.nodeIds) invalidated.add(JSON.stringify([item.rule, id]));
+  result.prior = {
+    scan: { ...priorScan, report: { ...report, hits: legacyHits }, pending: legacyPending },
+    digest,
+    invalidated,
+    method: 'v1',
+  };
+  return result;
 }

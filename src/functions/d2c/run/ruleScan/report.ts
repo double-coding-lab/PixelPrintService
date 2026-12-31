@@ -1,5 +1,6 @@
 import type { NativeRuleScanResult } from './index';
 import { ScanReportError } from '../agent/scanReport';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 type Review = {
@@ -78,11 +79,56 @@ export function assertNativeScanInput(scan: NativeRuleScanResult, content: strin
     );
 }
 
+/** 旧结论须绑定稳定文件的原始字节，并完整通过旧输入的逐项核验。 */
+function inspectPrior(scan: NativeRuleScanResult, previous: string) {
+  const prior = scan.prior;
+  if (!prior || createHash('sha256').update(previous).digest('hex') !== prior.digest)
+    return { reason: 'report_bytes_changed' };
+  const check = inspectNativeScan(prior.scan, previous);
+  return check.reason ? { reason: 'prior_' + check.reason } : { prior };
+}
+
+/** 供扫描补交使用，不能以同一指纹代替原报告的完整校验。 */
+export function verifiedPrior(scan: NativeRuleScanResult, previous: string) {
+  return inspectPrior(scan, previous).prior;
+}
+
+/** 迁移和诊断共用一次旧报告校验，失败不生成候选文件。 */
+export function migrateNativeReport(scan: NativeRuleScanResult, previous: string) {
+  const { prior, reason } = inspectPrior(scan, previous);
+  if (!prior) return { reason };
+  return { candidate: assembleReport(scan, undefined, previous, prior) };
+}
+
 /** 保留程序确定性命中，只接纳疑难范围内的模型补充；固定报告头和输入指纹由程序提供。 */
 export function nativeScanReport(
   scan: NativeRuleScanResult,
   content?: string,
   previous?: string,
+): string {
+  if (!previous) return assembleReport(scan, content);
+  const checked = scan.prior && inspectPrior(scan, previous);
+  if (checked?.prior) return assembleReport(scan, content, previous, checked.prior);
+  // 同指纹的部分报告可在原始字节上继续补交，仍按本次编辑剔除失效判断。
+  const partial =
+    scan.prior?.method === 'sameFingerprint' &&
+    (checked?.reason === 'prior_pending_review' || checked?.reason === 'prior_review_hit_missing');
+  if (!content && !partial && (scan.prior || scan.reuseFailure)) return assembleReport(scan);
+  try {
+    if (!canonicalReport(scan, previous, JSON.parse(previous))) previous = undefined;
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof ScanReportError)) throw error;
+    previous = undefined;
+  }
+  return assembleReport(scan, content, previous, partial ? scan.prior : undefined);
+}
+
+/** 已验证的历史判断按影响范围剔除，新增判断仍按当前扫描授权核对。 */
+function assembleReport(
+  scan: NativeRuleScanResult,
+  content?: string,
+  previous?: string,
+  prior?: NativeRuleScanResult['prior'],
 ): string {
   if (content) assertNativeScanInput(scan, content);
   const allowed = candidates(scan);
@@ -102,15 +148,19 @@ export function nativeScanReport(
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
     throw new ScanReportError('SCAN_REPORT_INVALID', '扫描补充必须是报告对象。');
   const compatible = before?.nativeScan?.fingerprint === scan.fingerprint;
+  const retained = (item: { rule: string; nodeId: string }) =>
+    !prior?.invalidated.has(JSON.stringify([item.rule, item.nodeId]));
   const reviewMap = new Map<string, Review>();
   for (const item of [
-    ...reviews(compatible ? before.nativeReview : [], allowed),
+    ...reviews(compatible || prior ? before.nativeReview : [], allowed).filter(retained),
     ...reviews(incoming.nativeReview, allowed),
   ])
     reviewMap.set(JSON.stringify([item.rule, item.nodeId]), item);
   const hits = new Map<string, NativeRuleScanResult['report']['hits'][number]>();
   for (const hit of [
-    ...(compatible && Array.isArray(before.hits) ? before.hits : []),
+    ...((compatible || prior) && Array.isArray(before.hits)
+      ? before.hits.filter((hit: any) => hit && retained(hit))
+      : []),
     ...(Array.isArray(incoming.hits) ? incoming.hits : []),
   ]) {
     if (!hit || typeof hit !== 'object' || !allowedHits.has(JSON.stringify([hit.rule, hit.nodeId])))
@@ -152,6 +202,7 @@ export function nativeScanReport(
     hits: [...hits.values()],
     nativeScan: {
       fingerprint: scan.fingerprint,
+      textProof: scan.textProof,
       pending: scan.pending,
       deterministicRules: scan.deterministicRules,
       unsupportedRules: scan.unsupportedRules,
@@ -160,13 +211,31 @@ export function nativeScanReport(
   });
 }
 
+/** 按当前授权重建整份报告，校验根、规则、程序命中和判断范围，允许未完成的分批补交。 */
+function canonicalReport(scan: NativeRuleScanResult, content: string, report: Record<string, any>) {
+  if (
+    report?.nativeScan?.fingerprint !== scan.fingerprint ||
+    typeof report.generated_at !== 'string' ||
+    !report.generated_at.trim()
+  )
+    return false;
+  const canonical = JSON.parse(assembleReport(scan, undefined, content));
+  if (report.nativeScan.textProof === undefined) delete canonical.nativeScan.textProof;
+  return isDeepStrictEqual(report, canonical);
+}
+
 /** 零命中也须明确说明；结构正确及complete=true不能代替疑难项实际交接。 */
-export function nativeScanProblems(scan: NativeRuleScanResult, content: string): string[] {
+export function inspectNativeScan(scan: NativeRuleScanResult, content: string) {
+  const invalid = (reason: string, problem: string) => ({
+    reason,
+    problems: [problem],
+    remainingCount: null,
+  });
   let report;
   try {
     report = JSON.parse(content);
   } catch {
-    return ['原生扫描报告不是合法JSON'];
+    return invalid('invalid_report', '原生扫描报告不是合法JSON');
   }
   if (
     !report ||
@@ -174,9 +243,9 @@ export function nativeScanProblems(scan: NativeRuleScanResult, content: string):
     !Array.isArray(report.hits) ||
     report.hits.some((hit: unknown) => !hit || typeof hit !== 'object')
   )
-    return ['原生扫描报告缺少有效hits数组'];
+    return invalid('invalid_hits', '原生扫描报告缺少有效hits数组');
   if (report?.nativeScan?.fingerprint !== scan.fingerprint)
-    return ['程序扫描输入指纹不一致，需重新取得当前扫描结果'];
+    return invalid('fingerprint_mismatch', '程序扫描输入指纹不一致，需重新取得当前扫描结果');
   const decisions = new Map(
     reviews(report.nativeReview, candidates(scan)).map((item) => [
       JSON.stringify([item.rule, item.nodeId]),
@@ -184,15 +253,21 @@ export function nativeScanProblems(scan: NativeRuleScanResult, content: string):
     ]),
   );
   const problems: string[] = [];
+  let remainingCount = 0;
+  let reason = '';
   for (const expected of scan.report.hits) {
     if (!report.hits.some((hit: unknown) => isDeepStrictEqual(hit, expected)))
       problems.push(`程序命中缺失或改变：${expected.rule} ${expected.nodeId}`);
   }
+  if (problems.length) reason = 'hit_mismatch';
   for (const item of scan.pending)
     for (const id of item.nodeIds) {
       const review = decisions.get(JSON.stringify([item.rule, id]));
-      if (!review) problems.push(`疑难项未完成：${item.rule} ${id}，请补nativeReview判断和理由`);
-      else if (
+      if (!review) {
+        remainingCount++;
+        reason ||= 'pending_review';
+        problems.push(`疑难项未完成：${item.rule} ${id}，请补nativeReview判断和理由`);
+      } else if (
         review.decision === 'hit' &&
         !report.hits.some(
           (hit: { rule: string; nodeId: string }) =>
@@ -201,10 +276,38 @@ export function nativeScanProblems(scan: NativeRuleScanResult, content: string):
               (scan.unsupportedRules.includes(item.rule) &&
                 hitCandidates(scan).has(JSON.stringify([hit.rule, hit.nodeId])))),
         )
-      )
+      ) {
+        remainingCount++;
+        reason ||= 'review_hit_missing';
         problems.push(`疑难项缺少实际命中：${item.rule} ${id}`);
+      }
     }
-  return problems;
+  // 检查报告头、范围、规则集合、约束、判断与额外命中，不能只凭一个相同指纹放行。
+  if (!problems.length) {
+    try {
+      const hitCandidatesForReport = hitCandidates(scan);
+      if (
+        !canonicalReport(scan, content, report) ||
+        report.hits.some((hit: { rule: string; nodeId: string }) => {
+          if (!hitCandidatesForReport.has(JSON.stringify([hit.rule, hit.nodeId]))) return false;
+          const id = scan.unsupportedRules.includes(hit.rule)
+            ? scan.pending.find((item) => item.rule === hit.rule)?.nodeIds[0]
+            : hit.nodeId;
+          return decisions.get(JSON.stringify([hit.rule, id]))?.decision !== 'hit';
+        })
+      )
+        problems.push('原生扫描报告来源、规则覆盖或判断与当前范围不一致');
+    } catch (error) {
+      if (!(error instanceof ScanReportError)) throw error;
+      problems.push(error.detail);
+    }
+  }
+  return { problems, remainingCount, reason: reason || (problems.length ? 'report_mismatch' : '') };
+}
+
+/** 兼容既有交付检查，结构化原因留给规则检查回执。 */
+export function nativeScanProblems(scan: NativeRuleScanResult, content: string): string[] {
+  return inspectNativeScan(scan, content).problems;
 }
 
 /** 仅返回尚未交接的疑难项；完整报告留在文件中，不为查询进度重复传输程序命中。 */

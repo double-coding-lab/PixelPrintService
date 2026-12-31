@@ -1250,6 +1250,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
           });
         }
         if (role === 'rule_scan' && input.tools.scanRules) {
+          let remaining = 0;
           for (const path of writePaths) {
             await guard();
             let scan: NativeRuleScanResult;
@@ -1286,7 +1287,9 @@ export async function runAgent(input: AgentRunInput): Promise<{
               saved.add(path);
               await progress?.wrote(path);
             }
-            const complete = nativeScanProblems(scan, content).length === 0;
+            const view = nativeScanPending(scan, content, 0, 1);
+            remaining += view.remaining;
+            const complete = view.complete;
             if (complete) partialFiles.delete(path);
             else partialFiles.add(path);
             await progress?.markScanFile(path, complete);
@@ -1294,7 +1297,7 @@ export async function runAgent(input: AgentRunInput): Promise<{
           await publish('message', undefined, {
             message: {
               role: 'assistant',
-              text: `程序扫描已保存${[...nativeScans.values()].reduce((sum, item) => sum + item.report.hits.length, 0)}条命中，${[...nativeScans.values()].reduce((sum, item) => sum + item.pending.reduce((count, pending) => count + pending.nodeIds.length, 0), 0)}项待模型判断；代码生成后仍需执行规则校验。`,
+              text: `程序扫描已保存${[...nativeScans.values()].reduce((sum, item) => sum + item.report.hits.length, 0)}条命中，${remaining}项待模型判断；代码生成后仍需执行规则校验。`,
             },
           });
           if (!(await inspectDelivery()).problems.length) {

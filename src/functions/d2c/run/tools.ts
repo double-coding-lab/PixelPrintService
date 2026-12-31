@@ -64,7 +64,7 @@ import {
 import { watchControl } from './runControl';
 import type { GenerationTools, SliceDesign } from './types';
 import { nativeRuleScanRevision, type NativeRuleScanResult } from './ruleScan/index';
-import { nativeScanProblems } from './ruleScan/report';
+import { migrateNativeReport, nativeScanProblems } from './ruleScan/report';
 import { blockRuleRoot, invalidBlockScope } from './ruleScan/blockScope';
 import { englishSliceName, validateSliceNames } from './sliceNames';
 import {
@@ -258,12 +258,29 @@ export async function createGenerationTools(input: {
   let writtenBlock: string | null | undefined;
   const ruleWritePaths = new Set<string>();
   let requiresRules = false;
+  // 与局部自证独立。即使能复核历史设计判断，仍要对本次源码执行真实规则脚本。
+  const verifiedSources = new Set<string>();
+  let designInputsChanged = false;
+  // 单轮只缓存最近一次同输入的设计计算。报告完整性、源码脚本和浏览器验收始终独立执行。
+  let lastDesignScan: { key: string; scan: NativeRuleScanResult } | undefined;
+  const digestText = (value: string) => createHash('sha256').update(value).digest('hex');
+  /** 只有本次恢复的稳定文件可用于跨指纹复核，不认领模型临时补写的报告。 */
+  function savedText(file: string, text: string, kind: 'source' | 'internal') {
+    const matches = input.savedFiles?.filter((item) => item.path === file);
+    return (
+      matches?.length === 1 &&
+      matches[0].kind === kind &&
+      matches[0].sha256 === synced.get(file) &&
+      matches[0].sha256 === digestText(text)
+    );
+  }
   const originalDesign = designs.current()?.figmaUrl;
   const originalAssetUrls = JSON.stringify(input.assetUrls?.() ?? {});
+  // export default 后的 JSX 属性属于页面实现，依赖只取模块声明或加载调用。
   const fixedReferences = (content: string) =>
     [
       ...content.matchAll(
-        /(?:data-node-id|nodeId)\s*[:=]\s*\{?\s*["'`][^"'`]+["'`]|\b(?:import|export)\b[^\n;"']*["'][^"'\n]+["']|\burl\(\s*[^)]+\)|https?:\/\/[^\s"'\x60)]+/g,
+        /(?:data-node-id|nodeId)\s*[:=]\s*\{?\s*["'`][^"'`]+["'`]|\b(?:import|require|export(?!\s+default\b))\b[^\n;"']*["'][^"'\n]+["']|\burl\(\s*[^)]+\)|https?:\/\/[^\s"'\x60)]+/g,
       ),
     ]
       .map((match) => match[0].replace(/\s+/g, ''))
@@ -988,6 +1005,47 @@ export async function createGenerationTools(input: {
     await networkIssue();
     return { output: input.redact(stdout), code };
   }
+  /** 只从本轮恢复的同一页面读取旧设计证据。目录、资源、缓存或报告变化都交回原检查。 */
+  async function localDesignReport(file: string, rootFile: string, rootText: string) {
+    const page = path.posix.dirname(file);
+    if (
+      !input.trackLocalEditEvidence ||
+      designInputsChanged ||
+      !ruleWritePaths.size ||
+      !/^(?:src\/)?pages\/[^/]+$/.test(page) ||
+      !originalDesign ||
+      designs.current()?.figmaUrl !== originalDesign ||
+      originalAssetUrls !== JSON.stringify(input.assetUrls?.() ?? {}) ||
+      !savedText(rootFile, rootText, 'internal') ||
+      !synced.has(file) ||
+      [...ruleWritePaths].some(
+        (name) => path.posix.dirname(name) !== page || !verifiedSources.has(name),
+      ) ||
+      [...synced.keys()].some(
+        (name) => name.startsWith(page + '/blocks/') && name.endsWith('/rule-hits.json'),
+      ) ||
+      (await input.pendingGuidance?.())
+    )
+      return;
+    const read = async (name: string) =>
+      fs.readFile(await resolveWorkspacePath(restored.workspace, name), 'utf8');
+    for (const name of ruleWritePaths) {
+      if (digestText(await read(name)) !== synced.get(name)) return;
+    }
+    const content = await read(file);
+    if (!savedText(file, content, 'source')) return;
+    try {
+      const meta = JSON.parse(content)?.nativeScan;
+      if (
+        meta?.textProof === undefined &&
+        typeof meta?.fingerprint === 'string' &&
+        /^[a-f0-9]{64}$/.test(meta.fingerprint)
+      )
+        return { content, fingerprint: meta.fingerprint };
+    } catch {
+      /* 报告损坏时保留原检查的诊断。 */
+    }
+  }
   /** 只计算当前恢复副本的规则命中；不运行脚本、不联网、不保存报告或推进 mutation。 */
   async function scanRules(relative: string, nodeId?: string): Promise<NativeRuleScanResult> {
     /** 计算与读取前后均复查；取消和租约失效不能被可纠正的缓存错误掩盖。 */
@@ -1027,16 +1085,14 @@ export async function createGenerationTools(input: {
           },
         );
       let cache: unknown;
+      const rootFile = `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`;
+      let rootText: string;
       try {
-        cache = JSON.parse(
-          await fs.readFile(
-            await resolveWorkspacePath(
-              restored.workspace,
-              `.d2c-cache/${fileKey}/nodes/${defaultNode.replace(':', '_')}.json`,
-            ),
-            'utf8',
-          ),
+        rootText = await fs.readFile(
+          await resolveWorkspacePath(restored.workspace, rootFile),
+          'utf8',
         );
+        cache = JSON.parse(rootText);
       } catch (error) {
         if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
           throw error;
@@ -1077,10 +1133,32 @@ export async function createGenerationTools(input: {
         );
       }
       await check();
+      const scanRoot = nodeId ?? defaultNode;
+      const localReport =
+        scanRoot === defaultNode
+          ? await localDesignReport(normalized, rootFile, rootText)
+          : undefined;
       const { scanDesignRules } = await import('./ruleScan/index');
-      return await scanDesignRules({
+      const scanKey =
+        input.trackLocalEditEvidence && scanRoot === defaultNode
+          ? digestText(
+              JSON.stringify([
+                normalized,
+                scanRoot,
+                input.target,
+                fileKey,
+                digestText(rootText),
+                config,
+                ruleSources,
+                localReport && digestText(localReport.content),
+              ]),
+            )
+          : undefined;
+      if (scanKey && lastDesignScan?.key === scanKey) return lastDesignScan.scan;
+      const scan = scanDesignRules({
         cache,
-        rootNodeId: nodeId ?? defaultNode,
+        rootNodeId: scanRoot,
+        localReport,
         target: input.target,
         config: config as Record<string, unknown>,
         ruleSources,
@@ -1088,6 +1166,8 @@ export async function createGenerationTools(input: {
         cacheKey: fileKey,
         generatedAt: new Date().toISOString(),
       });
+      if (scanKey) lastDesignScan = { key: scanKey, scan };
+      return scan;
     } catch (error) {
       if (
         error instanceof Error &&
@@ -1245,7 +1325,7 @@ export async function createGenerationTools(input: {
       if (
         input.trackLocalEditEvidence &&
         !internal &&
-        !requiresRules &&
+        (!requiresRules || !designInputsChanged) &&
         /\.(?:[cm]?[jt]sx?|s?css|sass|less)$/i.test(relative) &&
         synced.has(relative)
       ) {
@@ -1254,9 +1334,25 @@ export async function createGenerationTools(input: {
           (await fs.readFile(filename, 'utf8').catch((error) => {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
           }));
-        requiresRules =
+        const changed =
           previous === undefined || fixedReferences(previous) !== fixedReferences(content);
-      } else if (input.trackLocalEditEvidence && !internal) requiresRules = true;
+        if (
+          changed ||
+          previous === undefined ||
+          (verifiedSources.has(relative)
+            ? synced.get(relative) !== digestText(previous)
+            : !savedText(relative, previous, 'source'))
+        )
+          designInputsChanged = true;
+        else verifiedSources.add(relative);
+        if (!requiresRules) {
+          requiresRules = changed;
+          if (synced.has(path.posix.dirname(relative) + '/rule-hits.json')) requiresRules = true;
+        }
+      } else if (input.trackLocalEditEvidence && !internal) {
+        requiresRules = true;
+        designInputsChanged = true;
+      }
       // Optional hints must not veto a direct user edit, including partially assembled pages.
       const target =
         flat &&
@@ -2360,7 +2456,25 @@ export async function createGenerationTools(input: {
           reportRoot = savedReport.context.rootNodeId;
         }
         const current = await scanRules(file, savedReport.context?.rootNodeId);
-        const problems = nativeScanProblems(current, content);
+        const migrated =
+          current.prior && !scope?.userDesignUrls?.length && !scope?.rootNodeId
+            ? migrateNativeReport(current, content).candidate
+            : undefined;
+        let checkedContent = content;
+        if (
+          migrated &&
+          Buffer.byteLength(migrated) <= input.textFileBytes &&
+          input.redact(migrated) === migrated
+        ) {
+          input.signal.throwIfAborted();
+          await input.assertLease();
+          await tools.write(file, migrated);
+          if (synced.get(file) !== digestText(migrated))
+            throw new RunExecutionError('VALIDATION_FAILED', { stage: 'validation' });
+          checkedContent = migrated;
+          savedReport = JSON.parse(migrated);
+        }
+        const problems = nativeScanProblems(current, checkedContent);
         input.ruleRecord?.check('GATE-native-rule-scan', problems.length ? 'failed' : 'passed');
         if (!problems.length) {
           input.ruleRecord?.review(savedReport);
